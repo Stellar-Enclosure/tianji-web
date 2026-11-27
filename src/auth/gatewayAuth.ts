@@ -1,5 +1,6 @@
 import {ApiError, AuthRequestContext, createPublicOAuthClient, PublicOAuthError, relayPublicOAuthPopupCode,
   type PublicOAuthClientOptions, type PublicOAuthRegistration, type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {runtimeOAuthConfig} from '../runtimeConfig'
 
 export const LOGIN_CALLBACK = '/auth/oidc/callback/:registrationId'
 export const POPUP_CALLBACK = '/auth/oidc/popup/:registrationId'
@@ -128,7 +129,7 @@ export function createTianjiAuth(text: string | undefined, base: string,
   }
 }
 
-export const gatewayAuth = createTianjiAuth(import.meta.env.VITE_TIANJI_OAUTH_CONFIG, import.meta.env.BASE_URL, window, {
+export const gatewayAuth = createTianjiAuth(runtimeOAuthConfig(import.meta.env.VITE_TIANJI_OAUTH_CONFIG), import.meta.env.BASE_URL, window, {
   fetch: (...args) => globalThis.fetch(...args),
   replaceLocation: url => window.history.replaceState(window.history.state, '', url),
 })
