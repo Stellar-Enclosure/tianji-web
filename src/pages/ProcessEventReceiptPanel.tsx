@@ -30,7 +30,7 @@ function failureLabel(failure: unknown): 'not-visible' | 'unavailable' {
 }
 
 export function ProcessEventReceiptPanel({instanceId, receiptId}: ProcessEventReceiptPanelProps) {
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   const canObserve = status === 'ready' && !!authorization && allows(PAGE)
   if (!canObserve || !authorization) return <Alert type="warning" showIcon message="当前无法观察该事件回执。" />
   if (!receiptId) return <Empty description="暂无关联事件回执" />

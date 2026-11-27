@@ -33,7 +33,7 @@ export async function observeAgentRun(options: Readonly<{
   if (options.signal.aborted) return
   const captured = gatewayAuth.context.capture(options.signal)
   const transport = (() => {
-    try { return createTianjiTransport(options.tenantId, CONNECT_TIMEOUT) }
+    try { return createTianjiTransport(options.tenantId, 'agent', CONNECT_TIMEOUT) }
     catch (failure) { throwStreamFailure(failure); throw failure }
   })()
   let cursor = options.afterSequence

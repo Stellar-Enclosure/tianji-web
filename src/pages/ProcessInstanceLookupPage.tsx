@@ -12,7 +12,7 @@ type LookupForm = {instanceId: string}
 
 export default function ProcessInstanceLookupPage() {
   const {embedded} = useEmbeddedWorkbench()
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   const navigate = useNavigate()
   const [form] = Form.useForm<LookupForm>()
   const [fieldError, setFieldError] = useState<string>()

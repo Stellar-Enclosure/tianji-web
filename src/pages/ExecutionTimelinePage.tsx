@@ -54,7 +54,7 @@ function authFailed(failure: unknown) {
 }
 
 export default function ExecutionTimelinePage() {
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   if (status !== 'ready' || !authorization || !allows(PAGE)) {
     return <Alert type="warning" showIcon title="当前身份不能访问此页面。" />
   }

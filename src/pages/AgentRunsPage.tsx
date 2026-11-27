@@ -6,7 +6,7 @@ import {agentApi, type AgentRun, type AgentRunPage} from '../api/agent'
 import {useAuth} from '../auth/AuthContext'
 
 export default function AgentRunsPage() {
-  const {authorization} = useAuth()
+  const {authorization} = useAuth('agent')
   const tenant = authorization?.identity.tenantId ?? ''
   return <AgentRunsContent key={tenant} tenant={tenant} />
 }

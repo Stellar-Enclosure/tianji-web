@@ -1,13 +1,20 @@
 import {ApiError, AuthRequestContext, createPublicOAuthClient, PublicOAuthError, relayPublicOAuthPopupCode,
-  type PublicOAuthClientOptions, type PublicOAuthRegistration, type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
+  type PublicOAuthClientOptions, type PublicOAuthIdentity, type PublicOAuthRegistration,
+  type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {runtimeOAuthConfig} from '../runtimeConfig'
 
 export const LOGIN_CALLBACK = '/auth/oidc/callback/:registrationId'
 export const POPUP_CALLBACK = '/auth/oidc/popup/:registrationId'
+export type TianjiResource = 'agent' | 'process'
+export const permissionPaths = {
+  agent: '/api/v1/authorization/effective-permissions',
+  process: '/api/tianji/v1/authorization/effective-permissions',
+} as const
 
 interface TianjiOAuthConfig {
   readonly webOrigin: string
   readonly resource: string
+  readonly processResource?: string
   readonly apiBaseUrl: string
   readonly activeResource: string
   readonly registrations: readonly PublicOAuthRegistration[]
@@ -21,19 +28,33 @@ const required = <T,>(value: T | undefined): T => {
   if (value === undefined) throw invalid()
   return value
 }
+const sameRealm = (left: PublicOAuthRegistration, right: PublicOAuthRegistration) => left.issuer === right.issuer
+  && left.tenantId === right.tenantId && left.clientId === right.clientId
+const matchesIdentity = (registration: PublicOAuthRegistration, identity: PublicOAuthIdentity) =>
+  registration.issuer === identity.issuer && registration.tenantId === identity.tenantId
+  && registration.clientId === identity.clientId && registration.resource === identity.resource
 
 function readConfig(text: string | undefined, base: string): TianjiOAuthConfig | undefined {
   if (!text) return undefined
   try {
     const config = JSON.parse(text) as TianjiOAuthConfig
-    const {webOrigin, resource, apiBaseUrl, registrations, activeResource} = config
+    const {webOrigin, resource, processResource, apiBaseUrl, registrations, activeResource} = config
     const origin = new URL(webOrigin)
-    if (origin.origin !== webOrigin || origin.protocol !== 'https:' || !Array.isArray(registrations)
-      || !registrations.some(registration => registration.id === activeResource)
-      || new Set(registrations.map(registration => registration.tenantId)).size !== registrations.length) throw invalid()
+    if (origin.origin !== webOrigin || origin.protocol !== 'https:' || !Array.isArray(registrations)) throw invalid()
+    if (processResource !== undefined && (processResource !== webOrigin + '/process-identity'
+      || resource !== webOrigin + '/api')) throw invalid()
+    const agents = registrations.filter(registration => registration.resource === resource)
+    if (!agents.some(registration => registration.id === activeResource)
+      || new Set(agents.map(registration => registration.tenantId)).size !== agents.length) throw invalid()
+    if (processResource !== undefined) {
+      const processes = registrations.filter(registration => registration.resource === processResource)
+      if (processes.length !== agents.length || agents.some(agent => processes.filter(process => sameRealm(agent, process)).length !== 1)) {
+        throw invalid()
+      }
+    }
     const path = (route: string, id: string) => webOrigin + base + route.slice(1).replace(':registrationId', encodeURIComponent(id))
     for (const registration of registrations) {
-      if (registration.resource !== resource || registration.apiBaseUrl !== apiBaseUrl
+      if ((registration.resource !== resource && registration.resource !== processResource) || registration.apiBaseUrl !== apiBaseUrl
         || registration.redirectUri !== path(LOGIN_CALLBACK, registration.id)
         || (registration.popupRedirectUri !== undefined && registration.popupRedirectUri !== path(POPUP_CALLBACK, registration.id))) throw invalid()
     }
@@ -47,75 +68,106 @@ export function createTianjiAuth(text: string | undefined, base: string,
   const context = new AuthRequestContext()
   const client = config && createPublicOAuthClient({...options, registrations: config.registrations, activeResource: config.activeResource,
     browserWindow: options.browserWindow ?? browser})
+  const agents = config?.registrations.filter(registration => registration.resource === config.resource) ?? []
+  const listeners = new Set<() => void>()
   let selected = config?.activeResource
-  let callback: {readonly url: string; readonly result: Promise<string | undefined>} | undefined
+  let embeddedAgent: string | undefined
+  let callback: {readonly url: string; readonly popup: boolean; readonly result: Promise<string | undefined>} | undefined
   for (const registration of config?.registrations ?? []) {
-    client?.authority(registration.id).context.subscribe(() => context.invalidate())
+    client?.authority(registration.id).context.subscribe(() => {
+      context.invalidate()
+      listeners.forEach(listener => listener())
+    })
   }
 
   const embedded = () => browser.__POWERED_BY_WUJIE__ === true || browser.$wujie?.props?.embedded === true
-  const selection = () => {
+  const activeAgent = () => {
     if (!config) return undefined
-    if (!embedded()) return browser.location.origin === config.webOrigin ? selected : undefined
+    if (!embedded()) return browser.location.origin === config.webOrigin ? agents.find(agent => agent.id === selected) : undefined
     const hint = browser.$wujie?.props?.resourceContext
-    return hint?.resource === config.resource
-      ? config.registrations.find(registration => registration.issuer === hint.issuer && registration.tenantId === hint.tenantId)?.id
+    const agent = hint?.resource === config.resource
+      ? agents.find(registration => registration.issuer === hint.issuer && registration.tenantId === hint.tenantId)
       : undefined
+    if (embeddedAgent !== agent?.id) {
+      if (embeddedAgent) client?.logout()
+      embeddedAgent = agent?.id
+      if (agent) client?.selectResource(agent.id)
+    }
+    return agent
   }
-  const identity = () => {
-    const id = selection()
-    return id ? client?.identity(id) : undefined
+  const selection = (resource: TianjiResource) => {
+    const agent = activeAgent()
+    if (!agent || resource === 'agent' || config?.processResource === undefined) return agent
+    return config.registrations.find(reg => reg.resource === config.processResource && sameRealm(agent, reg))
+  }
+  const identity = (resource: TianjiResource) => {
+    const registration = selection(resource)
+    return registration ? client?.identity(registration.id) : undefined
   }
   const invalidate = () => {
-    if (client && selected) client.authority(selected).invalidate()
+    callback = undefined
+    if (client) client.logout()
     else context.invalidate()
   }
 
   return {
     context,
-    identity: async () => identity(),
-    authority: (expectedTenant: string): ResourceRequestAuthority => {
-      const id = selection()
-      const principal = identity()
-      if (!client || !id || !principal) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+    usesDualResources: () => config?.processResource !== undefined,
+    subscribeSessions: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    identity: async (resource: TianjiResource = 'agent') => identity(resource),
+    authority: (expectedTenant: string, resource: TianjiResource = 'agent'): ResourceRequestAuthority => {
+      const registration = selection(resource)
+      const principal = registration && client?.identity(registration.id)
+      if (!client || !registration || !principal) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
       if (principal.tenantId !== expectedTenant) {
         throw new ApiError('可信租户上下文已变化', 409, 'TIANJI_TENANT_CONTEXT_CHANGED', {retryable: false})
       }
-      const grant = client.authority(id)
-      return {...grant, context}
+      const grant = client.authority(registration.id)
+      return {...grant, context, authorizationHeader: () => {
+        if (selection(resource)?.id !== registration.id || client.identity(registration.id) !== principal) {
+          throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+        }
+        return grant.authorizationHeader()
+      }}
     },
-    bootstrap: async <T,>(path: string, signal?: AbortSignal): Promise<T> => {
-      if (!identity()) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
-      return required(client).bootstrap<T>(path, selection(), signal)
+    bootstrap: async <T,>(path: string, signal?: AbortSignal, resource: TianjiResource = 'agent'): Promise<T> => {
+      const registration = selection(resource)
+      if (!registration || !client?.identity(registration.id)) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+      if (path !== permissionPaths[resource]) throw invalid()
+      return client.bootstrap<T>(path, registration.id, signal)
     },
     standaloneUrl: () => embedded() && config ? config.webOrigin + base : undefined,
-    login: async (returnTo: string, signal?: AbortSignal) => {
-      const id = required(selection())
+    login: async (returnTo: string, signal?: AbortSignal, resource: TianjiResource = 'agent', redirect = false) => {
+      const {id} = required(selection(resource))
       const oauth = required(client)
-      selected = id
+      if (redirect && embedded()) throw new PublicOAuthError('POPUP_UNAVAILABLE')
       oauth.selectResource(id)
-      if (embedded()) {
+      if (!redirect && (embedded() || (config?.processResource !== undefined && (identity('agent') || identity('process'))))) {
         // Wujie's location can describe the child URL while the native opener still has Portal's origin.
         if (browser.origin !== config?.webOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
         await oauth.authorizeInPopup(id, signal)
-      } else await oauth.login(returnTo)
+        return
+      }
+      signal?.throwIfAborted()
+      await oauth.login(returnTo)
     },
     completeCallback: (url: string, popup: boolean): Promise<string | undefined> => {
-      if (callback?.url === url) return callback.result
+      if (callback?.url === url && callback.popup === popup) return callback.result
       const result = (async () => {
         if (embedded() || !config || browser.location.origin !== config.webOrigin) throw invalid()
+        const address = new URL(url)
+        const registered = config.registrations.find(reg => (popup ? reg.popupRedirectUri : reg.redirectUri) === address.origin + address.pathname)
+        if (!registered) throw new PublicOAuthError('INVALID_CALLBACK')
         if (popup) {
-          const address = new URL(url)
-          const reply = config.registrations.find(reg => reg.popupRedirectUri === address.origin + address.pathname)?.popupRedirectUri
-          relayPublicOAuthPopupCode(required(reply), browser)
+          relayPublicOAuthPopupCode(required(registered.popupRedirectUri), browser)
           return undefined
         }
         const completed = await required(client).completeRedirect(url)
-        selected = required(config.registrations.find(registration => registration.tenantId === completed.identity.tenantId
-          && registration.issuer === completed.identity.issuer && registration.clientId === completed.identity.clientId)).id
+        if (!matchesIdentity(registered, completed.identity)) throw new PublicOAuthError('INVALID_TOKEN')
+        selected = required(agents.find(agent => sameRealm(agent, registered))).id
         return completed.returnTo
       })()
-      callback = {url, result}
+      callback = {url, popup, result}
       const release = () => { if (callback?.result === result) callback = undefined }
       void result.then(release, release)
       return result

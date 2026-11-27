@@ -43,7 +43,7 @@ const freezeCase = (value: CaseInstance): CaseInstance => Object.freeze({...valu
 })
 
 export default function CaseDetailPage() {
-  const {authorization, allows} = useAuth()
+  const {authorization, allows} = useAuth('process')
   const {caseInstanceId} = useParams()
   const readResource = caseInstanceId === undefined ? LOOKUP : DETAIL
   if (!authorization || !allows(readResource)) return <Alert type="warning" showIcon title="当前身份不能访问此案件。" />

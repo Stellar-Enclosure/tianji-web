@@ -54,7 +54,7 @@ type LookupState = {phase: 'idle' | 'loading'}
   | {phase: 'error'; message: string}
 
 export default function WorkerFailuresPage() {
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   if (status !== 'ready' || !authorization || !allows(PAGE)) {
     return <Alert type="warning" showIcon title="当前身份不能访问此页面。" />
   }

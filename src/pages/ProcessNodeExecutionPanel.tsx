@@ -87,7 +87,7 @@ function UtcTime({value}: {value: string}) {
 }
 
 export function ProcessNodeExecutionPanel(props: ProcessNodeExecutionPanelProps) {
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   const canObserve = status === 'ready' && !!authorization && allows(PAGE)
   if (!canObserve || !authorization) return <Alert type="warning" showIcon message="当前身份不能观察此流程实例。" />
   const {identity, binding} = authorization
@@ -100,7 +100,7 @@ function NodeExecutionObservation({
   instanceId, releaseVersion, nodeId, occurrenceId, attempt, refreshToken, stale = false,
   onRowsChange, onSelectionChange, onUserSelection, onReceiptSelect, onRefresh, tenant, epoch,
 }: ProcessNodeExecutionPanelProps & {tenant: string; epoch: number}) {
-  const {allows, authorization} = useAuth()
+  const {allows, authorization} = useAuth('process')
   const canRetryPermission = allows(PAGE) && allows(RETRY)
   const dataReadable = isDataReadable(authorization)
   const diagnosticReadable = isDiagnosticReadable(authorization) && allows('tianji.page.runDetail')

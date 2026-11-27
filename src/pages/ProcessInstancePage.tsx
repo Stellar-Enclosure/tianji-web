@@ -116,7 +116,7 @@ function activeReadWaits(control: ProcessControlSnapshotDTO): string {
 
 export default function ProcessInstancePage() {
   const {instanceId = ''} = useParams()
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   if (status !== 'ready' || !authorization || !allows(PAGE) || !isProcessInstanceId(instanceId)) {
     return <Alert type="warning" showIcon title="当前身份不能观察该流程实例。" />
   }

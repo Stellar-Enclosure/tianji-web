@@ -11,7 +11,8 @@ import {Alert, Button, Card, Result, Spin, Tag} from 'antd'
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react'
 import {createBrowserRouter, createMemoryRouter, Link, matchPath, Navigate, Outlet, Route, RouterProvider, Routes, useLocation, useNavigate} from 'react-router-dom'
 import {AuthProvider, useAuth} from './auth/AuthContext'
-import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK} from './auth/gatewayAuth'
+import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK, type TianjiResource} from './auth/gatewayAuth'
+import {permissionResource} from './permissions/registry'
 import AgentRunDetailPage from './pages/AgentRunDetailPage'
 import AgentRunsPage from './pages/AgentRunsPage'
 import CaseDetailPage from './pages/CaseDetailPage'
@@ -42,6 +43,11 @@ const landingPages = [
   ['tianji.page.runs', '/runs'],
   ['tianji.page.cases', '/cases'],
 ] as const
+const resourceLabels: Record<TianjiResource, string> = {agent: '授权 Agent', process: '授权流程'}
+const loginResource = (pathname: string): TianjiResource => {
+  const key = matchTianjiRoute(pathname)?.route.resourceKey
+  return key ? permissionResource(key) : 'agent'
+}
 
 export function createConsoleRouter() {
   const configuredBase: string = import.meta.env.VITE_BASE_PATH ?? '/'
@@ -111,7 +117,7 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
 }
 
 function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: WorkbenchHost}) {
-  const {status, error, login, retry, authorization, allows, standaloneUrl} = useAuth()
+  const {status, error, login, retry, authorization, allows, standaloneUrl, missingResources} = useAuth()
   const {pathname} = useLocation()
   const navigate = useNavigate()
 
@@ -157,13 +163,15 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
               extra={status === 'signed-out' ? [
                 <Button key="login" type="primary" onClick={() => void login(pathname)}>登录</Button>,
                 standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>,
-              ] : <Button type="primary" onClick={() => void retry()}>重新验证</Button>}
+              ] : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>,
+                ...authorizationButtons(missingResources, resource => login(pathname, resource))]}
             />
           </Card>
         </main>
       )
       : (
         <div className="tianji-workbench-outlet" style={{width: '100%', minWidth: 0}}>
+          <AuthorizationButtons />
           <Outlet />
         </div>
       )
@@ -219,7 +227,7 @@ function LegacyBusinessHandoff({canReturn = false}: {canReturn?: boolean}) {
 }
 
 function SessionRoutes({legacy}: {legacy: boolean}) {
-  const {status, error, login, retry, allows, standaloneUrl} = useAuth()
+  const {status, error, login, retry, allows, standaloneUrl, missingResources, popupUnavailable} = useAuth()
   const {pathname} = useLocation()
   if (legacy) return <LegacyBusinessHandoff canReturn={status === 'ready' && allows('tianji.app.console')} />
   if (status === 'loading') return <Spin fullscreen description="正在验证会话" />
@@ -228,9 +236,13 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
       <Result status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
         title={status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '登录天机'}
         subTitle={error ?? (status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '使用平台账号继续。')}
-        extra={status === 'signed-out' ? [<Button key="login" type="primary" onClick={() => login(pathname)}>登录</Button>,
-          standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>]
-          : <Button type="primary" onClick={() => void retry()}>重新验证</Button>} />
+        extra={[
+          ...(status === 'signed-out' ? [<Button key="login" type="primary" onClick={() => login(pathname, loginResource(pathname))}>登录</Button>,
+            standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>]
+            : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>,
+              ...authorizationButtons(missingResources, resource => login(pathname, resource))]),
+          popupUnavailable && <Button key="same-tab" onClick={() => login(pathname, popupUnavailable, true)}>在当前页面授权</Button>,
+        ]} />
     </Card></main>
   }
   const landing = landingPages.find(([resource]) => allows(resource))?.[1]
@@ -254,9 +266,27 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
   </Routes>
 }
 
+function authorizationButtons(resources: readonly TianjiResource[] | undefined, login: (resource: TianjiResource) => void) {
+  return (resources ?? []).map(resource =>
+    <Button key={resource} onClick={() => login(resource)}>{resourceLabels[resource]}</Button>)
+}
+
+function AuthorizationButtons() {
+  const {login, error, missingResources, popupUnavailable} = useAuth()
+  const {pathname} = useLocation()
+  return <>{authorizationButtons(missingResources, resource => login(pathname, resource))}
+    {popupUnavailable && <Button onClick={() => login(pathname, popupUnavailable, true)}>在当前页面授权</Button>}
+    {error && <span role="status">{error}</span>}</>
+}
+
 function RequireResource({resource, children}: {resource: string; children: ReactNode}) {
-  const {allows} = useAuth()
-  return allows(resource) ? children : <Alert type="warning" showIcon message="当前身份不能访问此页面。" />
+  const {allows, login, missingResources} = useAuth()
+  const {pathname} = useLocation()
+  const kind = permissionResource(resource)
+  if (allows(resource)) return children
+  const grant = missingResources?.includes(kind)
+    ? <Button onClick={() => login(pathname, kind)}>{resourceLabels[kind]}</Button> : undefined
+  return <Alert type="warning" showIcon message="当前身份不能访问此页面。" action={grant} />
 }
 
 function Shell() {
@@ -279,7 +309,7 @@ function Shell() {
       ...(allows('tianji.menu.runs') ? [{key: 'runs', label: '运行记录', path: '/runs', activePathPrefixes: ['/runs'], icon: <AppstoreOutlined />}] : []),
       ...(allows('tianji.menu.cases') ? [{key: 'cases', label: '案件查询', path: '/cases', activePathPrefixes: ['/cases'], icon: <FolderOpenOutlined />}] : []),
     ],
-    actions: <Tag color="success">会话已验证</Tag>,
+    actions: <><Tag color="success">会话已验证</Tag><AuthorizationButtons /></>,
     user: {name: authorization.identity.subject, description: `租户 ${authorization.identity.tenantId}`,
       menu: [{key: 'logout', label: '退出登录', icon: <LogoutOutlined />, onClick: () => void logout()},
         {key: 'sso-logout', label: '统一退出（SSO）', icon: <LogoutOutlined />, onClick: () => void logout(true)}]},

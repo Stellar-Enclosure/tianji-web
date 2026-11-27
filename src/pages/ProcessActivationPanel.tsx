@@ -83,7 +83,7 @@ export type ProcessActivationPanelProps = Readonly<{
 }>
 
 export function ProcessActivationPanel({definitionKey, releaseVersion, baseReleaseVersion}: ProcessActivationPanelProps) {
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   const canRead = status === 'ready' && !!authorization
     && allowsSnapshotRequirement(authorization.snapshot, authorization.binding, READ_REQUIREMENT)
   if (!canRead || !authorization) {

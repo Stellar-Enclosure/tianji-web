@@ -130,7 +130,7 @@ function commandLabel(operation: Operation): string {
 
 export function ProcessDraftEditorPage() {
   const {draftId = ''} = useParams()
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows} = useAuth('process')
   if (status !== 'ready' || !authorization || !isCanonicalTenant(authorization.identity.tenantId)
       || !allows(PAGE) || authorization.binding.requestEpoch !== gatewayAuth.context.epoch) {
     return <Alert type="warning" showIcon title="当前身份不能访问此草稿。" />

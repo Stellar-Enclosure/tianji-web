@@ -791,7 +791,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 }
 
 export default function ProcessDefinitionWorkspacePage() {
-  const {status, authorization: current, allows} = useAuth()
+  const {status, authorization: current, allows} = useAuth('process')
   const location = useLocation()
   if (status !== 'ready' && status !== 'forbidden' || !current || !isCanonicalTenant(current.identity.tenantId)) {
     return <Alert type="warning" showIcon message="当前身份不能访问草稿工作区。" />

@@ -35,7 +35,7 @@ const TOOL_ERROR = /^[A-Z][A-Z0-9_]{0,63}(?![\s\S])/
 
 export default function AgentRunDetailPage() {
   const {runId = ''} = useParams()
-  const {authorization} = useAuth()
+  const {authorization} = useAuth('agent')
   if (!authorization) return null
   const identity = authorization.identity
   return <AgentRunDetailContent key={JSON.stringify([identity.issuer, identity.tenantId, identity.subject, authorization.binding.requestEpoch, runId])}

@@ -40,6 +40,19 @@ describe('authenticated API client', () => {
     }
   })
 
+  it('selects one resource for each API family and rejects unknown families before sending a token', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json(200, {}))
+    vi.stubGlobal('fetch', fetcher)
+
+    await requestJson('/api/tianji/v1/agent-runs?cursor=next', '20')
+    await requestJson('/api/tianji/v2/process-instances/pi-1', '20')
+    await expect(requestJson('/api/tianji/v2/agent-runs-extra', '20')).rejects.toMatchObject({code: 'INVALID_API_ROUTE'})
+
+    expect(gatewayAuth.authority).toHaveBeenNthCalledWith(1, '20', 'agent')
+    expect(gatewayAuth.authority).toHaveBeenNthCalledWith(2, '20', 'process')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps application failures and tenant invalidation intact', async () => {
     const onAuthFailure = vi.fn()
     setAuthFailureHandler(onAuthFailure)
@@ -48,13 +61,13 @@ describe('authenticated API client', () => {
       .mockResolvedValueOnce(json(409, {code: 'TIANJI_TENANT_CONTEXT_CHANGED'}))
       .mockResolvedValueOnce(json(401, {code: 'NOT_LOGGED_IN'})))
 
-    await expect(requestJson('/resource', '20', {}, 200)).rejects.toMatchObject({
+    await expect(requestJson(retryPath, '20', {}, 200)).rejects.toMatchObject({
       status: 404, code: 'TIANJI_RESOURCE_NOT_FOUND',
     })
-    await expect(requestJson('/resource', '20', {}, 200)).rejects.toMatchObject({
+    await expect(requestJson(retryPath, '20', {}, 200)).rejects.toMatchObject({
       status: 409, code: 'TIANJI_TENANT_CONTEXT_CHANGED',
     })
-    await expect(requestJson('/resource', '20', {}, 200)).rejects.toMatchObject({
+    await expect(requestJson(retryPath, '20', {}, 200)).rejects.toMatchObject({
       status: 401, code: 'NOT_LOGGED_IN',
     })
     expect(onAuthFailure.mock.calls).toEqual([['tenant-changed'], ['unauthenticated']])
@@ -82,7 +95,7 @@ describe('authenticated API client', () => {
       signal.addEventListener('abort', () => reject(signal.reason), {once: true})
     }))
     vi.stubGlobal('fetch', fetcher)
-    const pending = requestJson('/resource', '20', {signal: controller.signal})
+    const pending = requestJson(retryPath, '20', {signal: controller.signal})
     expect(fetcher).toHaveBeenCalledTimes(1)
     controller.abort()
     await expect(pending).rejects.toMatchObject({name: 'AbortError'})
@@ -96,8 +109,8 @@ describe('authenticated API client', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>()
       .mockReturnValueOnce(first).mockReturnValueOnce(second))
 
-    const retry = requestJson('/retry', '20', {}, 202)
-    const query = requestJson('/query', '20', {}, 200)
+    const retry = requestJson(retryPath, '20', {}, 202)
+    const query = requestJson('/api/tianji/v1/agent-runs', '20', {}, 200)
     finishSecond(json(202, scheduled))
     await expect(query).rejects.toMatchObject({status: 202, code: 'INVALID_RESPONSE'})
     finishFirst(json(202, scheduled))

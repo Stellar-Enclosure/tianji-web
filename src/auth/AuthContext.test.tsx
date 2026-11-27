@@ -5,7 +5,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {notifyAuthFailure} from '../api/client'
 import {identity, snapshot} from '../test/fixtures'
 import {AuthProvider, useAuth} from './AuthContext'
-import {createTianjiAuth, gatewayAuth} from './gatewayAuth'
+import {createTianjiAuth, gatewayAuth, permissionPaths} from './gatewayAuth'
 
 function Probe() {
   const auth = useAuth()
@@ -97,6 +97,33 @@ describe('authenticated tenant context', () => {
     expect(screen.getByTestId('can-read-release')).toHaveTextContent('true')
     expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('false')
     act(() => gatewayAuth.context.invalidate())
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
+  })
+
+  it('uses the owning Resource snapshot even when the other snapshot contains the same grants', async () => {
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(true)
+    vi.mocked(gatewayAuth.identity).mockImplementation(async resource => ({...identity(), resource: resource === 'process'
+      ? 'https://tianji.example.invalid/process-identity' : 'https://tianji.example.invalid/api'}))
+    vi.mocked(gatewayAuth.bootstrap).mockImplementation(async <T,>(path: string) =>
+      (path === permissionPaths.agent ? snapshot('20', ['TIANJI_AGENT_READ', 'TIANJI_AGENT_CANCEL', releaseRead])
+        : snapshot('20', ['TIANJI_AGENT_READ'])) as T)
+
+    render(<AuthProvider><Probe /></AuthProvider>)
+    expect(await screen.findByText('ready')).toBeInTheDocument()
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('true')
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledWith(permissionPaths.agent, expect.any(AbortSignal), 'agent')
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledWith(permissionPaths.process, expect.any(AbortSignal), 'process')
+  })
+
+  it('clears both permission views before bootstrap when the two Resources resolve to different actors', async () => {
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(true)
+    vi.mocked(gatewayAuth.identity).mockImplementation(async resource => resource === 'process'
+      ? {...identity(), subject: 'different-user'} : identity())
+    render(<AuthProvider><Probe /></AuthProvider>)
+    expect(await screen.findByText('error')).toBeInTheDocument()
+    expect(gatewayAuth.bootstrap).not.toHaveBeenCalled()
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('false')
     expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
   })
 
@@ -246,6 +273,34 @@ const config = JSON.stringify({webOrigin, activeResource: tenant.id, resource, a
   registrations: [tenant, otherTenant]})
 const encodeJwtPart = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 
+async function mockTokenIssuer(fetcher: ReturnType<typeof vi.fn<typeof fetch>>) {
+  const algorithm = 'RSASSA-PKCS1-v1_5'
+  const keys = await webcrypto.subtle.generateKey({name: algorithm, modulusLength: 2048, hash: 'SHA-256',
+    publicExponent: new Uint8Array([1, 0, 1])}, true, ['verify', 'sign'])
+  const publicKey = {...await webcrypto.subtle.exportKey('jwk', keys.publicKey), alg: 'RS256', kid: 'test-key'}
+  const now = Math.floor(Date.now() / 1000)
+  const sign = async (typ: 'JWT' | 'at+jwt', registration: PublicOAuthRegistration, claims: object) => {
+    const content = encodeJwtPart({alg: 'RS256', typ, kid: 'test-key'}) + '.'
+      + encodeJwtPart({iss: registration.issuer, sub: 'verified-user', iat: now, exp: now + 300, ...claims})
+    const signature = await webcrypto.subtle.sign(algorithm, keys.privateKey, new TextEncoder().encode(content))
+    return content + '.' + Buffer.from(signature).toString('base64url')
+  }
+  return async (authorization: URL, registration: PublicOAuthRegistration, audience = registration.resource, subject = 'verified-user') => {
+    const id_token = await sign('JWT', registration, {sub: subject, aud: [registration.clientId], nonce: authorization.searchParams.get('nonce')})
+    const access_token = await sign('at+jwt', registration, {sub: subject, aud: [audience], tenant_id: registration.tenantId,
+      client_id: registration.clientId, principal_type: 'USER', scope_context: 'TENANT', scope: registration.scopes.join(' ')})
+    fetcher.mockResolvedValueOnce(Response.json({id_token, access_token, token_type: 'Bearer', expires_in: 300}))
+      .mockResolvedValueOnce(Response.json({keys: [publicKey]}))
+    return access_token
+  }
+}
+
+const callbackFor = (authorization: URL, registration = tenant) => {
+  const callback = new URL(registration.redirectUri)
+  callback.search = new URLSearchParams({state: authorization.searchParams.get('state')!, code: 'test-one-use-code'}).toString()
+  return callback.href
+}
+
 it('uses the installed SDK for PKCE, signed Resource authorization and direct permission bootstrap', async () => {
   sessionStorage.clear()
   const fetcher = vi.fn<typeof fetch>()
@@ -255,37 +310,14 @@ it('uses the installed SDK for PKCE, signed Resource authorization and direct pe
   const browser = {location: {origin: webOrigin}} as Window
   const create = () => createTianjiAuth(config, base, browser, options)
   const start = create()
-  const algorithm = 'RSASSA-PKCS1-v1_5'
-  const keys = await webcrypto.subtle.generateKey({name: algorithm, modulusLength: 2048, hash: 'SHA-256',
-    publicExponent: new Uint8Array([1, 0, 1])}, true, ['verify', 'sign'])
-  const publicKey = {...await webcrypto.subtle.exportKey('jwk', keys.publicKey), alg: 'RS256', kid: 'test-key'}
-  const now = Math.floor(Date.now() / 1000)
-  const sign = async (typ: 'JWT' | 'at+jwt', claims: object) => {
-    const content = encodeJwtPart({alg: 'RS256', typ, kid: 'test-key'}) + '.'
-      + encodeJwtPart({iss: tenant.issuer, sub: 'verified-user', iat: now, exp: now + 300, ...claims})
-    const signature = await webcrypto.subtle.sign(algorithm, keys.privateKey, new TextEncoder().encode(content))
-    return content + '.' + Buffer.from(signature).toString('base64url')
-  }
-  const issue = async (authorization: URL, audience: string) => {
-    const id_token = await sign('JWT', {aud: [tenant.clientId], nonce: authorization.searchParams.get('nonce')})
-    const access_token = await sign('at+jwt', {aud: [audience], tenant_id: tenant.tenantId,
-      client_id: tenant.clientId, principal_type: 'USER', scope_context: 'TENANT', scope: tenant.scopes.join(' ')})
-    fetcher.mockResolvedValueOnce(Response.json({id_token, access_token, token_type: 'Bearer', expires_in: 300}))
-      .mockResolvedValueOnce(Response.json({keys: [publicKey]}))
-    return access_token
-  }
-  const callbackFor = (authorization: URL) => {
-    const callback = new URL(tenant.redirectUri)
-    callback.search = new URLSearchParams({state: authorization.searchParams.get('state')!, code: 'test-one-use-code'}).toString()
-    return callback.href
-  }
+  const issue = await mockTokenIssuer(fetcher)
 
   await start.login('/runs/run-1')
   const authorization = new URL(navigate.mock.lastCall![0])
   expect(authorization.origin + authorization.pathname).toBe(tenant.authorizationEndpoint)
   expect(authorization.searchParams.get('code_challenge_method')).toBe('S256')
   expect(authorization.searchParams.get('resource')).toBe(resource)
-  const accessToken = await issue(authorization, resource)
+  const accessToken = await issue(authorization, tenant)
 
   const reloaded = create()
   const callback = callbackFor(authorization)
@@ -312,10 +344,78 @@ it('uses the installed SDK for PKCE, signed Resource authorization and direct pe
 
   await reloaded.login('/')
   const second = new URL(navigate.mock.lastCall![0])
-  await issue(second, webOrigin + '/other-resource')
+  await issue(second, tenant, webOrigin + '/other-resource')
   await expect(reloaded.completeCallback(callbackFor(second), false)).rejects.toMatchObject({code: 'INVALID_TOKEN'})
   await expect(reloaded.identity()).resolves.toBeUndefined()
   expect(sessionStorage.length).toBe(0)
+})
+
+it('keeps independent signed Agent and Process sessions, callbacks and snapshot requests in the installed SDK', async () => {
+  sessionStorage.clear()
+  const fetcher = vi.fn<typeof fetch>()
+  const navigate = vi.fn<(url: string) => void>()
+  const agent = {...tenant, resource: webOrigin + '/api', scopes: ['openid', 'tianji:agent:read']}
+  const processId = agent.id + '-process'
+  const process = {...agent, id: processId, resource: webOrigin + '/process-identity', scopes: ['openid', 'tianji:process:read'],
+    redirectUri: agent.redirectUri + '-process', popupRedirectUri: agent.popupRedirectUri + '-process'}
+  const options = {crypto: webcrypto as unknown as Crypto, sessionStorage, fetch: fetcher, navigate,
+    replaceLocation: vi.fn<(url: string) => void>()}
+  const popup = {location: {replace: vi.fn<(url: string) => void>()}, close: vi.fn(), closed: false}
+  const browser = Object.assign(new EventTarget(), {origin: webOrigin, location: {origin: webOrigin},
+    open: vi.fn<() => typeof popup | null>(() => popup)})
+  const dualConfig = {webOrigin, activeResource: agent.id, resource: agent.resource, processResource: process.resource,
+    apiBaseUrl: webOrigin, registrations: [agent, process]}
+  const issue = await mockTokenIssuer(fetcher)
+  expect(() => createTianjiAuth(JSON.stringify({...dualConfig, registrations: [agent, {...process, clientId: 'wrong-client'}]}),
+    base, browser as unknown as Window, options)).toThrow('INVALID_CONFIGURATION')
+  const auth = createTianjiAuth(JSON.stringify(dualConfig), base, browser as unknown as Window, options)
+
+  await auth.login('/runs')
+  const first = new URL(navigate.mock.lastCall![0])
+  await expect(auth.completeCallback(callbackFor(first, process), false)).rejects.toMatchObject({code: 'INVALID_CALLBACK'})
+  expect(fetcher).not.toHaveBeenCalled()
+  const agentToken = await issue(first, agent)
+  await expect(auth.completeCallback(callbackFor(first, agent), false)).resolves.toBe('/runs')
+  expect(() => auth.authority('20', 'process')).toThrow('AUTHORIZATION_REQUIRED')
+
+  const secondLogin = auth.login('/process-instances', undefined, 'process')
+  await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalledOnce())
+  const second = new URL(popup.location.replace.mock.lastCall![0])
+  expect(second.searchParams.get('resource')).toBe(process.resource)
+  expect(second.searchParams.get('redirect_uri')).toBe(process.popupRedirectUri)
+  expect(second.searchParams.get('scope')).toBe(process.scopes.join(' '))
+  const processToken = await issue(second, process)
+  browser.dispatchEvent(Object.assign(new Event('message'), {origin: webOrigin, source: popup, data: {
+    type: 'stellar.public-oauth.code.v1', state: second.searchParams.get('state'), code: 'process-one-use-code', rejected: false,
+  }}))
+  await secondLogin
+  expect(navigate).toHaveBeenCalledOnce()
+  expect(auth.authority('20', 'agent').authorizationHeader()).toBe('Bearer ' + agentToken)
+  expect(auth.authority('20', 'process').authorizationHeader()).toBe('Bearer ' + processToken)
+  expect(() => auth.authority('21', 'process')).toThrow(expect.objectContaining({status: 409}))
+  await expect(auth.bootstrap(permissionPaths.agent, undefined, 'process')).rejects.toMatchObject({code: 'INVALID_CONFIGURATION'})
+
+  for (const [kind, token] of [['agent', agentToken], ['process', processToken]] as const) {
+    fetcher.mockResolvedValueOnce(Response.json({success: true, data: {subject: 'verified-user'}}))
+    await expect(auth.bootstrap(permissionPaths[kind], undefined, kind)).resolves.toEqual({subject: 'verified-user'})
+    const [url, request] = fetcher.mock.lastCall!
+    expect(url).toBe(webOrigin + permissionPaths[kind])
+    expect(new Headers(request?.headers).get('Authorization')).toBe('Bearer ' + token)
+  }
+
+  browser.open.mockReturnValueOnce(null)
+  await expect(auth.login('/process-instances', undefined, 'process')).rejects.toMatchObject({code: 'POPUP_UNAVAILABLE'})
+  expect(navigate).toHaveBeenCalledOnce()
+  await auth.login('/process-instances', undefined, 'process', true)
+  const redirected = new URL(navigate.mock.lastCall![0])
+  expect(redirected.searchParams.get('resource')).toBe(process.resource)
+  expect(redirected.searchParams.get('redirect_uri')).toBe(process.redirectUri)
+
+  const inFlight = auth.context.capture()
+  await auth.logout()
+  expect(inFlight.signal.aborted).toBe(true)
+  await expect(auth.identity('agent')).resolves.toBeUndefined()
+  await expect(auth.identity('process')).resolves.toBeUndefined()
 })
 
 it('accepts only the configured tenant and Resource hints for an embedded popup', async () => {

@@ -80,6 +80,18 @@ it.each([['/auth/oidc/callback/test', false], ['/auth/oidc/popup/test', true]] a
   })
 
 describe('Console entry and Process route ownership', () => {
+  it('selects Process for a direct sign-in link to a Process page', async () => {
+    window.history.replaceState(null, '', '/process-instances')
+    const current = {...auth([]), status: 'signed-out' as const, missingResources: ['agent', 'process'] as const}
+    vi.mocked(useAuth).mockReturnValue(current)
+    const router = createConsoleRouter()
+    routers.push(router)
+    render(<App router={router} />)
+
+    fireEvent.click(await screen.findByRole('button', {name: /^登\s*录$/}))
+    expect(current.login).toHaveBeenCalledWith('/process-instances', 'process')
+  })
+
   it.each([
     [[publish], '/process-definitions', '流程设计'],
     [[releaseRead], '/operations/process-releases', '流程发布元数据'],
