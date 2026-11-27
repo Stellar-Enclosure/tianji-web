@@ -1,3 +1,4 @@
+import {runtimePermissionScope} from '../runtimeConfig'
 import {createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react'
 import {PublicOAuthError, type PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {isPermissionSnapshot, snapshotContext, type PermissionSnapshot,
@@ -129,8 +130,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
       pruneRecoveryPointers(identity.tenantId, fingerprints)
       const snapshot = await gatewayAuth.bootstrap<unknown>('/api/v1/authorization/effective-permissions', captured.signal)
       captured.assertCurrent()
-      const namespace = import.meta.env.VITE_PERMISSION_NAMESPACE ?? ''
-      const environment = import.meta.env.VITE_PERMISSION_ENVIRONMENT ?? ''
+      const {namespace, environment} = runtimePermissionScope(import.meta.env.VITE_PERMISSION_NAMESPACE, import.meta.env.VITE_PERMISSION_ENVIRONMENT)
       if (!namespace || !environment || !isPermissionSnapshot(snapshot)
         || snapshot.issuer !== identity.issuer || snapshot.subject !== identity.subject
         || snapshot.catalogScope.tenantId !== identity.tenantId || snapshot.catalogScope.businessCode !== 'xingyuan'

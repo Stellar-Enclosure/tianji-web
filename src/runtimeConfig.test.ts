@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {afterEach, describe, expect, it} from 'vitest'
-import {runtimeOAuthConfig} from './runtimeConfig'
+import {runtimeOAuthConfig, runtimePermissionScope} from './runtimeConfig'
 
 afterEach(() => { delete window.__STELLAR_CONFIG__ })
 
@@ -36,5 +36,22 @@ describe('deployment OAuth configuration', () => {
     const runtime = html.indexOf('<script src="/config.js"></script>')
     expect(runtime).toBeGreaterThan(-1)
     expect(runtime).toBeLessThan(html.indexOf('<script type="module"'))
+  })
+})
+
+describe('deployment permission scope', () => {
+  it('uses the runtime namespace and environment before build-time values', () => {
+    window.__STELLAR_CONFIG__ = {permissionNamespace: 'default', permissionEnvironment: 'test'}
+    expect(runtimePermissionScope('build-namespace', 'build-env')).toEqual({namespace: 'default', environment: 'test'})
+  })
+
+  it('falls back independently for scope values omitted by the deployment', () => {
+    window.__STELLAR_CONFIG__ = {permissionNamespace: 'default'}
+    expect(runtimePermissionScope('build-namespace', 'build-env')).toEqual({namespace: 'default', environment: 'build-env'})
+  })
+
+  it('preserves build-time values and the unconfigured empty scope', () => {
+    expect(runtimePermissionScope('build-namespace', 'build-env')).toEqual({namespace: 'build-namespace', environment: 'build-env'})
+    expect(runtimePermissionScope(undefined, undefined)).toEqual({namespace: '', environment: ''})
   })
 })
