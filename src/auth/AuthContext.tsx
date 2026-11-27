@@ -1,6 +1,6 @@
 import {runtimePermissionScope} from '../runtimeConfig'
 import {createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react'
-import {PublicOAuthError, type PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {PublicOAuthError, type AuthRequestSnapshot, type PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {isPermissionSnapshot, snapshotContext, type PermissionSnapshot,
   type PermissionSnapshotContext} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import {isCanonicalTenant, setAuthFailureHandler} from '../api/client'
@@ -14,6 +14,7 @@ export type Authorization = Readonly<{
   binding: PermissionSnapshotContext
 }>
 type AuthStatus = 'loading' | 'signed-out' | 'forbidden' | 'ready' | 'error'
+export type PermissionRefreshes = Partial<Record<TianjiResource, 'needed' | 'checking'>>
 type AuthValue = Readonly<{
   status: AuthStatus
   authorization?: Authorization
@@ -24,22 +25,42 @@ type AuthValue = Readonly<{
   standaloneUrl?: string
   missingResources?: readonly TianjiResource[]
   popupUnavailable?: TianjiResource
+  permissionRefreshes?: Readonly<PermissionRefreshes>
+  refreshPermission?: (resource: TianjiResource) => Promise<void>
   retry: () => Promise<void>
 }>
 
-type Authorizations = Partial<Record<TianjiResource, Authorization>>
+type ScopedAuthorization = Authorization & {permissionEpoch: number}
+type Authorizations = Partial<Record<TianjiResource, ScopedAuthorization>>
 const AuthContext = createContext<(AuthValue & {authorizations: Authorizations; dualResources: boolean}) | null>(null)
 const resourceKinds = ['agent', 'process'] as const
 const homePermissions = {agent: ['tianji.page.runs'], process: ['tianji.page.processDefinitions',
   'tianji.page.processReleases', 'tianji.page.processInstances', 'tianji.page.cases']}
-const hasPermission = (resource: string, authorization?: Authorization) => !!authorization
+const hasPermission = (resource: string, kind: TianjiResource, authorization?: ScopedAuthorization) => !!authorization
   && authorization.binding.requestEpoch === gatewayAuth.context.epoch
+  && authorization.permissionEpoch === gatewayAuth.permissionContext(kind).epoch
   && resourceRegistry.canAccessResource(resource, authorization.snapshot, authorization.binding)
 const canOpenConsole = (authorizations: Authorizations, dual: boolean) => dual
-  ? resourceKinds.some(kind => homePermissions[kind].some(key => hasPermission(key, authorizations[kind])))
-  : hasPermission('tianji.app.console', authorizations.agent)
+  ? resourceKinds.some(kind => homePermissions[kind].some(key => hasPermission(key, kind, authorizations[kind])))
+  : hasPermission('tianji.app.console', 'agent', authorizations.agent)
 const sameActor = (left: PublicOAuthIdentity, right: PublicOAuthIdentity) => left.issuer === right.issuer
   && left.subject === right.subject && left.tenantId === right.tenantId && left.clientId === right.clientId
+
+async function loadAuthorization(kind: TianjiResource, identity: PublicOAuthIdentity, session: AuthRequestSnapshot): Promise<ScopedAuthorization> {
+  const view = gatewayAuth.permissionContext(kind).capture(session.signal)
+  const snapshot = await gatewayAuth.bootstrap<unknown>(permissionPaths[kind], view.signal, kind)
+  const {namespace, environment} = runtimePermissionScope(import.meta.env.VITE_PERMISSION_NAMESPACE, import.meta.env.VITE_PERMISSION_ENVIRONMENT)
+  if (!namespace || !environment || !isPermissionSnapshot(snapshot)
+    || snapshot.issuer !== identity.issuer || snapshot.subject !== identity.subject
+    || snapshot.catalogScope.tenantId !== identity.tenantId || snapshot.catalogScope.businessCode !== 'xingyuan'
+    || snapshot.catalogScope.applicationCode !== 'tianji' || snapshot.catalogScope.namespaceCode !== namespace
+    || snapshot.catalogScope.environment !== environment || Date.parse(snapshot.snapshotExpiresAt) <= Date.now()) {
+    throw new Error('权限范围或登录身份不匹配')
+  }
+  session.assertCurrent()
+  view.assertCurrent()
+  return {identity, snapshot, binding: snapshotContext(snapshot, session.epoch), permissionEpoch: view.epoch}
+}
 
 const draftOwnerDomain = 'TIANJI_PROCESS_DRAFT_OWNER_V1'
 const recoveryKeyDomains = [
@@ -121,10 +142,17 @@ export function AuthProvider({children}: {children: ReactNode}) {
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [error, setError] = useState<string>()
   const [popupUnavailable, setPopupUnavailable] = useState<TianjiResource>()
+  const [permissionRefreshes, setPermissionRefreshes] = useState<PermissionRefreshes>({})
   const sequence = useRef(0)
   const pending = useRef<AbortController | null>(null)
   const pendingLogin = useRef<AbortController | null>(null)
+  const scopedRequests = useRef<Partial<Record<TianjiResource, AbortController>>>({})
   const loggingOut = useRef(false)
+  const rejectActorChange = useCallback(() => {
+    gatewayAuth.invalidate()
+    setStatus('error')
+    setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
+  }, [])
 
   const retry = useCallback(async () => {
     gatewayAuth.context.invalidate()
@@ -142,33 +170,25 @@ export function AuthProvider({children}: {children: ReactNode}) {
       const identity = agent ?? process
       if (!identity) { setStatus('signed-out'); return }
       const captured = gatewayAuth.context.capture(controller.signal)
-      if (!isCanonicalTenant(identity.tenantId) || (agent && process && !sameActor(agent, process))) {
-        throw new Error('可信租户上下文不可用')
-      }
+      if (!isCanonicalTenant(identity.tenantId)) throw new Error('可信租户上下文不可用')
+      if (agent && process && !sameActor(agent, process)) { rejectActorChange(); return }
       const fingerprints = await recoveryOwnerFingerprints(identity)
       captured.assertCurrent()
       if (serial !== sequence.current) return
       pruneRecoveryPointers(identity.tenantId, fingerprints)
       const result = await Promise.allSettled(resourceKinds.map(async kind => {
         const principal = kind === 'agent' ? agent : process
-        if (!principal) return undefined
-        const snapshot = await gatewayAuth.bootstrap<unknown>(permissionPaths[kind], captured.signal, kind)
-        const {namespace, environment} = runtimePermissionScope(import.meta.env.VITE_PERMISSION_NAMESPACE, import.meta.env.VITE_PERMISSION_ENVIRONMENT)
-        if (!namespace || !environment || !isPermissionSnapshot(snapshot)
-          || snapshot.issuer !== principal.issuer || snapshot.subject !== principal.subject
-          || snapshot.catalogScope.tenantId !== principal.tenantId || snapshot.catalogScope.businessCode !== 'xingyuan'
-          || snapshot.catalogScope.applicationCode !== 'tianji' || snapshot.catalogScope.namespaceCode !== namespace
-          || snapshot.catalogScope.environment !== environment || Date.parse(snapshot.snapshotExpiresAt) <= Date.now()) {
-          throw new Error('权限范围或登录身份不匹配')
-        }
-        return {identity: principal, snapshot, binding: snapshotContext(snapshot, captured.epoch)}
+        return principal && loadAuthorization(kind, principal, captured)
       }))
       captured.assertCurrent()
       if (serial !== sequence.current) return
       const next: Authorizations = {}
       let failure: PromiseRejectedResult | undefined
       for (const [index, entry] of result.entries()) {
-        if (entry.status === 'fulfilled') next[resourceKinds[index]] = entry.value
+        if (entry.status === 'fulfilled') {
+          const kind = resourceKinds[index]
+          if (entry.value?.permissionEpoch === gatewayAuth.permissionContext(kind).epoch) next[kind] = entry.value
+        }
         else failure = entry
       }
       if (!next.agent && !next.process && failure) throw failure.reason
@@ -185,14 +205,48 @@ export function AuthProvider({children}: {children: ReactNode}) {
         setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
       }
     }
-  }, [dualResources])
+  }, [dualResources, rejectActorChange])
+
+  const refreshPermission = useCallback(async (kind: TianjiResource) => {
+    if (permissionRefreshes[kind] !== 'needed' || scopedRequests.current[kind]) return
+    const controller = new AbortController()
+    scopedRequests.current[kind] = controller
+    const view = gatewayAuth.permissionContext(kind).capture(controller.signal)
+    const session = gatewayAuth.context.capture(view.signal)
+    setPermissionRefreshes(current => ({...current, [kind]: 'checking'}))
+    try {
+      const [identity, peer] = await Promise.all([gatewayAuth.identity(kind), gatewayAuth.identity(kind === 'agent' ? 'process' : 'agent')])
+      session.assertCurrent()
+      if (identity && (!isCanonicalTenant(identity.tenantId) || (peer && !sameActor(identity, peer)))) {
+        rejectActorChange()
+        return
+      }
+      if (identity) {
+        const authorization = await loadAuthorization(kind, identity, session)
+        session.assertCurrent()
+        setAuthorizations(current => ({...current, [kind]: authorization}))
+        setStatus('ready')
+      }
+      setPermissionRefreshes(current => ({...current, [kind]: undefined}))
+    } catch {
+      if (!session.signal.aborted) setPermissionRefreshes(current => ({...current, [kind]: 'needed'}))
+    } finally {
+      if (scopedRequests.current[kind] === controller) delete scopedRequests.current[kind]
+    }
+  }, [permissionRefreshes, rejectActorChange])
 
   useEffect(() => {
     let active = true
+    const clearScopedRequests = () => {
+      for (const controller of Object.values(scopedRequests.current)) controller?.abort()
+      scopedRequests.current = {}
+    }
     const unsubscribe = gatewayAuth.context.subscribe(() => {
       sequence.current += 1
       pending.current?.abort()
+      clearScopedRequests()
       setAuthorizations({})
+      setPermissionRefreshes({})
       setStatus(pendingLogin.current && !pendingLogin.current.signal.aborted ? 'loading' : 'signed-out')
     })
     const unsubscribeSessions = gatewayAuth.subscribeSessions(() => {
@@ -202,7 +256,14 @@ export function AuthProvider({children}: {children: ReactNode}) {
         if (active && epoch === gatewayAuth.context.epoch && !pendingLogin.current && !loggingOut.current) void retry()
       })
     })
-    setAuthFailureHandler(failure => {
+    setAuthFailureHandler((failure, resource) => {
+      if (failure === 'forbidden' && resource && dualResources) {
+        scopedRequests.current[resource]?.abort()
+        delete scopedRequests.current[resource]
+        setAuthorizations(current => ({...current, [resource]: undefined}))
+        setPermissionRefreshes(current => ({...current, [resource]: 'needed'}))
+        return
+      }
       setAuthorizations({})
       setStatus(failure === 'unauthenticated' ? 'signed-out' : 'forbidden')
       setError(failure === 'tenant-changed' ? '租户会话已变化，请重新验证。' : undefined)
@@ -214,6 +275,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
       unsubscribeSessions()
       sequence.current += 1
       pending.current?.abort()
+      clearScopedRequests()
       pendingLogin.current?.abort()
       setAuthFailureHandler(() => {})
     }
@@ -271,13 +333,17 @@ export function AuthProvider({children}: {children: ReactNode}) {
       if (isCurrent()) setError('退出操作未完成，请重试。')
     }
   }, [])
-  const allows = useCallback((resource: string) => resource === 'tianji.app.console'
-    ? canOpenConsole(authorizations, dualResources)
-    : hasPermission(resource, authorizations[dualResources ? permissionResource(resource) : 'agent']), [authorizations, dualResources])
-  const value = useMemo(() => ({status, authorization: authorizations.agent ?? authorizations.process, authorizations,
+  const allows = useCallback((resource: string) => {
+    if (resource === 'tianji.app.console') return canOpenConsole(authorizations, dualResources)
+    const kind = dualResources ? permissionResource(resource) : 'agent'
+    return hasPermission(resource, kind, authorizations[kind])
+  }, [authorizations, dualResources])
+  const visibleStatus = status === 'ready' && !canOpenConsole(authorizations, dualResources) ? 'forbidden' : status
+  const value = useMemo(() => ({status: visibleStatus, authorization: authorizations.agent ?? authorizations.process, authorizations,
     dualResources, error, allows, login, logout, retry, popupUnavailable, standaloneUrl: gatewayAuth.standaloneUrl(),
-    missingResources: dualResources ? resourceKinds.filter(kind => !authorizations[kind]) : undefined}),
-  [status, authorizations, dualResources, error, allows, login, logout, retry, popupUnavailable])
+    missingResources: dualResources ? resourceKinds.filter(kind => !authorizations[kind] && !permissionRefreshes[kind]) : undefined,
+    permissionRefreshes, refreshPermission}),
+  [visibleStatus, authorizations, dualResources, error, allows, login, logout, retry, popupUnavailable, permissionRefreshes, refreshPermission])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

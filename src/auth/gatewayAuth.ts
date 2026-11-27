@@ -66,6 +66,11 @@ export function createTianjiAuth(text: string | undefined, base: string,
   browser: Runtime, options: Omit<PublicOAuthClientOptions, 'registrations' | 'activeResource'> = {}) {
   const config = readConfig(text, base)
   const context = new AuthRequestContext()
+  const permissionContexts = {agent: new AuthRequestContext(), process: new AuthRequestContext()}
+  context.subscribe(() => {
+    permissionContexts.agent.invalidate()
+    permissionContexts.process.invalidate()
+  })
   const client = config && createPublicOAuthClient({...options, registrations: config.registrations, activeResource: config.activeResource,
     browserWindow: options.browserWindow ?? browser})
   const agents = config?.registrations.filter(registration => registration.resource === config.resource) ?? []
@@ -112,6 +117,7 @@ export function createTianjiAuth(text: string | undefined, base: string,
 
   return {
     context,
+    permissionContext: (resource: TianjiResource) => permissionContexts[resource],
     usesDualResources: () => config?.processResource !== undefined,
     subscribeSessions: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     identity: async (resource: TianjiResource = 'agent') => identity(resource),
@@ -123,7 +129,10 @@ export function createTianjiAuth(text: string | undefined, base: string,
         throw new ApiError('可信租户上下文已变化', 409, 'TIANJI_TENANT_CONTEXT_CHANGED', {retryable: false})
       }
       const grant = client.authority(registration.id)
-      return {...grant, context, authorizationHeader: () => {
+      const requestContext = config?.processResource !== undefined ? permissionContexts[resource] : context
+      const captured = requestContext.capture()
+      return {...grant, context: requestContext, authorizationHeader: () => {
+        captured.assertCurrent()
         if (selection(resource)?.id !== registration.id || client.identity(registration.id) !== principal) {
           throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
         }

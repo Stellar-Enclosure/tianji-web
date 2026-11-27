@@ -5,10 +5,16 @@ export const TENANT_HEADER = 'X-Egon-Tianji-Tenant'
 export const isCanonicalTenant = (value: string): boolean => /^[1-9][0-9]{0,18}$/.test(value)
   && BigInt(value) <= 9_223_372_036_854_775_807n
 export type AuthFailure = 'unauthenticated' | 'forbidden' | 'tenant-changed'
-let authFailureHandler: (failure: AuthFailure) => void = () => {}
+type AuthFailureHandler = (failure: AuthFailure, resource?: TianjiResource) => void
+let authFailureHandler: AuthFailureHandler = () => {}
 
-export const setAuthFailureHandler = (handler: (failure: AuthFailure) => void): void => { authFailureHandler = handler }
-export const notifyAuthFailure = (failure: AuthFailure): void => {
+export const setAuthFailureHandler = (handler: AuthFailureHandler): void => { authFailureHandler = handler }
+export const notifyAuthFailure = (failure: AuthFailure, resource?: TianjiResource): void => {
+  if (failure === 'forbidden' && resource && gatewayAuth.usesDualResources()) {
+    gatewayAuth.permissionContext(resource).invalidate()
+    authFailureHandler(failure, resource)
+    return
+  }
   if (failure === 'tenant-changed') gatewayAuth.invalidate()
   else if (failure === 'forbidden') gatewayAuth.context.invalidate()
   authFailureHandler(failure)
@@ -38,7 +44,7 @@ function apiResource(path: string): TianjiResource {
 export const createTianjiTransport = (tenantId: string, resource: TianjiResource, timeout?: number, fetcher: typeof fetch = fetchResponse) => {
   const authority = gatewayAuth.authority(tenantId, resource)
   return createHttpClient({baseUrl: authority.apiBaseUrl, authority, timeout, fetch: fetcher,
-    onAuthError: status => notifyAuthFailure(status === 401 ? 'unauthenticated' : 'forbidden')})
+    onAuthError: status => notifyAuthFailure(status === 401 ? 'unauthenticated' : 'forbidden', resource)})
 }
 
 export const requestJson = async <T>(

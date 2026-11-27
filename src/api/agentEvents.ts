@@ -31,7 +31,8 @@ export async function observeAgentRun(options: Readonly<{
     throw new AgentStreamError('INVALID_STREAM')
   }
   if (options.signal.aborted) return
-  const captured = gatewayAuth.context.capture(options.signal)
+  const context = gatewayAuth.usesDualResources() ? gatewayAuth.permissionContext('agent') : gatewayAuth.context
+  const captured = context.capture(options.signal)
   const transport = (() => {
     try { return createTianjiTransport(options.tenantId, 'agent', CONNECT_TIMEOUT) }
     catch (failure) { throwStreamFailure(failure); throw failure }

@@ -2,7 +2,7 @@ import {webcrypto} from 'node:crypto'
 import type {PublicOAuthRegistration} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
-import {notifyAuthFailure} from '../api/client'
+import {notifyAuthFailure, requestJson} from '../api/client'
 import {identity, snapshot} from '../test/fixtures'
 import {AuthProvider, useAuth} from './AuthContext'
 import {createTianjiAuth, gatewayAuth, permissionPaths} from './gatewayAuth'
@@ -14,6 +14,7 @@ function Probe() {
     <span data-testid="can-cancel-run">{String(auth.allows('tianji.button.runDetail.cancel'))}</span>
     <span data-testid="can-read-release">{String(auth.allows('tianji.page.processReleases'))}</span>
     <span>{auth.error}</span>
+    {auth.permissionRefreshes?.process && <button onClick={() => void auth.refreshPermission?.('process')}>重新验证流程权限</button>}
     <button onClick={() => void auth.retry()}>重新验证</button>
     <button onClick={() => void auth.logout()}>退出登录</button></div>
 }
@@ -51,7 +52,7 @@ describe('authenticated tenant context', () => {
     vi.spyOn(gatewayAuth, 'identity').mockResolvedValue(identity())
     vi.spyOn(gatewayAuth, 'bootstrap').mockResolvedValue(snapshot())
   })
-  afterEach(() => { gatewayAuth.context.invalidate(); vi.restoreAllMocks(); vi.unstubAllEnvs(); sessionStorage.clear() })
+  afterEach(() => { gatewayAuth.context.invalidate(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
   it('accepts only the matching verified permission view and clears it on context change', async () => {
     render(<AuthProvider><Probe /></AuthProvider>)
@@ -125,6 +126,83 @@ describe('authenticated tenant context', () => {
     expect(gatewayAuth.bootstrap).not.toHaveBeenCalled()
     expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('false')
     expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
+  })
+
+  it.each([
+    ['agent', '/api/tianji/v1/agent-runs', 'can-cancel-run', 'can-read-release'],
+    ['process', '/api/tianji/v1/process-releases/v1', 'can-read-release', 'can-cancel-run'],
+  ] as const)('clears only %s permissions on a business 403 without replaying the request', async (kind, path, denied, peer) => {
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(true)
+    vi.mocked(gatewayAuth.bootstrap).mockImplementation(async <T,>(name: string) =>
+      (name === permissionPaths.agent ? snapshot() : snapshot('20', [releaseRead])) as T)
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({code: 'TIANJI_PERMISSION_DENIED'}, {status: 403}))
+    vi.stubGlobal('fetch', fetcher)
+    render(<AuthProvider><Probe /></AuthProvider>)
+    expect(await screen.findByText('ready')).toBeInTheDocument()
+    expect(screen.getByTestId(denied)).toHaveTextContent('true')
+    expect(screen.getByTestId(peer)).toHaveTextContent('true')
+    const failedRequest = gatewayAuth.permissionContext(kind).capture()
+    const peerRequest = gatewayAuth.permissionContext(kind === 'agent' ? 'process' : 'agent').capture()
+    const session = gatewayAuth.context.capture()
+
+    await act(async () => {
+      await expect(requestJson(path, '20')).rejects.toMatchObject({status: 403, code: 'TIANJI_PERMISSION_DENIED'})
+    })
+    expect(screen.getByTestId('status')).toHaveTextContent('ready')
+    expect(screen.getByTestId(denied)).toHaveTextContent('false')
+    expect(screen.getByTestId(peer)).toHaveTextContent('true')
+    expect(failedRequest.signal.aborted).toBe(true)
+    expect(peerRequest.signal.aborted).toBe(false)
+    expect(session.signal.aborted).toBe(false)
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(2)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('revalidates the denied Resource only once per action and preserves the peer across snapshot 403', async () => {
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(true)
+    vi.mocked(gatewayAuth.bootstrap).mockImplementation(async <T,>(path: string) =>
+      (path === permissionPaths.agent ? snapshot() : snapshot('20', [releaseRead])) as T)
+    render(<AuthProvider><Probe /></AuthProvider>)
+    await screen.findByText('ready')
+    act(() => notifyAuthFailure('forbidden', 'process'))
+    vi.mocked(gatewayAuth.bootstrap).mockRejectedValueOnce({status: 403})
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: '重新验证流程权限'})) })
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(3)
+    expect(gatewayAuth.bootstrap).toHaveBeenLastCalledWith(permissionPaths.process, expect.any(AbortSignal), 'process')
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('true')
+
+    const completion = deferred<unknown>()
+    vi.mocked(gatewayAuth.bootstrap).mockReturnValueOnce(completion.promise)
+    const button = screen.getByRole('button', {name: '重新验证流程权限'})
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(4))
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('true')
+    await act(async () => { completion.resolve(snapshot('20', [releaseRead])); await completion.promise })
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('true')
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('true')
+    expect(screen.queryByRole('button', {name: '重新验证流程权限'})).toBeNull()
+  })
+
+  it('rejects a Resource refresh that completes after global invalidation', async () => {
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(true)
+    vi.mocked(gatewayAuth.bootstrap).mockImplementation(async <T,>(path: string) =>
+      (path === permissionPaths.agent ? snapshot() : snapshot('20', [releaseRead])) as T)
+    render(<AuthProvider><Probe /></AuthProvider>)
+    await screen.findByText('ready')
+    act(() => notifyAuthFailure('forbidden', 'process'))
+    const completion = deferred<unknown>()
+    vi.mocked(gatewayAuth.bootstrap).mockReturnValueOnce(completion.promise)
+    fireEvent.click(screen.getByRole('button', {name: '重新验证流程权限'}))
+    await waitFor(() => expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(3))
+    const signal = vi.mocked(gatewayAuth.bootstrap).mock.lastCall?.[1]
+    act(() => notifyAuthFailure('tenant-changed'))
+    expect(signal?.aborted).toBe(true)
+    await act(async () => { completion.resolve(snapshot('20', [releaseRead])); await completion.promise })
+    expect(screen.getByTestId('status')).toHaveTextContent('forbidden')
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('false')
   })
 
   it('prunes the old actor’s recovery pointers before bootstrap even when the new actor has no APP access', async () => {

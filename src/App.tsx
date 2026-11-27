@@ -10,7 +10,7 @@ import {
 import {Alert, Button, Card, Result, Spin, Tag} from 'antd'
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react'
 import {createBrowserRouter, createMemoryRouter, Link, matchPath, Navigate, Outlet, Route, RouterProvider, Routes, useLocation, useNavigate} from 'react-router-dom'
-import {AuthProvider, useAuth} from './auth/AuthContext'
+import {AuthProvider, useAuth, type PermissionRefreshes} from './auth/AuthContext'
 import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK, type TianjiResource} from './auth/gatewayAuth'
 import {permissionResource} from './permissions/registry'
 import AgentRunDetailPage from './pages/AgentRunDetailPage'
@@ -44,6 +44,7 @@ const landingPages = [
   ['tianji.page.cases', '/cases'],
 ] as const
 const resourceLabels: Record<TianjiResource, string> = {agent: '授权 Agent', process: '授权流程'}
+const refreshLabels: Record<TianjiResource, string> = {agent: '重新验证 Agent 权限', process: '重新验证流程权限'}
 const loginResource = (pathname: string): TianjiResource => {
   const key = matchTianjiRoute(pathname)?.route.resourceKey
   return key ? permissionResource(key) : 'agent'
@@ -117,9 +118,10 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
 }
 
 function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: WorkbenchHost}) {
-  const {status, error, login, retry, authorization, allows, standaloneUrl, missingResources} = useAuth()
+  const {status, error, login, retry, authorization, allows, standaloneUrl, missingResources, permissionRefreshes, refreshPermission} = useAuth()
   const {pathname} = useLocation()
   const navigate = useNavigate()
+  const permissionActions = permissionRefreshButtons(permissionRefreshes, refreshPermission)
 
   const pages = useMemo(() => {
     if (!authorization) return []
@@ -163,7 +165,8 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
               extra={status === 'signed-out' ? [
                 <Button key="login" type="primary" onClick={() => void login(pathname)}>登录</Button>,
                 standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>,
-              ] : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>,
+              ] : [...(permissionActions.length > 0 ? permissionActions
+                : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>]),
                 ...authorizationButtons(missingResources, resource => login(pathname, resource))]}
             />
           </Card>
@@ -227,8 +230,9 @@ function LegacyBusinessHandoff({canReturn = false}: {canReturn?: boolean}) {
 }
 
 function SessionRoutes({legacy}: {legacy: boolean}) {
-  const {status, error, login, retry, allows, standaloneUrl, missingResources, popupUnavailable} = useAuth()
+  const {status, error, login, retry, allows, standaloneUrl, missingResources, popupUnavailable, permissionRefreshes, refreshPermission} = useAuth()
   const {pathname} = useLocation()
+  const permissionActions = permissionRefreshButtons(permissionRefreshes, refreshPermission)
   if (legacy) return <LegacyBusinessHandoff canReturn={status === 'ready' && allows('tianji.app.console')} />
   if (status === 'loading') return <Spin fullscreen description="正在验证会话" />
   if (status !== 'ready') {
@@ -239,7 +243,8 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
         extra={[
           ...(status === 'signed-out' ? [<Button key="login" type="primary" onClick={() => login(pathname, loginResource(pathname))}>登录</Button>,
             standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>]
-            : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>,
+            : [...(permissionActions.length > 0 ? permissionActions
+              : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>]),
               ...authorizationButtons(missingResources, resource => login(pathname, resource))]),
           popupUnavailable && <Button key="same-tab" onClick={() => login(pathname, popupUnavailable, true)}>在当前页面授权</Button>,
         ]} />
@@ -271,10 +276,19 @@ function authorizationButtons(resources: readonly TianjiResource[] | undefined, 
     <Button key={resource} onClick={() => login(resource)}>{resourceLabels[resource]}</Button>)
 }
 
+function permissionRefreshButtons(refreshes?: Readonly<PermissionRefreshes>, refresh?: (resource: TianjiResource) => Promise<void>) {
+  return refresh ? (['agent', 'process'] as const).flatMap(kind => {
+    const state = refreshes?.[kind]
+    return state ? [<Button key={kind + '-permissions'} loading={state === 'checking'}
+      onClick={() => void refresh(kind)}>{refreshLabels[kind]}</Button>] : []
+  }) : []
+}
+
 function AuthorizationButtons() {
-  const {login, error, missingResources, popupUnavailable} = useAuth()
+  const {login, error, missingResources, popupUnavailable, permissionRefreshes, refreshPermission} = useAuth()
   const {pathname} = useLocation()
   return <>{authorizationButtons(missingResources, resource => login(pathname, resource))}
+    {permissionRefreshButtons(permissionRefreshes, refreshPermission)}
     {popupUnavailable && <Button onClick={() => login(pathname, popupUnavailable, true)}>在当前页面授权</Button>}
     {error && <span role="status">{error}</span>}</>
 }
