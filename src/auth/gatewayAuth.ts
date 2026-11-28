@@ -5,19 +5,25 @@ import {runtimeOAuthConfig} from '../runtimeConfig'
 
 export const LOGIN_CALLBACK = '/auth/oidc/callback/:registrationId'
 export const POPUP_CALLBACK = '/auth/oidc/popup/:registrationId'
+const PLATFORM_KEY = 'tianji'
 export type TianjiResource = 'agent' | 'process'
 export const permissionPaths = {
   agent: '/api/v1/authorization/effective-permissions',
   process: '/api/tianji/v1/authorization/effective-permissions',
 } as const
 
+interface TianjiRegistration extends PublicOAuthRegistration {
+  readonly embeddedPopupRedirectUri?: string
+}
+
 interface TianjiOAuthConfig {
   readonly webOrigin: string
+  readonly embeddedOrigin?: string
   readonly resource: string
   readonly processResource?: string
   readonly apiBaseUrl: string
   readonly activeResource: string
-  readonly registrations: readonly PublicOAuthRegistration[]
+  readonly registrations: readonly TianjiRegistration[]
 }
 
 type PortalProps = {readonly embedded?: boolean; readonly resourceContext?: {readonly resource: string; readonly issuer: string; readonly tenantId: string}}
@@ -38,9 +44,13 @@ function readConfig(text: string | undefined, base: string): TianjiOAuthConfig |
   if (!text) return undefined
   try {
     const config = JSON.parse(text) as TianjiOAuthConfig
-    const {webOrigin, resource, processResource, apiBaseUrl, registrations, activeResource} = config
+    const {webOrigin, embeddedOrigin, resource, processResource, apiBaseUrl, registrations, activeResource} = config
     const origin = new URL(webOrigin)
     if (origin.origin !== webOrigin || origin.protocol !== 'https:' || !Array.isArray(registrations)) throw invalid()
+    if (embeddedOrigin !== undefined) {
+      const portalOrigin = new URL(embeddedOrigin)
+      if (portalOrigin.origin !== embeddedOrigin || portalOrigin.protocol !== 'https:') throw invalid()
+    }
     if (processResource !== undefined && (processResource !== webOrigin + '/process-identity'
       || resource !== webOrigin + '/api')) throw invalid()
     const agents = registrations.filter(registration => registration.resource === resource)
@@ -53,10 +63,13 @@ function readConfig(text: string | undefined, base: string): TianjiOAuthConfig |
       }
     }
     const path = (route: string, id: string) => webOrigin + base + route.slice(1).replace(':registrationId', encodeURIComponent(id))
+    const embeddedPopupPath = (id: string) => `${embeddedOrigin}/auth/oidc/child-popup/${PLATFORM_KEY}/${encodeURIComponent(id)}`
     for (const registration of registrations) {
       if ((registration.resource !== resource && registration.resource !== processResource) || registration.apiBaseUrl !== apiBaseUrl
         || registration.redirectUri !== path(LOGIN_CALLBACK, registration.id)
-        || (registration.popupRedirectUri !== undefined && registration.popupRedirectUri !== path(POPUP_CALLBACK, registration.id))) throw invalid()
+        || (registration.popupRedirectUri !== undefined && registration.popupRedirectUri !== path(POPUP_CALLBACK, registration.id))
+        || (registration.embeddedPopupRedirectUri !== undefined
+          && (!embeddedOrigin || registration.embeddedPopupRedirectUri !== embeddedPopupPath(registration.id)))) throw invalid()
     }
     return config
   } catch { throw invalid() }
@@ -71,7 +84,20 @@ export function createTianjiAuth(text: string | undefined, base: string,
     permissionContexts.agent.invalidate()
     permissionContexts.process.invalidate()
   })
-  const client = config && createPublicOAuthClient({...options, registrations: config.registrations, activeResource: config.activeResource,
+  const embedded = () => browser.__POWERED_BY_WUJIE__ === true || browser.$wujie?.props?.embedded === true
+  const useEmbeddedPortalPopup = Boolean(config?.embeddedOrigin && embedded() && browser.origin === config.embeddedOrigin)
+  const effectiveRegistrations = config?.registrations.map(registration => {
+    const {embeddedPopupRedirectUri, ...baseRegistration} = registration
+    if (useEmbeddedPortalPopup && embeddedPopupRedirectUri && config.embeddedOrigin) {
+      return {
+        ...baseRegistration,
+        redirectUri: `${config.embeddedOrigin}/auth/oidc/child-callback/${PLATFORM_KEY}/${encodeURIComponent(registration.id)}`,
+        popupRedirectUri: embeddedPopupRedirectUri,
+      }
+    }
+    return baseRegistration
+  })
+  const client = config && effectiveRegistrations && createPublicOAuthClient({...options, registrations: effectiveRegistrations, activeResource: config.activeResource,
     browserWindow: options.browserWindow ?? browser})
   const agents = config?.registrations.filter(registration => registration.resource === config.resource) ?? []
   const listeners = new Set<() => void>()
@@ -84,8 +110,6 @@ export function createTianjiAuth(text: string | undefined, base: string,
       listeners.forEach(listener => listener())
     })
   }
-
-  const embedded = () => browser.__POWERED_BY_WUJIE__ === true || browser.$wujie?.props?.embedded === true
   const activeAgent = () => {
     if (!config) return undefined
     if (!embedded()) return browser.location.origin === config.webOrigin ? agents.find(agent => agent.id === selected) : undefined
@@ -153,7 +177,10 @@ export function createTianjiAuth(text: string | undefined, base: string,
       oauth.selectResource(id)
       if (!redirect && (embedded() || (config?.processResource !== undefined && (identity('agent') || identity('process'))))) {
         // Wujie's location can describe the child URL while the native opener still has Portal's origin.
-        if (browser.origin !== config?.webOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
+        const reg = selection(resource)
+        const allowedOrigin = browser.origin === config?.webOrigin
+          || (embedded() && config?.embeddedOrigin !== undefined && browser.origin === config.embeddedOrigin && Boolean(reg?.embeddedPopupRedirectUri))
+        if (!allowedOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
         await oauth.authorizeInPopup(id, signal)
         return
       }
