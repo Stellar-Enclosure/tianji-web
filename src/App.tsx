@@ -118,8 +118,7 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
 }
 
 function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: WorkbenchHost}) {
-  const {status, error, login, retry, authorization, allows, standaloneUrl, missingResources, permissionRefreshes, refreshPermission} = useAuth()
-  const {pathname} = useLocation()
+  const {status, error, retry, authorization, allows, permissionRefreshes, refreshPermission} = useAuth()
   const navigate = useNavigate()
   const permissionActions = permissionRefreshButtons(permissionRefreshes, refreshPermission)
 
@@ -160,14 +159,9 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
           <Card variant="borderless" className="auth-card">
             <Result
               status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
-              title={status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '登录天机'}
-              subTitle={error ?? (status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '使用平台账号继续。')}
-              extra={status === 'signed-out' ? [
-                <Button key="login" type="primary" onClick={() => void login(pathname)}>登录</Button>,
-                standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>,
-              ] : [...(permissionActions.length > 0 ? permissionActions
-                : [<Button key="retry" type="primary" onClick={() => void retry()}>重新验证</Button>]),
-                ...authorizationButtons(missingResources, resource => login(pathname, resource))]}
+              title={status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '当前登录已失效'}
+              subTitle={error ?? (status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '请返回门户重新登录。')}
+              extra={status === 'error' ? <Button onClick={() => void retry()}>重试</Button> : permissionActions}
             />
           </Card>
         </main>

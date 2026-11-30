@@ -138,6 +138,7 @@ function clearRecoveryPointers() {
 
 export function AuthProvider({children}: {children: ReactNode}) {
   const dualResources = gatewayAuth.usesDualResources()
+  const embedded = gatewayAuth.isEmbedded()
   const [authorizations, setAuthorizations] = useState<Authorizations>({})
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [error, setError] = useState<string>()
@@ -154,21 +155,31 @@ export function AuthProvider({children}: {children: ReactNode}) {
     setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
   }, [])
 
-  const retry = useCallback(async () => {
-    gatewayAuth.context.invalidate()
-    pending.current?.abort()
+  const retry = useCallback(async (background = false) => {
+    if (background && pending.current && !pending.current.signal.aborted) return
+    if (!background) {
+      gatewayAuth.context.invalidate()
+      pending.current?.abort()
+      setAuthorizations({})
+      setStatus('loading')
+      setError(undefined)
+    }
     const controller = new AbortController()
     pending.current = controller
     const serial = ++sequence.current
-    setAuthorizations({})
-    setStatus('loading')
-    setError(undefined)
     try {
-      const [agent, process] = await Promise.all([gatewayAuth.identity(),
-        dualResources ? gatewayAuth.identity('process') : undefined])
+      const [agentResult, processResult] = await Promise.allSettled([gatewayAuth.identity('agent', controller.signal),
+        dualResources ? gatewayAuth.identity('process', controller.signal) : undefined])
       if (serial !== sequence.current) return
+      const agent = agentResult.status === 'fulfilled' ? agentResult.value : undefined
+      const process = processResult.status === 'fulfilled' ? processResult.value : undefined
       const identity = agent ?? process
-      if (!identity) { setStatus('signed-out'); return }
+      if (!identity) {
+        if (agentResult.status === 'rejected') throw agentResult.reason
+        if (processResult.status === 'rejected') throw processResult.reason
+        setStatus('signed-out')
+        return
+      }
       const captured = gatewayAuth.context.capture(controller.signal)
       if (!isCanonicalTenant(identity.tenantId)) throw new Error('可信租户上下文不可用')
       if (agent && process && !sameActor(agent, process)) { rejectActorChange(); return }
@@ -196,14 +207,20 @@ export function AuthProvider({children}: {children: ReactNode}) {
       setStatus(canOpenConsole(next, dualResources) ? 'ready' : 'forbidden')
     } catch (failure) {
       if (controller.signal.aborted || serial !== sequence.current) return
+      const status = typeof failure === 'object' && failure !== null && 'status' in failure ? failure.status : undefined
+      const code = failure instanceof PublicOAuthError ? failure.code : undefined
+      if (background && status !== 401 && status !== 403 && code !== 'AUTHORIZATION_REQUIRED' && code !== 'AUTHORIZATION_REJECTED') return
       setAuthorizations({})
-      if ((failure instanceof PublicOAuthError && failure.code === 'AUTHORIZATION_REQUIRED')
-        || (typeof failure === 'object' && failure !== null && 'status' in failure && failure.status === 401)) {
+      if (status === 401 || code === 'AUTHORIZATION_REQUIRED') {
         setStatus('signed-out')
+      } else if (status === 403 || code === 'AUTHORIZATION_REJECTED') {
+        setStatus('forbidden')
       } else {
         setStatus('error')
         setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
       }
+    } finally {
+      if (pending.current === controller) pending.current = null
     }
   }, [dualResources, rejectActorChange])
 
@@ -285,13 +302,16 @@ export function AuthProvider({children}: {children: ReactNode}) {
     const expiries = Object.values(authorizations).flatMap(authorization => authorization
       ? [Date.parse(authorization.snapshot.snapshotExpiresAt)] : [])
     if (expiries.length === 0) return
-    const delay = Math.max(1, Math.min(Math.min(...expiries) - Date.now(), 2_147_483_647))
+    const remaining = Math.min(...expiries) - Date.now()
     const timer = setTimeout(() => {
-      if (dualResources) void retry()
+      if (dualResources || embedded) void retry()
       else gatewayAuth.context.invalidate()
-    }, delay)
-    return () => clearTimeout(timer)
-  }, [authorizations, dualResources, retry])
+    }, Math.max(1, Math.min(remaining, 2_147_483_647)))
+    const renewal = embedded && remaining > 5_000
+      ? setTimeout(() => void retry(true), Math.max(5_000, remaining - 20_000))
+      : undefined
+    return () => { clearTimeout(timer); clearTimeout(renewal) }
+  }, [authorizations, dualResources, embedded, retry])
 
   const login = useCallback((returnTo = '/', resource: TianjiResource = 'agent', redirect = false) => {
     pendingLogin.current?.abort()
@@ -341,9 +361,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
   const visibleStatus = status === 'ready' && !canOpenConsole(authorizations, dualResources) ? 'forbidden' : status
   const value = useMemo(() => ({status: visibleStatus, authorization: authorizations.agent ?? authorizations.process, authorizations,
     dualResources, error, allows, login, logout, retry, popupUnavailable, standaloneUrl: gatewayAuth.standaloneUrl(),
-    missingResources: dualResources ? resourceKinds.filter(kind => !authorizations[kind] && !permissionRefreshes[kind]) : undefined,
+    missingResources: dualResources && !embedded ? resourceKinds.filter(kind => !authorizations[kind] && !permissionRefreshes[kind]) : undefined,
     permissionRefreshes, refreshPermission}),
-  [visibleStatus, authorizations, dualResources, error, allows, login, logout, retry, popupUnavailable, permissionRefreshes, refreshPermission])
+  [visibleStatus, authorizations, dualResources, embedded, error, allows, login, logout, retry, popupUnavailable, permissionRefreshes, refreshPermission])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

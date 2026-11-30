@@ -26,7 +26,7 @@ interface TianjiOAuthConfig {
   readonly registrations: readonly TianjiRegistration[]
 }
 
-type PortalProps = {readonly embedded?: boolean; readonly resourceContext?: {readonly resource: string; readonly issuer: string; readonly tenantId: string}}
+type PortalProps = {readonly embedded?: boolean; readonly resourceContext?: {readonly resource: string; readonly issuer: string; readonly tenantId: string; readonly subject?: string}}
 type Runtime = Window & {$wujie?: {props?: PortalProps}; __POWERED_BY_WUJIE__?: boolean}
 
 const invalid = () => new PublicOAuthError('INVALID_CONFIGURATION')
@@ -85,10 +85,10 @@ export function createTianjiAuth(text: string | undefined, base: string,
     permissionContexts.process.invalidate()
   })
   const embedded = () => browser.__POWERED_BY_WUJIE__ === true || browser.$wujie?.props?.embedded === true
-  const useEmbeddedPortalPopup = Boolean(config?.embeddedOrigin && embedded() && browser.origin === config.embeddedOrigin)
+  const usePortalSession = Boolean(config?.embeddedOrigin && embedded() && browser.origin === config.embeddedOrigin)
   const effectiveRegistrations = config?.registrations.map(registration => {
     const {embeddedPopupRedirectUri, ...baseRegistration} = registration
-    if (useEmbeddedPortalPopup && embeddedPopupRedirectUri && config.embeddedOrigin) {
+    if (usePortalSession && embeddedPopupRedirectUri && config.embeddedOrigin) {
       return {
         ...baseRegistration,
         redirectUri: `${config.embeddedOrigin}/auth/oidc/child-callback/${PLATFORM_KEY}/${encodeURIComponent(registration.id)}`,
@@ -133,6 +133,12 @@ export function createTianjiAuth(text: string | undefined, base: string,
     const registration = selection(resource)
     return registration ? client?.identity(registration.id) : undefined
   }
+  const authorizeEmbedded = (registration: TianjiRegistration, signal?: AbortSignal) => {
+    const subject = browser.$wujie?.props?.resourceContext?.subject
+    if (!client || !usePortalSession || !registration.embeddedPopupRedirectUri || !subject) throw invalid()
+    client.selectResource(registration.id)
+    return client.authorizeSilently(registration.id, signal, subject)
+  }
   const invalidate = () => {
     callback = undefined
     if (client) client.logout()
@@ -141,15 +147,20 @@ export function createTianjiAuth(text: string | undefined, base: string,
 
   return {
     context,
+    isEmbedded: embedded,
     permissionContext: (resource: TianjiResource) => permissionContexts[resource],
     usesDualResources: () => config?.processResource !== undefined,
     subscribeSessions: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
-    identity: async (resource: TianjiResource = 'agent') => identity(resource),
+    identity: async (resource: TianjiResource = 'agent', signal?: AbortSignal) => {
+      const registration = selection(resource)
+      return registration && (embedded() ? authorizeEmbedded(registration, signal) : client?.identity(registration.id))
+    },
     authority: (expectedTenant: string, resource: TianjiResource = 'agent'): ResourceRequestAuthority => {
       const registration = selection(resource)
       const principal = registration && client?.identity(registration.id)
-      if (!client || !registration || !principal) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
-      if (principal.tenantId !== expectedTenant) {
+      const subject = embedded() ? browser.$wujie?.props?.resourceContext?.subject : principal?.subject
+      if (!client || !registration || !subject) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+      if (registration.tenantId !== expectedTenant) {
         throw new ApiError('可信租户上下文已变化', 409, 'TIANJI_TENANT_CONTEXT_CHANGED', {retryable: false})
       }
       const grant = client.authority(registration.id)
@@ -157,7 +168,7 @@ export function createTianjiAuth(text: string | undefined, base: string,
       const captured = requestContext.capture()
       return {...grant, context: requestContext, authorizationHeader: () => {
         captured.assertCurrent()
-        if (selection(resource)?.id !== registration.id || client.identity(registration.id) !== principal) {
+        if (selection(resource)?.id !== registration.id || client.identity(registration.id)?.subject !== subject) {
           throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
         }
         return grant.authorizationHeader()
@@ -165,23 +176,23 @@ export function createTianjiAuth(text: string | undefined, base: string,
     },
     bootstrap: async <T,>(path: string, signal?: AbortSignal, resource: TianjiResource = 'agent'): Promise<T> => {
       const registration = selection(resource)
-      if (!registration || !client?.identity(registration.id)) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+      if (!client || !registration || (!embedded() && !client.identity(registration.id))) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
       if (path !== permissionPaths[resource]) throw invalid()
       return client.bootstrap<T>(path, registration.id, signal)
     },
     standaloneUrl: () => embedded() && config ? config.webOrigin + base : undefined,
     login: async (returnTo: string, signal?: AbortSignal, resource: TianjiResource = 'agent', redirect = false) => {
-      const {id} = required(selection(resource))
+      const registration = required(selection(resource))
       const oauth = required(client)
-      if (redirect && embedded()) throw new PublicOAuthError('POPUP_UNAVAILABLE')
-      oauth.selectResource(id)
-      if (!redirect && (embedded() || (config?.processResource !== undefined && (identity('agent') || identity('process'))))) {
-        // Wujie's location can describe the child URL while the native opener still has Portal's origin.
-        const reg = selection(resource)
-        const allowedOrigin = browser.origin === config?.webOrigin
-          || (embedded() && config?.embeddedOrigin !== undefined && browser.origin === config.embeddedOrigin && Boolean(reg?.embeddedPopupRedirectUri))
-        if (!allowedOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
-        await oauth.authorizeInPopup(id, signal)
+      if (embedded()) {
+        if (redirect) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+        await authorizeEmbedded(registration, signal)
+        return
+      }
+      oauth.selectResource(registration.id)
+      if (!redirect && config?.processResource !== undefined && (identity('agent') || identity('process'))) {
+        if (browser.origin !== config.webOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
+        await oauth.authorizeInPopup(registration.id, signal)
         return
       }
       signal?.throwIfAborted()
