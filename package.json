@@ -41,7 +41,10 @@
     "vitest": "^4.1.10"
   },
   "overrides": {
-    "react-i18next": { "typescript": "$typescript" }
+    "react-i18next": { "typescript": "$typescript" },
+    "@stellar-enclosure/stellar-enclosure-tianquan-jianshen-react-sdk": {
+      "@stellar-enclosure/stellar-enclosure-web-shared": "$@stellar-enclosure/stellar-enclosure-web-shared"
+    }
   },
   "repository": {
     "type": "git",
