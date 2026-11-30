@@ -152,7 +152,7 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
   }, [allows, navigate])
 
   const body = status === 'loading'
-    ? <Spin fullscreen description="正在验证会话" />
+    ? <SessionLoading />
     : status !== 'ready'
       ? (
         <main className="auth-shell">
@@ -223,12 +223,16 @@ function LegacyBusinessHandoff({canReturn = false}: {canReturn?: boolean}) {
   </Card></main>
 }
 
+function SessionLoading() {
+  return <div role="status" aria-live="polite" style={{padding: 24}}><Spin description="正在验证会话" /></div>
+}
+
 function SessionRoutes({legacy}: {legacy: boolean}) {
   const {status, error, login, retry, allows, standaloneUrl, missingResources, popupUnavailable, permissionRefreshes, refreshPermission} = useAuth()
   const {pathname} = useLocation()
   const permissionActions = permissionRefreshButtons(permissionRefreshes, refreshPermission)
   if (legacy) return <LegacyBusinessHandoff canReturn={status === 'ready' && allows('tianji.app.console')} />
-  if (status === 'loading') return <Spin fullscreen description="正在验证会话" />
+  if (status === 'loading') return <Shell><SessionLoading /></Shell>
   if (status !== 'ready') {
     return <main className="auth-shell"><Card variant="borderless" className="auth-card">
       <Result status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
@@ -297,9 +301,8 @@ function RequireResource({resource, children}: {resource: string; children: Reac
   return <Alert type="warning" showIcon message="当前身份不能访问此页面。" action={grant} />
 }
 
-function Shell() {
+function Shell({children}: {children?: ReactNode} = {}) {
   const {authorization, allows, logout} = useAuth()
-  if (!authorization) return null
   const embedded = (window as Window & {$wujie?: {props?: {embedded?: boolean}}}).$wujie?.props?.embedded === true
   const config: EnterpriseLayoutConfig = {
     platformName: '天机 · 智能编排',
@@ -317,13 +320,13 @@ function Shell() {
       ...(allows('tianji.menu.runs') ? [{key: 'runs', label: '运行记录', path: '/runs', activePathPrefixes: ['/runs'], icon: <AppstoreOutlined />}] : []),
       ...(allows('tianji.menu.cases') ? [{key: 'cases', label: '案件查询', path: '/cases', activePathPrefixes: ['/cases'], icon: <FolderOpenOutlined />}] : []),
     ],
-    actions: <><Tag color="success">会话已验证</Tag><AuthorizationButtons /></>,
-    user: {name: authorization.identity.subject, description: `租户 ${authorization.identity.tenantId}`,
+    actions: authorization ? <><Tag color="success">会话已验证</Tag><AuthorizationButtons /></> : undefined,
+    user: authorization ? {name: authorization.identity.subject, description: `租户 ${authorization.identity.tenantId}`,
       menu: [{key: 'logout', label: '退出登录', icon: <LogoutOutlined />, onClick: () => void logout()},
-        {key: 'sso-logout', label: '统一退出（SSO）', icon: <LogoutOutlined />, onClick: () => void logout(true)}]},
+        {key: 'sso-logout', label: '统一退出（SSO）', icon: <LogoutOutlined />, onClick: () => void logout(true)}]} : undefined,
     footer: {version: '0.0.1'},
     labels: {mainMenu: '主导航', userMenu: '用户菜单', openNavigation: '打开导航', version: '版本'},
     ...(embedded ? {hideHeader: true, hideFooter: true} : {}),
   }
-  return <EnterpriseLayout config={config}><Outlet /></EnterpriseLayout>
+  return <EnterpriseLayout config={config}>{children ?? (authorization ? <Outlet /> : null)}</EnterpriseLayout>
 }
