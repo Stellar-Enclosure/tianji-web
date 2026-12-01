@@ -47,6 +47,7 @@ const streamEvents = () => {
     return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(), {once: true}))
   })
   return async (...events: Parameters<Parameters<typeof observeAgentRun>[0]['onEvent']>[0][]) => {
+    fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
     await waitFor(() => expect(receive).toBeDefined())
     await act(async () => { events.forEach(event => receive?.(event)) })
   }
@@ -135,14 +136,19 @@ describe('Agent run detail', () => {
     await waitFor(() => expect(screen.getByRole('button', {name: /取消运行/})).toBeDisabled())
   })
 
-  it('aborts its event subscription when the page is closed', async () => {
+  it('reads the run once and aborts a manually started event read when the page closes', async () => {
     let signal: AbortSignal | undefined
     vi.mocked(observeAgentRun).mockImplementation(options => {
       signal = options.signal
       return new Promise(resolve => signal?.addEventListener('abort', () => resolve(), {once: true}))
     })
     const rendered = render(view())
+    const readEvents = await screen.findByRole('button', {name: '读取事件记录'})
+    expect(agentApi.get).toHaveBeenCalledOnce()
+    expect(observeAgentRun).not.toHaveBeenCalled()
+    fireEvent.click(readEvents)
     await waitFor(() => expect(signal).toBeDefined())
+    expect(observeAgentRun).toHaveBeenCalledWith(expect.objectContaining({singleConnection: true}))
     rendered.unmount()
     expect(signal?.aborted).toBe(true)
   })
@@ -171,11 +177,13 @@ describe('Agent run detail', () => {
     expect(agentApi.cancel).toHaveBeenCalledTimes(1)
   })
 
-  it('refreshes the snapshot when the event cursor has expired', async () => {
+  it('offers an explicit retry when the event cursor has expired without refreshing the run', async () => {
     vi.mocked(observeAgentRun).mockRejectedValue(new AgentStreamError('CURSOR_EXPIRED'))
     render(view())
+    fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
     expect(await screen.findByText(/部分历史事件已过期/)).toBeInTheDocument()
-    await waitFor(() => expect(agentApi.get).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('button', {name: '重试读取事件'})).toBeEnabled()
+    expect(agentApi.get).toHaveBeenCalledOnce()
   })
 
   it('shows unknown usage and fees for an existing terminal result without usage', async () => {
@@ -285,7 +293,7 @@ describe('Agent run detail', () => {
     }
   })
 
-  it('keeps generic timeline facts and current run result independent of a malformed Tool event', async () => {
+  it('keeps timeline facts and does not request new run state until the user refreshes it', async () => {
     const send = streamEvents()
     vi.mocked(agentApi.get).mockResolvedValueOnce(run()).mockResolvedValue(run('run-1', 'COMPLETED'))
     vi.mocked(agentApi.result).mockResolvedValue({...terminalResult(null, '现有执行结果'), sideEffectOutcome: 'UNKNOWN'})
@@ -294,8 +302,11 @@ describe('Agent run detail', () => {
       testEvent(1, 'TOOL_FINISHED', {...reportedTool, rawResult: 'private raw result'}),
       {...testEvent(2, 'RUN_STATUS_CHANGED', {from: 'RUNNING', status: 'COMPLETED'}), author: null},
     )
-    expect(await screen.findByText('现有执行结果')).toBeInTheDocument()
     expect(screen.getByText('#2 RUN_STATUS_CHANGED')).toBeInTheDocument()
+    expect(agentApi.get).toHaveBeenCalledOnce()
+    expect(agentApi.result).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', {name: '刷新运行'}))
+    expect(await screen.findByText('现有执行结果')).toBeInTheDocument()
     expect(screen.getByText(/外部操作结果待核对/)).toBeInTheDocument()
     expect(screen.getByText('工具事件详情未验证')).toBeInTheDocument()
     expect(screen.queryByText('private raw result', {exact: false})).not.toBeInTheDocument()
@@ -307,7 +318,9 @@ describe('Agent run detail', () => {
     vi.mocked(agentApi.result).mockResolvedValue(terminalResult())
     let receive: Parameters<typeof observeAgentRun>[0]['onEvent'] | undefined
     vi.mocked(observeAgentRun).mockImplementation(options => { receive = options.onEvent; return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(), {once: true})) })
-    render(view()); await waitFor(() => expect(receive).toBeDefined())
+    render(view())
+    fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
+    await waitFor(() => expect(receive).toBeDefined())
     await act(async () => { receive?.({eventId: 'actual-terminal', runId: 'run-1', sequence: 1, type: 'RUN_STATUS_CHANGED', occurredAt: '2026-10-31T00:00:00Z', author: null, payload: {status: 'COMPLETED'}}) })
     expect(await screen.findByText('final answer')).toBeInTheDocument()
     expect(screen.getByText('#1 RUN_STATUS_CHANGED')).toBeInTheDocument()
@@ -315,10 +328,11 @@ describe('Agent run detail', () => {
     expect(screen.queryByRole('button', {name: '查询提取状态'})).not.toBeInTheDocument()
     expect(agentApi.get).toHaveBeenCalledWith('20', 'run-1', expect.any(AbortSignal))
     expect(agentApi.result).toHaveBeenCalledWith('20', 'run-1', expect.any(AbortSignal))
+    expect(agentApi.get).toHaveBeenCalledOnce()
     expect(observeAgentRun).toHaveBeenCalledTimes(1)
   })
 
-  it('pauses SSE stream when suspended in EmbeddedWorkbench and resumes from checkpointed sequence without duplicates', async () => {
+  it('stops an event read while hidden and resumes from its checkpoint only when clicked', async () => {
     vi.mocked(agentApi.get).mockResolvedValue(run('run-sse-resume'))
     const calls: Array<{afterSequence: number | null | undefined; signal: AbortSignal; onEvent: Parameters<typeof observeAgentRun>[0]['onEvent']}> = []
     vi.mocked(observeAgentRun).mockImplementation(options => {
@@ -351,6 +365,7 @@ describe('Agent run detail', () => {
         signal: new AbortController().signal,
       })
     })
+    fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
     await waitFor(() => expect(calls).toHaveLength(1))
 
     await act(async () => {
@@ -376,6 +391,9 @@ describe('Agent run detail', () => {
         signal: new AbortController().signal,
       })
     })
+    expect(calls).toHaveLength(1)
+    expect(agentApi.get).toHaveBeenCalledOnce()
+    fireEvent.click(await screen.findByRole('button', {name: '继续读取事件'}))
     await waitFor(() => expect(calls).toHaveLength(2))
     expect(calls[1]!.afterSequence).toBe(3)
 

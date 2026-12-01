@@ -79,6 +79,16 @@ describe('Agent SSE transport', () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
+  it('does not make a second request on server rotation during a manual event read', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(response(frame(1) + 'event: stream.reconnect\n\n'))
+    vi.stubGlobal('fetch', fetcher)
+    const received: AgentEvent[] = []
+    await observeAgentRun({tenantId: '20', runId: 'run-1', afterSequence: 0, signal: new AbortController().signal,
+      singleConnection: true, onEvent: value => received.push(value), onState: () => {}})
+    expect(received).toEqual([event(1)])
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
   it('invalidates the session on a tenant mismatch', async () => {
     const handler = vi.fn()
     setAuthFailureHandler(handler)

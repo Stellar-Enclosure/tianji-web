@@ -23,6 +23,7 @@ export async function observeAgentRun(options: Readonly<{
   runId: string
   afterSequence: number
   signal: AbortSignal
+  singleConnection?: boolean
   onEvent: (event: AgentEvent) => void
   onState: (state: ConnectionState) => void
 }>): Promise<void> {
@@ -67,6 +68,10 @@ export async function observeAgentRun(options: Readonly<{
         ...(cursor > 0 ? {'Last-Event-ID': String(cursor)} : {})},
       signal: AbortSignal.any([captured.signal, idle.signal])})
       if (outcome === 'complete') return
+      if (options.singleConnection) {
+        if (outcome === 'rotate') return
+        throw new AgentStreamError('DISCONNECTED')
+      }
       if (outcome === 'rotate' && performance.now() - started >= 1_000) {
         failures = 0
         await pause(250, captured.signal)
@@ -75,6 +80,7 @@ export async function observeAgentRun(options: Readonly<{
     } catch (failure) {
       throwStreamFailure(failure)
       captured.assertCurrent()
+      if (options.singleConnection) throw new AgentStreamError('DISCONNECTED')
     } finally {
       if (timer) clearTimeout(timer)
     }

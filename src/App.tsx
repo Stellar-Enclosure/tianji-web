@@ -128,8 +128,8 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
   }, [allows, authorization])
 
   const catalogStatus = useMemo(() => {
-    if (status === 'loading') return 'authorizing' as const
-    if (status === 'error') return 'failed' as const
+    // Keep manual recovery visible inside Portal while protected routes stay blocked.
+    if (status === 'loading' || status === 'expired' || status === 'error') return 'authorizing' as const
     if (status === 'ready') return 'ready' as const
     return 'denied' as const
   }, [status])
@@ -159,9 +159,10 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
           <Card variant="borderless" className="auth-card">
             <Result
               status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
-              title={status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '当前登录已失效'}
-              subTitle={error ?? (status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '请返回门户重新登录。')}
-              extra={status === 'error' ? <Button onClick={() => void retry()}>重试</Button> : permissionActions}
+              title={status === 'expired' ? '权限已过期' : status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '当前登录已失效'}
+              subTitle={error ?? (status === 'expired' ? '请重新验证权限。' : status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '请返回门户重新登录。')}
+              extra={status === 'error' || (status === 'expired' && !permissionActions.length)
+                ? <Button onClick={() => void retry()}>{status === 'expired' ? '重新验证' : '重试'}</Button> : permissionActions}
             />
           </Card>
         </main>
@@ -236,8 +237,8 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
   if (status !== 'ready') {
     return <main className="auth-shell"><Card variant="borderless" className="auth-card">
       <Result status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
-        title={status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '登录天机'}
-        subTitle={error ?? (status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '使用平台账号继续。')}
+      title={status === 'expired' ? '权限已过期' : status === 'forbidden' ? '没有访问权限' : status === 'error' ? '暂时无法验证' : '登录天机'}
+      subTitle={error ?? (status === 'expired' ? '请重新验证权限。' : status === 'forbidden' ? '当前身份没有访问天机控制台的权限。' : '使用平台账号继续。')}
         extra={[
           ...(status === 'signed-out' ? [<Button key="login" type="primary" onClick={() => login(pathname, loginResource(pathname))}>登录</Button>,
             standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">独立打开</a>]

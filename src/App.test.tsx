@@ -451,6 +451,24 @@ describe('Owned Process correlation routes', () => {
 })
 
 describe('Tianji workbench-1 embedded host mode', () => {
+  it.each([['expired', '权限已过期', '重新验证'], ['error', '暂时无法验证', '重试']] as const)(
+    'keeps %s recovery visible and waits for an explicit recovery action', async (status, title, action) => {
+      const reportCatalog = vi.fn<WorkbenchHost['reportCatalog']>().mockReturnValue({ok: true})
+      const host: WorkbenchHost = {attach: () => ({ok: true}), reportCatalog, requestNavigation: () => ({ok: true})}
+      const retry = vi.fn(async () => {})
+      vi.mocked(useAuth).mockReturnValue({...auth([]), status, authorization: undefined, retry})
+      render(<App workbenchHost={host} />)
+
+      expect(await screen.findByText(title)).toBeInTheDocument()
+      expect(reportCatalog).toHaveBeenLastCalledWith(expect.objectContaining({status: 'authorizing', pages: []}))
+      expect(screen.queryByRole('heading', {name: '运行记录'})).not.toBeInTheDocument()
+      expect(retry).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', {name: new RegExp(action.split('').join('\\s*'))}))
+      expect(retry).toHaveBeenCalledOnce()
+    },
+  )
+
   it('reports filtered catalog, omits EnterpriseLayout chrome, and renders owned + legacy handoff routes', async () => {
     const capturedPorts: WorkbenchPort[] = []
     const catalogUpdates: Array<{status: string; patterns: string[]}> = []

@@ -52,7 +52,7 @@ describe('authenticated tenant context', () => {
     vi.spyOn(gatewayAuth, 'identity').mockResolvedValue(identity())
     vi.spyOn(gatewayAuth, 'bootstrap').mockResolvedValue(snapshot())
   })
-  afterEach(() => { gatewayAuth.context.invalidate(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); sessionStorage.clear() })
+  afterEach(() => { gatewayAuth.context.invalidate(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
   it('accepts only the matching verified permission view and clears it on context change', async () => {
     render(<AuthProvider><Probe /></AuthProvider>)
@@ -62,6 +62,33 @@ describe('authenticated tenant context', () => {
     act(() => gatewayAuth.context.invalidate())
     expect(screen.getByTestId('status')).toHaveTextContent('signed-out')
     expect(screen.getByTestId('tenant')).toHaveTextContent('')
+  })
+
+  it('expires an embedded resource locally and reads the snapshot again only after a manual action', async () => {
+    vi.useFakeTimers()
+    const expiresAt = new Date(Date.now() + 30_000).toISOString()
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(true)
+    vi.spyOn(gatewayAuth, 'isEmbedded').mockReturnValue(true)
+    vi.mocked(gatewayAuth.bootstrap).mockImplementation(async <T,>(path: string) =>
+      (path === permissionPaths.agent ? snapshot() : {...snapshot('20', [releaseRead]), snapshotExpiresAt: expiresAt}) as T)
+    render(<AuthProvider><Probe /></AuthProvider>)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(screen.getByTestId('status')).toHaveTextContent('ready')
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('true')
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('false')
+    expect(screen.getByTestId('can-cancel-run')).toHaveTextContent('true')
+    expect(screen.getByText('部分权限已过期，请重新验证。')).toBeInTheDocument()
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(2)
+
+    vi.mocked(gatewayAuth.bootstrap).mockResolvedValueOnce(snapshot('20', [releaseRead]))
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: '重新验证流程权限'})) })
+    expect(screen.getByTestId('can-read-release')).toHaveTextContent('true')
+    expect(gatewayAuth.bootstrap).toHaveBeenCalledTimes(3)
+    expect(gatewayAuth.bootstrap).toHaveBeenLastCalledWith(permissionPaths.process, expect.any(AbortSignal), 'process')
   })
 
   it('rejects a permission snapshot from another tenant', async () => {

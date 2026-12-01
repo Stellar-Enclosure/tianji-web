@@ -44,14 +44,15 @@ export default function AgentRunDetailPage() {
 
 function AgentRunDetailContent({runId, identity}: {runId: string; identity: PublicOAuthIdentity}) {
   const {embedded, active, activeTabKey} = useEmbeddedWorkbench()
-  const streamEnabled = !embedded || active
   const tenant = identity.tenantId
   const {allows} = useAuth()
   const [run, setRun] = useState<AgentRun>()
   const [result, setResult] = useState<AgentResult>()
   const [events, setEvents] = useState<VisibleEvent[]>([])
   const [partials, setPartials] = useState<Map<string, string>>(new Map())
-  const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting' | 'ended'>('connecting')
+  const [readingEvents, setReadingEvents] = useState(false)
+  const [eventsRead, setEventsRead] = useState(false)
+  const [eventNotice, setEventNotice] = useState<string>()
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [reload, setReload] = useState(0)
@@ -62,6 +63,7 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
   const refreshSequence = useRef(0)
   const seenSequences = useRef(new Set<number>())
   const lifetime = useRef<AbortController | null>(null)
+  const eventRequest = useRef<AbortController | null>(null)
 
   useWorkbenchLeaveGuard(activeTabKey ?? `tianji:run:${runId}`, {
     dirty: false,
@@ -82,15 +84,46 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
   useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
-    if (!isRunId(runId) || !streamEnabled) return () => controller.abort()
+    if (!isRunId(runId)) return () => controller.abort()
+    // Avoid starting a request during React's development effect replay.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return
+      void refresh(controller.signal).catch(failure => {
+        if (controller.signal.aborted || isAbort(failure)) return
+        if (failure instanceof ApiError && failure.status === 503) setError('运行服务暂时不可用，请稍后刷新。')
+        else if (failure instanceof ApiError && failure.status === 404) setError('运行不存在，或当前身份无权查看。')
+        else setError('无法读取运行，请检查连接后重试。')
+      })
+    })
+    return () => {
+      controller.abort()
+      mutation.current?.abort()
+      refreshSequence.current += 1
+      if (lifetime.current === controller) lifetime.current = null
+    }
+  }, [runId, refresh, reload])
+
+  useEffect(() => () => {
+    const request = eventRequest.current
+    eventRequest.current = null
+    request?.abort()
+  }, [active])
+
+  const readEvents = async () => {
+    if (eventRequest.current || !run || !active) return
+    const controller = new AbortController()
+    eventRequest.current = controller
+    setReadingEvents(true)
+    setEventsRead(true)
+    setEventNotice(undefined)
     let checkpoint: Awaited<ReturnType<typeof openAgentEventCheckpoint>> | undefined
-    void (async () => {
+    try {
       checkpoint = await openAgentEventCheckpoint(identity, runId)
       controller.signal.throwIfAborted()
-      await refresh(controller.signal)
       await observeAgentRun({tenantId: tenant, runId, afterSequence: checkpoint.read(), signal: controller.signal,
-        onState: setConnection,
+        singleConnection: true, onState: () => {},
         onEvent: event => {
+          if (controller.signal.aborted) return
           checkpoint?.advance(event.sequence)
           if (seenSequences.current.has(event.sequence)) return
           seenSequences.current.add(event.sequence)
@@ -106,45 +139,24 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
               return next
             })
           }
-          if (event.type === 'RUN_STATUS_CHANGED' || event.type === 'CANCEL_REQUESTED') {
-            void refresh(controller.signal).catch(failure => {
-              if (!controller.signal.aborted && !isAbort(failure)) setNotice('状态更新暂时不可用，可手动刷新。')
-            })
-          }
         },
       })
-      if (!controller.signal.aborted) {
-        setConnection('ended')
-        await refresh(controller.signal)
-      }
-    })().catch(failure => {
+    } catch (failure) {
       if (controller.signal.aborted || isAbort(failure)) return
       if (failure instanceof AgentStreamError && failure.code === 'AUTH_CHANGED') return
       if (failure instanceof AgentStreamError && failure.code === 'CURSOR_EXPIRED') {
         checkpoint?.clear()
-        setNotice('部分历史事件已过期，当前状态和结果仍可查询。')
-        setConnection('ended')
-        void refresh(controller.signal).catch(error => {
-          if (!controller.signal.aborted && !isAbort(error)) setError('无法读取当前运行状态。')
-        })
-      } else if ((failure instanceof ApiError && failure.status === 503)
-        || (failure instanceof AgentStreamError && failure.code === 'UNAVAILABLE')) {
-        setConnection('ended')
-        setError('运行服务暂时不可用，请稍后刷新。')
-      } else if ((failure instanceof ApiError && failure.status === 404)
-        || (failure instanceof AgentStreamError && failure.code === 'NOT_FOUND')) {
-        setError('运行不存在，或当前身份无权查看。')
+        setEventNotice('部分历史事件已过期，可重新读取事件记录。')
       } else {
-        setError('无法读取运行或事件流，请检查连接后重试。')
+        setEventNotice('无法读取事件记录，可点击重试。')
       }
-    })
-    return () => {
-      controller.abort()
-      mutation.current?.abort()
-      refreshSequence.current += 1
-      if (lifetime.current === controller) lifetime.current = null
+    } finally {
+      if (eventRequest.current === controller || eventRequest.current === null) {
+        eventRequest.current = null
+        setReadingEvents(false)
+      }
     }
-  }, [runId, tenant, identity, refresh, reload, streamEnabled])
+  }
 
   const sendCancellation = async (command: CancelCommand) => {
     if (mutation.current) return
@@ -195,17 +207,14 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
   }
 
   const reloadDetails = () => {
-    seenSequences.current.clear()
     setRun(undefined)
     setResult(undefined)
-    setEvents([])
-    setPartials(new Map())
     setError(undefined)
     setNotice(undefined)
-    setConnection('connecting')
     setReload(value => value + 1)
   }
   const displayError = isRunId(runId) ? error : '运行标识无效。'
+  const eventAction = eventNotice ? '重试读取事件' : eventsRead ? '继续读取事件' : '读取事件记录'
 
   return <section aria-labelledby={embedded ? undefined : 'detail-title'} aria-label={embedded ? '运行详情' : undefined} className="page-stack">
     <div className="page-heading">
@@ -213,7 +222,7 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
         <div><Typography.Text type="secondary"><Link to="/runs">运行记录</Link> / 详情</Typography.Text>
           <Typography.Title id="detail-title" level={2}>运行详情</Typography.Title></div>
       )}
-      <Space><Button onClick={reloadDetails} disabled={cancelling}>刷新</Button>
+      <Space><Button onClick={reloadDetails} aria-label="刷新运行" disabled={cancelling || (!run && !displayError)}>刷新</Button>
         {run && run.runId === runId && !isTerminal(run.status) && allows('tianji.button.runDetail.cancel') &&
           <Button danger onClick={cancel} loading={cancelling} disabled={run.cancelRequested && !cancelPending}>
             {cancelPending && cancelMessage ? '重试取消请求' : '取消运行'}
@@ -256,8 +265,11 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
               <Typography.Text strong>{author}</Typography.Text><pre className="output-text">{text}</pre></div>)
               : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无输出" />}
         </Card>
-        <Card title={<Space>事件记录 <Tag>{connectionLabel(connection)}</Tag></Space>} variant="borderless" className="surface-card">
-          {events.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无事件" />
+        <Card title="事件记录" extra={<Button onClick={() => void readEvents()} aria-label={eventAction} loading={readingEvents} disabled={!active || readingEvents}>
+          {eventAction}
+        </Button>} variant="borderless" className="surface-card">
+          {eventNotice && <Alert type="warning" showIcon title={eventNotice} />}
+          {events.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={eventsRead ? '暂无事件' : '点击读取事件记录'} />
             : <ol className="event-list">{events.map(event => <li key={event.sequence}>
               <div><Typography.Text strong>#{event.sequence} {event.tool === undefined ? event.type : '工具事件'}</Typography.Text>
                 {event.author && <Typography.Text type="secondary"> · {event.author}</Typography.Text>}</div>
@@ -406,6 +418,4 @@ const visible = (event: AgentEvent): VisibleEvent => {
 }
 const formatOutput = (output: Readonly<Record<string, unknown>>): string =>
   typeof output.text === 'string' ? output.text : JSON.stringify(output, null, 2)
-const connectionLabel = (value: 'connecting' | 'live' | 'reconnecting' | 'ended') =>
-  ({connecting: '连接中', live: '实时', reconnecting: '重连中', ended: '已结束'})[value]
 const isAbort = (failure: unknown): boolean => failure instanceof DOMException && failure.name === 'AbortError'

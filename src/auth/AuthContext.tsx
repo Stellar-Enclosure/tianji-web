@@ -13,8 +13,8 @@ export type Authorization = Readonly<{
   snapshot: PermissionSnapshot
   binding: PermissionSnapshotContext
 }>
-type AuthStatus = 'loading' | 'signed-out' | 'forbidden' | 'ready' | 'error'
-export type PermissionRefreshes = Partial<Record<TianjiResource, 'needed' | 'checking'>>
+type AuthStatus = 'loading' | 'signed-out' | 'forbidden' | 'ready' | 'error' | 'expired'
+export type PermissionRefreshes = Partial<Record<TianjiResource, 'needed' | 'expired' | 'checking'>>
 type AuthValue = Readonly<{
   status: AuthStatus
   authorization?: Authorization
@@ -148,22 +148,18 @@ export function AuthProvider({children}: {children: ReactNode}) {
   const pending = useRef<AbortController | null>(null)
   const pendingLogin = useRef<AbortController | null>(null)
   const scopedRequests = useRef<Partial<Record<TianjiResource, AbortController>>>({})
-  const loggingOut = useRef(false)
   const rejectActorChange = useCallback(() => {
     gatewayAuth.invalidate()
     setStatus('error')
     setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
   }, [])
 
-  const retry = useCallback(async (background = false) => {
-    if (background && pending.current && !pending.current.signal.aborted) return
-    if (!background) {
-      gatewayAuth.context.invalidate()
-      pending.current?.abort()
-      setAuthorizations({})
-      setStatus('loading')
-      setError(undefined)
-    }
+  const retry = useCallback(async () => {
+    gatewayAuth.context.invalidate()
+    pending.current?.abort()
+    setAuthorizations({})
+    setStatus('loading')
+    setError(undefined)
     const controller = new AbortController()
     pending.current = controller
     const serial = ++sequence.current
@@ -209,7 +205,6 @@ export function AuthProvider({children}: {children: ReactNode}) {
       if (controller.signal.aborted || serial !== sequence.current) return
       const status = typeof failure === 'object' && failure !== null && 'status' in failure ? failure.status : undefined
       const code = failure instanceof PublicOAuthError ? failure.code : undefined
-      if (background && status !== 401 && status !== 403 && code !== 'AUTHORIZATION_REQUIRED' && code !== 'AUTHORIZATION_REJECTED') return
       setAuthorizations({})
       if (status === 401 || code === 'AUTHORIZATION_REQUIRED') {
         setStatus('signed-out')
@@ -225,7 +220,8 @@ export function AuthProvider({children}: {children: ReactNode}) {
   }, [dualResources, rejectActorChange])
 
   const refreshPermission = useCallback(async (kind: TianjiResource) => {
-    if (permissionRefreshes[kind] !== 'needed' || scopedRequests.current[kind]) return
+    const reason = permissionRefreshes[kind]
+    if ((reason !== 'needed' && reason !== 'expired') || scopedRequests.current[kind]) return
     const controller = new AbortController()
     scopedRequests.current[kind] = controller
     const view = gatewayAuth.permissionContext(kind).capture(controller.signal)
@@ -246,7 +242,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
       }
       setPermissionRefreshes(current => ({...current, [kind]: undefined}))
     } catch {
-      if (!session.signal.aborted) setPermissionRefreshes(current => ({...current, [kind]: 'needed'}))
+      if (!session.signal.aborted) setPermissionRefreshes(current => ({...current, [kind]: reason}))
     } finally {
       if (scopedRequests.current[kind] === controller) delete scopedRequests.current[kind]
     }
@@ -266,13 +262,6 @@ export function AuthProvider({children}: {children: ReactNode}) {
       setPermissionRefreshes({})
       setStatus(pendingLogin.current && !pendingLogin.current.signal.aborted ? 'loading' : 'signed-out')
     })
-    const unsubscribeSessions = gatewayAuth.subscribeSessions(() => {
-      if (!dualResources || pendingLogin.current || loggingOut.current) return
-      const epoch = gatewayAuth.context.epoch
-      queueMicrotask(() => {
-        if (active && epoch === gatewayAuth.context.epoch && !pendingLogin.current && !loggingOut.current) void retry()
-      })
-    })
     setAuthFailureHandler((failure, resource) => {
       if (failure === 'forbidden' && resource && dualResources) {
         scopedRequests.current[resource]?.abort()
@@ -289,7 +278,6 @@ export function AuthProvider({children}: {children: ReactNode}) {
     return () => {
       active = false
       unsubscribe()
-      unsubscribeSessions()
       sequence.current += 1
       pending.current?.abort()
       clearScopedRequests()
@@ -299,19 +287,27 @@ export function AuthProvider({children}: {children: ReactNode}) {
   }, [dualResources, retry])
 
   useEffect(() => {
-    const expiries = Object.values(authorizations).flatMap(authorization => authorization
-      ? [Date.parse(authorization.snapshot.snapshotExpiresAt)] : [])
-    if (expiries.length === 0) return
-    const remaining = Math.min(...expiries) - Date.now()
-    const timer = setTimeout(() => {
-      if (dualResources || embedded) void retry()
-      else gatewayAuth.context.invalidate()
-    }, Math.max(1, Math.min(remaining, 2_147_483_647)))
-    const renewal = embedded && remaining > 5_000
-      ? setTimeout(() => void retry(true), Math.max(5_000, remaining - 20_000))
-      : undefined
-    return () => { clearTimeout(timer); clearTimeout(renewal) }
-  }, [authorizations, dualResources, embedded, retry])
+    const timers = resourceKinds.flatMap(kind => {
+      const authorization = authorizations[kind]
+      if (!authorization) return []
+      const remaining = Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now()
+      return [setTimeout(() => {
+        if (authorization.binding.requestEpoch !== gatewayAuth.context.epoch
+          || authorization.permissionEpoch !== gatewayAuth.permissionContext(kind).epoch) return
+        if (!dualResources) {
+          gatewayAuth.context.invalidate()
+          setStatus('expired')
+          return
+        }
+        gatewayAuth.permissionContext(kind).invalidate()
+        scopedRequests.current[kind]?.abort()
+        delete scopedRequests.current[kind]
+        setAuthorizations(current => ({...current, [kind]: undefined}))
+        setPermissionRefreshes(current => ({...current, [kind]: 'expired'}))
+      }, Math.max(1, Math.min(remaining, 2_147_483_647)))]
+    })
+    return () => timers.forEach(clearTimeout)
+  }, [authorizations, dualResources])
 
   const login = useCallback((returnTo = '/', resource: TianjiResource = 'agent', redirect = false) => {
     pendingLogin.current?.abort()
@@ -340,9 +336,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
     pendingLogin.current?.abort()
     clearAgentEventCheckpoint()
     setPopupUnavailable(undefined)
-    loggingOut.current = true
     const result = gatewayAuth.logout(sso)
-    loggingOut.current = false
     const epoch = gatewayAuth.context.epoch
     const serial = sequence.current
     const isCurrent = () => epoch === gatewayAuth.context.epoch && serial === sequence.current
@@ -358,12 +352,16 @@ export function AuthProvider({children}: {children: ReactNode}) {
     const kind = dualResources ? permissionResource(resource) : 'agent'
     return hasPermission(resource, kind, authorizations[kind])
   }, [authorizations, dualResources])
-  const visibleStatus = status === 'ready' && !canOpenConsole(authorizations, dualResources) ? 'forbidden' : status
+  const refreshStates = Object.values(permissionRefreshes)
+  const visibleStatus = status === 'ready' && !canOpenConsole(authorizations, dualResources)
+    ? refreshStates.some(state => state === 'expired' || state === 'checking') ? 'expired' : 'forbidden'
+    : status
+  const visibleError = error ?? (refreshStates.includes('expired') ? '部分权限已过期，请重新验证。' : undefined)
   const value = useMemo(() => ({status: visibleStatus, authorization: authorizations.agent ?? authorizations.process, authorizations,
-    dualResources, error, allows, login, logout, retry, popupUnavailable, standaloneUrl: gatewayAuth.standaloneUrl(),
+    dualResources, error: visibleError, allows, login, logout, retry, popupUnavailable, standaloneUrl: gatewayAuth.standaloneUrl(),
     missingResources: dualResources && !embedded ? resourceKinds.filter(kind => !authorizations[kind] && !permissionRefreshes[kind]) : undefined,
     permissionRefreshes, refreshPermission}),
-  [visibleStatus, authorizations, dualResources, embedded, error, allows, login, logout, retry, popupUnavailable, permissionRefreshes, refreshPermission])
+  [visibleStatus, authorizations, dualResources, embedded, visibleError, allows, login, logout, retry, popupUnavailable, permissionRefreshes, refreshPermission])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
