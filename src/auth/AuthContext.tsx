@@ -286,14 +286,60 @@ export function AuthProvider({children}: {children: ReactNode}) {
     }
   }, [dualResources, retry])
 
+  const latestExpiresAt = useRef<Partial<Record<TianjiResource, number>>>({})
+  const silentRefreshKind = useCallback(async (kind: TianjiResource, expectedEpoch: number, expectedPermissionEpoch: number) => {
+    const controller = new AbortController()
+    const view = gatewayAuth.permissionContext(kind).capture(controller.signal)
+    const session = gatewayAuth.context.capture(view.signal)
+    if (session.epoch !== expectedEpoch || view.epoch !== expectedPermissionEpoch) return
+    try {
+      const [identity, peer] = await Promise.all([
+        gatewayAuth.identity(kind, session.signal),
+        dualResources ? gatewayAuth.identity(kind === 'agent' ? 'process' : 'agent', session.signal) : undefined,
+      ])
+      session.assertCurrent()
+      if (!identity) return
+      if (!isCanonicalTenant(identity.tenantId) || (peer && !sameActor(identity, peer))) {
+        rejectActorChange()
+        return
+      }
+      const next = await loadAuthorization(kind, identity, session)
+      session.assertCurrent()
+      latestExpiresAt.current[kind] = Date.parse(next.snapshot.snapshotExpiresAt)
+      setAuthorizations(current => ({...current, [kind]: next}))
+      setPermissionRefreshes(current => current[kind] ? {...current, [kind]: undefined} : current)
+    } catch {
+      // If silent renewal fails, the hard expiry timer below will surface the error cleanly.
+    }
+  }, [dualResources, rejectActorChange])
+
   useEffect(() => {
-    const timers = resourceKinds.flatMap(kind => {
+    const leadMs = 15_000
+    const cleanups = resourceKinds.flatMap(kind => {
       const authorization = authorizations[kind]
       if (!authorization) return []
-      const remaining = Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now()
-      return [setTimeout(() => {
-        if (authorization.binding.requestEpoch !== gatewayAuth.context.epoch
+      const expiresAt = Date.parse(authorization.snapshot.snapshotExpiresAt)
+      latestExpiresAt.current[kind] = expiresAt
+      const remaining = expiresAt - Date.now()
+      let renewing = false
+      const triggerSilentRefresh = () => {
+        if (renewing || authorization.binding.requestEpoch !== gatewayAuth.context.epoch
           || authorization.permissionEpoch !== gatewayAuth.permissionContext(kind).epoch) return
+        renewing = true
+        void silentRefreshKind(kind, authorization.binding.requestEpoch, authorization.permissionEpoch).finally(() => { renewing = false })
+      }
+      const silentDelay = Math.max(1_000, Math.min(remaining - leadMs, 2_147_483_647))
+      const silentTimer = setTimeout(triggerSilentRefresh, silentDelay)
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'visible' && Date.now() >= expiresAt - leadMs) {
+          triggerSilentRefresh()
+        }
+      }
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      const deadline = setTimeout(() => {
+        if (authorization.binding.requestEpoch !== gatewayAuth.context.epoch
+          || authorization.permissionEpoch !== gatewayAuth.permissionContext(kind).epoch
+          || Date.now() < (latestExpiresAt.current[kind] ?? 0)) return
         if (!dualResources) {
           gatewayAuth.context.invalidate()
           setStatus('expired')
@@ -304,10 +350,15 @@ export function AuthProvider({children}: {children: ReactNode}) {
         delete scopedRequests.current[kind]
         setAuthorizations(current => ({...current, [kind]: undefined}))
         setPermissionRefreshes(current => ({...current, [kind]: 'expired'}))
-      }, Math.max(1, Math.min(remaining, 2_147_483_647)))]
+      }, Math.max(1, Math.min(remaining, 2_147_483_647)))
+      return [() => {
+        clearTimeout(silentTimer)
+        clearTimeout(deadline)
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }]
     })
-    return () => timers.forEach(clearTimeout)
-  }, [authorizations, dualResources])
+    return () => cleanups.forEach(cleanup => cleanup())
+  }, [authorizations, dualResources, silentRefreshKind])
 
   const login = useCallback((returnTo = '/', resource: TianjiResource = 'agent', redirect = false) => {
     pendingLogin.current?.abort()

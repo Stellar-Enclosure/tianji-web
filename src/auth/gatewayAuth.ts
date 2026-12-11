@@ -103,6 +103,7 @@ export function createTianjiAuth(text: string | undefined, base: string,
   const listeners = new Set<() => void>()
   let selected = config?.activeResource
   let embeddedAgent: string | undefined
+  let lastSubject: string | undefined
   let callback: {readonly url: string; readonly popup: boolean; readonly result: Promise<string | undefined>} | undefined
   for (const registration of config?.registrations ?? []) {
     client?.authority(registration.id).context.subscribe(() => {
@@ -133,14 +134,17 @@ export function createTianjiAuth(text: string | undefined, base: string,
     const registration = selection(resource)
     return registration ? client?.identity(registration.id) : undefined
   }
-  const authorizeEmbedded = (registration: TianjiRegistration, signal?: AbortSignal) => {
+  const authorizeEmbedded = async (registration: TianjiRegistration, signal?: AbortSignal) => {
     const subject = browser.$wujie?.props?.resourceContext?.subject
     if (!client || !usePortalSession || !registration.embeddedPopupRedirectUri || !subject) throw invalid()
     client.selectResource(registration.id)
-    return client.authorizeSilently(registration.id, signal, subject)
+    const renewed = await client.authorizeSilently(registration.id, signal, subject)
+    lastSubject = renewed.subject
+    return renewed
   }
   const invalidate = () => {
     callback = undefined
+    lastSubject = undefined
     if (client) client.logout()
     else context.invalidate()
   }
@@ -153,7 +157,27 @@ export function createTianjiAuth(text: string | undefined, base: string,
     subscribeSessions: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     identity: async (resource: TianjiResource = 'agent', signal?: AbortSignal) => {
       const registration = selection(resource)
-      return registration && (embedded() ? authorizeEmbedded(registration, signal) : client?.identity(registration.id))
+      const current = registration ? (embedded() ? await authorizeEmbedded(registration, signal) : client?.identity(registration.id)) : undefined
+      if (current) lastSubject = current.subject
+      return current
+    },
+    recoverUnauthorized: async (resource: TianjiResource = 'agent', signal?: AbortSignal): Promise<boolean> => {
+      const registration = selection(resource)
+      if (!client || !registration) return false
+      const expectedSubject = embedded()
+        ? browser.$wujie?.props?.resourceContext?.subject
+        : lastSubject ?? client.identity(registration.id)?.subject
+      if (!expectedSubject) return false
+      try {
+        const renewed = await client.authorizeSilently(registration.id, signal, expectedSubject)
+        lastSubject = renewed.subject
+        return true
+      } catch (error) {
+        if (error instanceof PublicOAuthError && error.code === 'AUTHORITY_UNAVAILABLE') {
+          throw new ApiError('授权服务暂不可用，请稍后重试', 503, 'AUTHORITY_UNAVAILABLE', {retryable: true})
+        }
+        return false
+      }
     },
     authority: (expectedTenant: string, resource: TianjiResource = 'agent'): ResourceRequestAuthority => {
       const registration = selection(resource)
@@ -212,6 +236,8 @@ export function createTianjiAuth(text: string | undefined, base: string,
         const completed = await required(client).completeRedirect(url)
         if (!matchesIdentity(registered, completed.identity)) throw new PublicOAuthError('INVALID_TOKEN')
         selected = required(agents.find(agent => sameRealm(agent, registered))).id
+        lastSubject = completed.identity.subject
+        required(client).enableSilentRenewal(registered.id)
         return completed.returnTo
       })()
       callback = {url, popup, result}
@@ -222,6 +248,7 @@ export function createTianjiAuth(text: string | undefined, base: string,
     invalidate,
     logout: async (sso = false) => {
       callback = undefined
+      lastSubject = undefined
       if (client) client.logout({sso})
       else context.invalidate()
     },

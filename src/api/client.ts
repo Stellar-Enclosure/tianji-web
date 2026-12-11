@@ -43,7 +43,21 @@ function apiResource(path: string): TianjiResource {
 
 export const createTianjiTransport = (tenantId: string, resource: TianjiResource, timeout?: number, fetcher: typeof fetch = fetchResponse) => {
   const authority = gatewayAuth.authority(tenantId, resource)
-  return createHttpClient({baseUrl: authority.apiBaseUrl, authority, timeout, fetch: fetcher,
+  const fetchWithRecovery: typeof fetch = async (input, options) => {
+    const response = await fetcher(input, options)
+    if (response.status === 401 && gatewayAuth.recoverUnauthorized) {
+      const recovered = await gatewayAuth.recoverUnauthorized(resource, options?.signal ?? undefined)
+      options?.signal?.throwIfAborted()
+      if (recovered) {
+        void response.body?.cancel()
+        const retryHeaders = new Headers(options?.headers)
+        retryHeaders.set('Authorization', gatewayAuth.authority(tenantId, resource).authorizationHeader())
+        return fetcher(input, {...options, headers: retryHeaders})
+      }
+    }
+    return response
+  }
+  return createHttpClient({baseUrl: authority.apiBaseUrl, authority, timeout, fetch: fetchWithRecovery,
     onAuthError: status => notifyAuthFailure(status === 401 ? 'unauthenticated' : 'forbidden', resource)})
 }
 
