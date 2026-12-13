@@ -1,7 +1,6 @@
-import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {ApiError, WorkspaceList, WorkspaceTable, type WorkspaceTableColumn} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {allowsSnapshotRequirement} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
-import {Alert, Button, Descriptions, Empty, Input, Modal, Space, Table, Tag, Typography,
-  type TableColumnsType} from 'antd'
+import {Alert, Button, Descriptions, Empty, Input, Modal, Space, Tag, Typography} from 'antd'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {Link} from 'react-router-dom'
 import {isRunId} from '../api/agent'
@@ -328,16 +327,58 @@ function NodeExecutionObservation({
     }
   }
 
-  const columns: TableColumnsType<NodeExecutionDTO> = useMemo(() => [
-    {title: '节点', dataIndex: 'nodeId', render: (value: string, row) =>
-      <Button type="link" onClick={() => selectRow(row)} aria-pressed={selectedRow === row}>{value}</Button>},
-    {title: '发生序号', dataIndex: 'occurrenceId'},
-    {title: '尝试', dataIndex: 'attempt'},
-    {title: '类型', dataIndex: 'kind', render: (kind: NodeExecutionDTO['kind']) => kindLabels[kind]},
-    {title: '状态', dataIndex: 'state', render: (state: NodeExecutionDTO['state']) =>
-      <Tag color={state === 'WAIT_RECOVERY' ? 'warning' : TERMINAL.has(state) ? 'default' : 'processing'}>{stateLabels[state]}</Tag>},
-    {title: '开始时间（UTC）', dataIndex: 'startedAt', render: (value: string) => <UtcTime value={value} />},
-    {title: '截止时间（UTC）', dataIndex: 'deadlineAt', render: (value: string) => <UtcTime value={value} />},
+  const columns: WorkspaceTableColumn<NodeExecutionDTO>[] = useMemo(() => [
+    {
+      title: '节点',
+      dataIndex: 'nodeId',
+      fieldType: 'text',
+      width: 160,
+      render: (value: string, row) => (
+        <Button size="small" type="link" onClick={() => selectRow(row)} aria-pressed={selectedRow === row}>{value}</Button>
+      ),
+    },
+    {title: '发生序号', dataIndex: 'occurrenceId', fieldType: 'text', mono: true, width: 130},
+    {title: '尝试', dataIndex: 'attempt', fieldType: 'number', align: 'right', mono: true, width: 80},
+    {
+      title: '类型',
+      dataIndex: 'kind',
+      fieldType: 'enum',
+      filterOptions: (Object.keys(kindLabels) as NodeExecutionDTO['kind'][]).map(value => ({
+        value,
+        label: kindLabels[value],
+      })),
+      width: 110,
+      render: (kind: NodeExecutionDTO['kind']) => kindLabels[kind],
+    },
+    {
+      title: '状态',
+      dataIndex: 'state',
+      fieldType: 'enum',
+      filterOptions: (Object.keys(stateLabels) as NodeExecutionDTO['state'][]).map(value => ({
+        value,
+        label: stateLabels[value],
+      })),
+      width: 130,
+      render: (state: NodeExecutionDTO['state']) => (
+        <Tag color={state === 'WAIT_RECOVERY' ? 'warning' : TERMINAL.has(state) ? 'default' : 'processing'} style={{margin: 0}}>
+          {stateLabels[state]}
+        </Tag>
+      ),
+    },
+    {
+      title: '开始时间（UTC）',
+      dataIndex: 'startedAt',
+      fieldType: 'datetime',
+      width: 220,
+      render: (value: string) => <UtcTime value={value} />,
+    },
+    {
+      title: '截止时间（UTC）',
+      dataIndex: 'deadlineAt',
+      fieldType: 'datetime',
+      width: 220,
+      render: (value: string) => <UtcTime value={value} />,
+    },
   ], [selectedRow])
 
   const goPrevious = () => {
@@ -374,9 +415,30 @@ function NodeExecutionObservation({
       action={<Button onClick={() => { setErrorPageKey(undefined); setReadTrigger(value => value + 1) }}>重新读取节点</Button>} />}
     {pageState === 'loaded' && currentPage?.page.items.length === 0 && visibleRows.length === 0
       && <Empty description="暂无节点执行记录" />}
-    {currentPage && <Table<NodeExecutionDTO> rowKey={selectionKey} dataSource={[...currentPage.page.items]}
-      columns={columns} pagination={false} scroll={{x: 980}} rowClassName={row => selectionKey(row) === selectedKey
-        || row === selectedRow ? 'process-node-row-selected' : ''} />}
+    {currentPage && (
+      <WorkspaceList
+        ariaLabel="节点执行"
+        preserveTableOnEmpty
+        pageState={{loading: false, error: null, empty: false}}
+        pagination={{
+          mode: 'cursor',
+          hasMore: Boolean(nextCursor),
+          hasPrevious: cursorTrail.length > 0,
+          loadingMore: pageState === 'loading',
+          onNext: goNext,
+          onPrevious: goPrevious,
+        }}
+        table={(
+          <WorkspaceTable<NodeExecutionDTO>
+            rowKey={selectionKey}
+            dataSource={[...currentPage.page.items]}
+            columns={columns}
+            rowClassName={row => selectionKey(row) === selectedKey
+              || row === selectedRow ? 'process-node-row-selected' : ''}
+          />
+        )}
+      />
+    )}
     {retryError && pendingRetry && <Alert type="warning" showIcon title="重试结果尚未确认"
       description={<Space orientation="vertical"><span>{retryError}</span><span>
         原请求对应 {pendingRetry.row.nodeId} · {pendingRetry.row.occurrenceId} · 尝试 {pendingRetry.row.attempt}
@@ -388,10 +450,6 @@ function NodeExecutionObservation({
       action={<Button onClick={() => { setErrorPageKey(undefined); setReadTrigger(value => value + 1) }}>
         重新读取当前节点
       </Button>} />}
-    <Space>
-      <Button onClick={goPrevious} disabled={cursorTrail.length === 0 || pageState === 'loading'}>上一页</Button>
-      <Button onClick={goNext} disabled={!nextCursor || pageState === 'loading'}>下一页</Button>
-    </Space>
 
     {selectedRow && <section aria-label="所选节点执行详情" className="surface-card">
       <Typography.Title level={5}>{selectedRow.nodeId} · {selectedRow.occurrenceId} · 尝试 {selectedRow.attempt}</Typography.Title>

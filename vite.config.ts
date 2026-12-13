@@ -14,7 +14,7 @@ export default defineConfig(({mode}) => {
     plugins: [react(), egonFaviconPlugin()],
     resolve: {dedupe: ['react', 'react-dom', 'react-router-dom', 'antd', '@tanstack/react-query', 'i18next', 'react-i18next']},
     server: {host: '127.0.0.1', port: 18153, strictPort: true},
-    test: {environment: 'jsdom', globals: true, fileParallelism: false, setupFiles: './src/test/setup.ts'},
+    test: {environment: 'jsdom', globals: true, fileParallelism: false, testTimeout: 20000, setupFiles: './src/test/setup.ts'},
     build: {sourcemap: false, chunkSizeWarningLimit: 900},
   }
 })

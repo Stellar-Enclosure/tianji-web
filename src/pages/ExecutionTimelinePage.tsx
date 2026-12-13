@@ -1,6 +1,13 @@
-import {ApiError, useEmbeddedWorkbench} from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Form, Input, Space, Table, Typography, type TableColumnsType} from 'antd'
-import {useLayoutEffect, useRef, useState, type FormEvent} from 'react'
+import {SearchOutlined} from '@ant-design/icons'
+import {
+  ApiError,
+  WorkspaceList,
+  WorkspaceTable,
+  type WorkspaceTableColumn,
+  useEmbeddedWorkbench,
+} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {Alert, Button, Card, Form, Input, Space, Typography} from 'antd'
+import {useLayoutEffect, useMemo, useRef, useState, type FormEvent} from 'react'
 import {Link} from 'react-router-dom'
 import {agentApi, type AgentRun, type AgentRunPage} from '../api/agent'
 import {processAgentOutcomesApi, type ProcessAgentOutcome, type ProcessAgentOutcomePage} from '../api/processAgentOutcomes'
@@ -11,7 +18,7 @@ import {isProcessCorrelationId, isProcessCorrelationQuery, isProcessCorrelationU
   type ProcessCorrelationPage, type ProcessCorrelationQuery, type ProcessCorrelationReceipt,
   type ProcessInstanceSnapshot} from '../api/processCorrelations'
 import {useAuth} from '../auth/AuthContext'
-import {StatusTag} from './AgentRunsPage'
+import {RUN_STATUS_OPTIONS, StatusTag} from './AgentRunsPage'
 
 const PAGE = 'tianji.page.processCorrelations'
 const PROCESS_INSTANCE_PAGE = 'tianji.page.processInstance'
@@ -88,9 +95,14 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
     read.current = null
     form.setFields([{name: 'correlationId', errors: []}, {name: 'fromInclusive', errors: []},
       {name: 'toExclusive', errors: []}])
-    setList({phase: 'idle'})
-    setDetail({phase: 'idle'})
-    setAgentWindow(undefined)
+    setList(prev => prev.phase === 'idle' ? prev : {phase: 'idle'})
+    setDetail(prev => prev.phase === 'idle' ? prev : {phase: 'idle'})
+    setAgentWindow(prev => prev === undefined ? prev : undefined)
+  }
+
+  const reset = () => {
+    form.setFieldsValue({correlationId: '', fromInclusive: '', toExclusive: ''})
+    edit()
   }
 
   const beginRead = (kind: PendingRead['kind']) => {
@@ -172,86 +184,174 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
     }
   }
 
-  const columns: TableColumnsType<ProcessCorrelationReceipt> = [
-    {title: '流程实例标识', dataIndex: 'instanceId'},
-    {title: '发布版本', dataIndex: 'releaseVersion'},
-    {title: '提交时间', key: 'submittedAt', render: (_, row) => <UtcTime value={row.submittedAt} />},
-    {title: '详情', key: 'detail', render: (_, row) =>
-      <Button onClick={() => void openDetail(row)}>查看详情</Button>},
-  ]
+  const openDetailRef = useRef(openDetail)
+  useLayoutEffect(() => { openDetailRef.current = openDetail })
 
-  return <section aria-labelledby={embedded ? undefined : 'process-correlations-title'} aria-label={embedded ? '流程关联查询' : undefined} className="page-stack">
-    {!embedded && (
-      <div className="page-heading">
-        <div>
-          <Typography.Title id="process-correlations-title" level={2}>流程关联查询</Typography.Title>
-          <Typography.Text type="secondary">查询当前身份启动的流程回执，按需读取单个流程实例详情。</Typography.Text>
+  const columns: WorkspaceTableColumn<ProcessCorrelationReceipt>[] = useMemo(() => [
+    {title: '流程实例标识', dataIndex: 'instanceId', fieldType: 'text', code: true, width: 220},
+    {title: '发布版本', dataIndex: 'releaseVersion', fieldType: 'text', mono: true, width: 160},
+    {
+      title: '提交时间',
+      dataIndex: 'submittedAt',
+      key: 'submittedAt',
+      fieldType: 'datetime',
+      width: 220,
+      render: (_, row) => <UtcTime value={row.submittedAt} />,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      isAction: true,
+      width: 110,
+      render: (_, row) => (
+        <Button size="small" type="link" onClick={() => void openDetailRef.current(row)}>查看详情</Button>
+      ),
+    },
+  ], [])
+
+  const receiptItems = useMemo(() => (list.phase === 'page' ? [...list.page.items] : []), [list])
+
+  return (
+    <section
+      aria-labelledby={embedded ? undefined : 'process-correlations-title'}
+      aria-label={embedded ? '流程关联查询' : undefined}
+      className="workspace-list-page"
+    >
+      {!embedded && (
+        <div className="page-heading" style={{flex: '0 0 auto'}}>
+          <div>
+            <Typography.Title id="process-correlations-title" level={2}>流程关联查询</Typography.Title>
+            <Typography.Text type="secondary">查询当前身份启动的流程回执，按需读取单个流程实例详情。</Typography.Text>
+          </div>
+        </div>
+      )}
+      <div className="workspace-split-body">
+        <div className="workspace-split-main" style={{gap: 8}}>
+          {list.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>正在查询流程关联回执</div>}
+          {list.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={list.message} />}
+          <WorkspaceList
+            ariaLabel="流程关联查询"
+            preserveTableOnEmpty
+            filters={(
+              <Form
+                form={form}
+                layout="inline"
+                className="workspace-inline-form"
+                initialValues={{correlationId: '', fromInclusive: '', toExclusive: ''}}
+                onValuesChange={edit}
+                onFinish={submit}
+                onFinishFailed={({errorFields}) => {
+                  const first = errorFields[0]
+                  if (first) form.focusField(first.name)
+                }}
+              >
+                <Form.Item
+                  name="correlationId"
+                  label="关联标识"
+                  validateTrigger="onSubmit"
+                  rules={[validation(isProcessCorrelationId, '请输入有效的关联标识。')]}
+                >
+                  <Input autoComplete="off" maxLength={128} style={{width: 180}} placeholder="输入关联标识" />
+                </Form.Item>
+                <Form.Item
+                  name="fromInclusive"
+                  label="开始时间（UTC，含）"
+                  validateTrigger="onSubmit"
+                  rules={[validation(isProcessCorrelationUtc, INVALID_UTC)]}
+                >
+                  <Input autoComplete="off" maxLength={27} style={{width: 205}} placeholder={TIME_EXAMPLE} />
+                </Form.Item>
+                <Form.Item
+                  name="toExclusive"
+                  label="结束时间（UTC，不含）"
+                  validateTrigger="onSubmit"
+                  rules={[validation(isProcessCorrelationUtc, INVALID_UTC)]}
+                >
+                  <Input autoComplete="off" maxLength={27} style={{width: 205}} placeholder={TIME_EXAMPLE} />
+                </Form.Item>
+                <Form.Item>
+                  <Space>
+                    <Button
+                      type="primary"
+                      htmlType="submit"
+                      icon={<SearchOutlined aria-hidden="true" />}
+                      aria-label="查询关联"
+                      disabled={list.phase === 'loading'}
+                    >
+                      查询关联
+                    </Button>
+                    <Button onClick={reset}>重置</Button>
+                  </Space>
+                </Form.Item>
+              </Form>
+            )}
+            actions={list.phase === 'page' ? (
+              <Space wrap size="middle">
+                <Typography.Text strong>流程启动回执</Typography.Text>
+                <Typography.Text type="secondary">来源：Process START 回执</Typography.Text>
+                <Typography.Text>关联标识：{list.page.correlationId}</Typography.Text>
+                <Typography.Text>观察时间：<UtcTime value={list.page.observedAt} /></Typography.Text>
+              </Space>
+            ) : undefined}
+            footer={<span>共 <strong>{receiptItems.length}</strong> 条</span>}
+            pagination={list.phase === 'page' && list.page.nextCursor !== null ? {
+              mode: 'cursor',
+              hasMore: true,
+              loadingMore: false,
+              onNext: next,
+            } : undefined}
+            pageState={{
+              loading: false,
+              error: null,
+              empty: false,
+            }}
+            table={(
+              <WorkspaceTable<ProcessCorrelationReceipt>
+                rowKey="instanceId"
+                loading={list.phase === 'loading'}
+                dataSource={receiptItems}
+                columns={columns}
+                locale={{
+                  emptyText: list.phase === 'page'
+                    ? '当前时间窗无流程启动回执'
+                    : '请输入关联标识与时间窗后点击查询关联',
+                }}
+              />
+            )}
+          />
+        </div>
+        <div className="workspace-split-aside">
+          <ProcessStartReceiptLookup tenant={tenant} isCurrent={() => currentAllows.current(PAGE)} />
+          {detail.phase === 'loading' && <div role="status">正在读取流程实例详情</div>}
+          {detail.phase === 'error' && <Alert type="warning" showIcon title={detail.message} />}
+          {detail.phase === 'snapshot' && <Card variant="borderless" className="surface-card" title="流程实例详情">
+            <Space orientation="vertical" className="full-width">
+              <Typography.Text type="secondary">来源：Process 实例快照</Typography.Text>
+              <Typography.Text>流程实例标识：{detail.snapshot.instanceId}</Typography.Text>
+              {allows(PROCESS_INSTANCE_PAGE) && <Link to={'/process-instances/' + encodeURIComponent(detail.snapshot.instanceId)}>
+                查看流程实例
+              </Link>}
+              <Typography.Text>定义标识：{detail.snapshot.definitionKey}</Typography.Text>
+              <Typography.Text>发布版本：{detail.snapshot.releaseVersion}</Typography.Text>
+              <Typography.Text>业务标识：{detail.snapshot.businessKey}</Typography.Text>
+              <Typography.Text>状态：{detail.snapshot.status}</Typography.Text>
+              <Typography.Text>提交时间：<UtcTime value={detail.snapshot.submittedAt} /></Typography.Text>
+              <Typography.Text>结束时间：{detail.snapshot.finishedAt === null
+                ? '未记录' : <UtcTime value={detail.snapshot.finishedAt} />}</Typography.Text>
+            </Space>
+          </Card>}
+          {detail.phase === 'snapshot' && <ProcessAgentOutcomeLookup key={detail.selection}
+            tenant={tenant} instanceId={detail.snapshot.instanceId}
+            isSelectionCurrent={() => sequence.current === detail.selection && currentAllows.current(PAGE)} />}
+          {detail.phase === 'snapshot' && allows(RELEASE_PAGE) && <ProcessMigrationPreflightLookup key={detail.selection}
+            tenant={tenant} instance={detail.snapshot}
+            isSelectionCurrent={() => sequence.current === detail.selection && currentAllows.current(PAGE)
+              && currentAllows.current(RELEASE_PAGE)} />}
+          {agentWindow && allows(AGENT_PAGE) && <OwnerAgentCorrelationLookup tenant={tenant} query={agentWindow} />}
         </div>
       </div>
-    )}
-    <Card variant="borderless" className="surface-card" title="查询流程关联">
-      <Form form={form} layout="vertical" initialValues={{correlationId: '', fromInclusive: '', toExclusive: ''}}
-        onValuesChange={edit} onFinish={submit} onFinishFailed={({errorFields}) => {
-          const first = errorFields[0]
-          if (first) form.focusField(first.name)
-        }}>
-        <Form.Item name="correlationId" label="关联标识" validateTrigger="onSubmit"
-          rules={[validation(isProcessCorrelationId, '请输入有效的关联标识。')]}>
-          <Input autoComplete="off" maxLength={128} />
-        </Form.Item>
-        <Form.Item name="fromInclusive" label="开始时间（UTC，含）" validateTrigger="onSubmit"
-          rules={[validation(isProcessCorrelationUtc, INVALID_UTC)]}>
-          <Input autoComplete="off" maxLength={27} placeholder={TIME_EXAMPLE} />
-        </Form.Item>
-        <Form.Item name="toExclusive" label="结束时间（UTC，不含）" validateTrigger="onSubmit"
-          rules={[validation(isProcessCorrelationUtc, INVALID_UTC)]}>
-          <Input autoComplete="off" maxLength={27} placeholder={TIME_EXAMPLE} />
-        </Form.Item>
-        <Form.Item>
-          <Button type="primary" htmlType="submit" disabled={list.phase === 'loading'}>查询关联</Button>
-        </Form.Item>
-      </Form>
-    </Card>
-    <ProcessStartReceiptLookup tenant={tenant} isCurrent={() => currentAllows.current(PAGE)} />
-    {list.phase === 'loading' && <div role="status">正在查询流程关联回执</div>}
-    {list.phase === 'error' && <Alert type="warning" showIcon title={list.message} />}
-    {list.phase === 'page' && <Card variant="borderless" className="surface-card" title="流程启动回执">
-      <Space orientation="vertical" className="full-width">
-        <Typography.Text type="secondary">来源：Process START 回执</Typography.Text>
-        <Typography.Text>关联标识：{list.page.correlationId}</Typography.Text>
-        <Typography.Text>观察时间：<UtcTime value={list.page.observedAt} /></Typography.Text>
-        <Table<ProcessCorrelationReceipt> rowKey="instanceId" dataSource={list.page.items}
-          columns={columns} pagination={false} scroll={{x: 900}} locale={{emptyText: '当前时间窗无流程启动回执'}} />
-        {list.page.nextCursor !== null && <Button onClick={next}>下一页</Button>}
-      </Space>
-    </Card>}
-    {detail.phase === 'loading' && <div role="status">正在读取流程实例详情</div>}
-    {detail.phase === 'error' && <Alert type="warning" showIcon title={detail.message} />}
-    {detail.phase === 'snapshot' && <Card variant="borderless" className="surface-card" title="流程实例详情">
-      <Space orientation="vertical" className="full-width">
-        <Typography.Text type="secondary">来源：Process 实例快照</Typography.Text>
-        <Typography.Text>流程实例标识：{detail.snapshot.instanceId}</Typography.Text>
-        {allows(PROCESS_INSTANCE_PAGE) && <Link to={'/process-instances/' + encodeURIComponent(detail.snapshot.instanceId)}>
-          查看流程实例
-        </Link>}
-        <Typography.Text>定义标识：{detail.snapshot.definitionKey}</Typography.Text>
-        <Typography.Text>发布版本：{detail.snapshot.releaseVersion}</Typography.Text>
-        <Typography.Text>业务标识：{detail.snapshot.businessKey}</Typography.Text>
-        <Typography.Text>状态：{detail.snapshot.status}</Typography.Text>
-        <Typography.Text>提交时间：<UtcTime value={detail.snapshot.submittedAt} /></Typography.Text>
-        <Typography.Text>结束时间：{detail.snapshot.finishedAt === null
-          ? '未记录' : <UtcTime value={detail.snapshot.finishedAt} />}</Typography.Text>
-      </Space>
-    </Card>}
-    {detail.phase === 'snapshot' && <ProcessAgentOutcomeLookup key={detail.selection}
-      tenant={tenant} instanceId={detail.snapshot.instanceId}
-      isSelectionCurrent={() => sequence.current === detail.selection && currentAllows.current(PAGE)} />}
-    {detail.phase === 'snapshot' && allows(RELEASE_PAGE) && <ProcessMigrationPreflightLookup key={detail.selection}
-      tenant={tenant} instance={detail.snapshot}
-      isSelectionCurrent={() => sequence.current === detail.selection && currentAllows.current(PAGE)
-        && currentAllows.current(RELEASE_PAGE)} />}
-    {agentWindow && allows(AGENT_PAGE) && <OwnerAgentCorrelationLookup tenant={tenant} query={agentWindow} />}
-  </section>
+    </section>
+  )
 }
 
 
@@ -461,12 +561,34 @@ function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: Lo
     }
   }
 
-  const columns: TableColumnsType<AgentRun> = [
-    {title: 'Agent 运行标识', dataIndex: 'runId', render: (_, run) => allows(AGENT_DETAIL)
-      ? <Link to={'/runs/' + encodeURIComponent(run.runId)}>{run.runId}</Link> : run.runId},
-    {title: '运行状态', key: 'status', render: (_, run) => <StatusTag status={run.status} />},
-    {title: '创建时间', key: 'createdAt', render: (_, run) => <UtcTime value={run.createdAt} />},
-  ]
+  const canReadAgentDetail = allows(AGENT_DETAIL)
+  const columns: WorkspaceTableColumn<AgentRun>[] = useMemo(() => [
+    {
+      title: 'Agent 运行标识',
+      dataIndex: 'runId',
+      fieldType: 'text',
+      width: 180,
+      render: (_, run) => canReadAgentDetail
+        ? <Link to={'/runs/' + encodeURIComponent(run.runId)}>{run.runId}</Link> : run.runId,
+    },
+    {
+      title: '运行状态',
+      dataIndex: 'status',
+      key: 'status',
+      fieldType: 'enum',
+      filterOptions: RUN_STATUS_OPTIONS,
+      width: 120,
+      render: (_, run) => <StatusTag status={run.status} />,
+    },
+    {
+      title: '创建时间',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      fieldType: 'datetime',
+      width: 210,
+      render: (_, run) => <UtcTime value={run.createdAt} />,
+    },
+  ], [canReadAgentDetail])
   const nextCursor = state.phase === 'page' ? state.page.nextCursor : null
 
   return <Card variant="borderless" className="surface-card" title="同关联标识的当前身份 Agent 运行">
@@ -476,8 +598,8 @@ function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: Lo
       <Button disabled={state.phase === 'loading'} onClick={() => void load()}>查询同关联标识的 Agent 运行</Button>
       {state.phase === 'loading' && <div role="status">正在查询当前身份的 Agent 运行</div>}
       {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
-      {state.phase === 'page' && <Table<AgentRun> rowKey="runId" dataSource={state.page.items}
-        columns={columns} pagination={false} scroll={{x: 620}} locale={{emptyText: '当前时间窗无同关联标识的 Agent 运行'}} />}
+      {state.phase === 'page' && <WorkspaceTable<AgentRun> rowKey="runId" dataSource={[...state.page.items]}
+        columns={columns} locale={{emptyText: '当前时间窗无同关联标识的 Agent 运行'}} />}
       {nextCursor !== null && <Button onClick={() => void load(nextCursor)}>下一页 Agent 运行</Button>}
     </Space>
   </Card>
@@ -518,15 +640,42 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
     }
   }
 
-  const columns: TableColumnsType<ProcessAgentOutcomeRow> = [
-    {title: '活动标识', dataIndex: 'activityId'},
-    {title: '调度状态', dataIndex: 'dispatchState'},
-    {title: '收件处理状态', dataIndex: 'inboxState'},
-    {title: '已记录的 Agent 终态', dataIndex: 'terminalStatus', render: (_, row) => row.terminalStatus ?? '未记录'},
-    {title: '调度记录时间', key: 'dispatchRecordedAt', render: (_, row) => <UtcTime value={row.dispatchRecordedAt} />},
-    {title: '收件时间', key: 'receivedAt', render: (_, row) => row.receivedAt === null ? '未记录' : <UtcTime value={row.receivedAt} />},
-    {title: '决定时间', key: 'decidedAt', render: (_, row) => row.decidedAt === null ? '未记录' : <UtcTime value={row.decidedAt} />},
-  ]
+  const columns: WorkspaceTableColumn<ProcessAgentOutcomeRow>[] = useMemo(() => [
+    {title: '活动标识', dataIndex: 'activityId', fieldType: 'text', width: 150},
+    {title: '调度状态', dataIndex: 'dispatchState', fieldType: 'enum', width: 140},
+    {title: '收件处理状态', dataIndex: 'inboxState', fieldType: 'enum', width: 140},
+    {
+      title: '已记录的 Agent 终态',
+      dataIndex: 'terminalStatus',
+      fieldType: 'enum',
+      width: 160,
+      render: (_, row) => row.terminalStatus ?? '未记录',
+    },
+    {
+      title: '调度记录时间',
+      dataIndex: 'dispatchRecordedAt',
+      key: 'dispatchRecordedAt',
+      fieldType: 'datetime',
+      width: 210,
+      render: (_, row) => <UtcTime value={row.dispatchRecordedAt} />,
+    },
+    {
+      title: '收件时间',
+      dataIndex: 'receivedAt',
+      key: 'receivedAt',
+      fieldType: 'datetime',
+      width: 210,
+      render: (_, row) => row.receivedAt === null ? '未记录' : <UtcTime value={row.receivedAt} />,
+    },
+    {
+      title: '决定时间',
+      dataIndex: 'decidedAt',
+      key: 'decidedAt',
+      fieldType: 'datetime',
+      width: 210,
+      render: (_, row) => row.decidedAt === null ? '未记录' : <UtcTime value={row.decidedAt} />,
+    },
+  ], [])
   const nextCursor = state.phase === 'page' ? state.page.nextCursor : null
 
   return <Card variant="borderless" className="surface-card" title="流程侧 Agent 结果">
@@ -538,8 +687,8 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
       {state.phase === 'page' && <>
         <Typography.Text>结果观察时间：<UtcTime value={state.page.observedAt} /></Typography.Text>
-        <Table<ProcessAgentOutcomeRow> rowKey="rowIndex" dataSource={state.page.items.map((row, rowIndex) => ({...row, rowIndex}))}
-          columns={columns} pagination={false} scroll={{x: 1180}} locale={{emptyText: '此流程暂无本地 Agent 结果记录'}} />
+        <WorkspaceTable<ProcessAgentOutcomeRow> rowKey="rowIndex" dataSource={state.page.items.map((row, rowIndex) => ({...row, rowIndex}))}
+          columns={columns} locale={{emptyText: '此流程暂无本地 Agent 结果记录'}} />
       </>}
       {nextCursor !== null && <Button onClick={() => void load(nextCursor)}>下一页流程侧 Agent 结果</Button>}
     </Space>

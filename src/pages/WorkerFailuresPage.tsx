@@ -1,5 +1,12 @@
-import {ApiError, useEmbeddedWorkbench} from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Form, Input, Space, Table, Tag, Typography, type TableColumnsType} from 'antd'
+import {SearchOutlined} from '@ant-design/icons'
+import {
+  ApiError,
+  WorkspaceList,
+  WorkspaceTable,
+  type WorkspaceTableColumn,
+  useEmbeddedWorkbench,
+} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {Alert, Button, Form, Input, Space, Tag, Typography} from 'antd'
 import {useLayoutEffect, useRef, useState} from 'react'
 import {Link} from 'react-router-dom'
 import {isProcessInstanceId, processWorkerFailuresApi, type ProcessWorkerFailure,
@@ -39,13 +46,70 @@ const reportedFailures: Record<ProcessWorkerFailure['reportedFailure'], string> 
   UNVERIFIED: '报告结果尚未验证',
 }
 
-const columns: TableColumnsType<ProcessWorkerFailure> = [
-  {title: 'Worker 任务标识', dataIndex: 'jobId'},
-  {title: '活动标识', key: 'activityId', render: (_, row) => row.activityId ?? '—'},
-  {title: '原生 deadletter', key: 'nativeDeadletter', render: (_, row) => row.nativeDeadletter ? '是' : '否'},
-  {title: '服务端状态', key: 'status', render: (_, row) => <Tag>{statuses[row.status]}</Tag>},
-  {title: '原因', key: 'reason', render: (_, row) => reasons[row.reason]},
-  {title: '已报告结果', key: 'reportedFailure', render: (_, row) => reportedFailures[row.reportedFailure]},
+const statusOptions = (Object.keys(statuses) as ProcessWorkerFailure['status'][]).map(value => ({
+  value,
+  label: statuses[value],
+}))
+
+const reasonOptions = (Object.keys(reasons) as ProcessWorkerFailure['reason'][]).map(value => ({
+  value,
+  label: reasons[value],
+}))
+
+const reportedFailureOptions = (Object.keys(reportedFailures) as ProcessWorkerFailure['reportedFailure'][]).map(value => ({
+  value,
+  label: reportedFailures[value],
+}))
+
+const columns: WorkspaceTableColumn<ProcessWorkerFailure>[] = [
+  {title: 'Worker 任务标识', dataIndex: 'jobId', fieldType: 'text', code: true, width: 200},
+  {
+    title: '活动标识',
+    dataIndex: 'activityId',
+    key: 'activityId',
+    fieldType: 'text',
+    width: 180,
+    render: (_, row) => row.activityId ?? '—',
+  },
+  {
+    title: '原生 deadletter',
+    dataIndex: 'nativeDeadletter',
+    key: 'nativeDeadletter',
+    fieldType: 'enum',
+    filterOptions: [
+      {value: true, label: '是'},
+      {value: false, label: '否'},
+    ],
+    width: 140,
+    render: (_, row) => row.nativeDeadletter ? '是' : '否',
+  },
+  {
+    title: '服务端状态',
+    dataIndex: 'status',
+    key: 'status',
+    fieldType: 'enum',
+    filterOptions: statusOptions,
+    width: 190,
+    render: (_, row) => <Tag style={{margin: 0}}>{statuses[row.status]}</Tag>,
+  },
+  {
+    title: '原因',
+    dataIndex: 'reason',
+    key: 'reason',
+    fieldType: 'enum',
+    filterOptions: reasonOptions,
+    width: 220,
+    render: (_, row) => reasons[row.reason],
+  },
+  {
+    title: '已报告结果',
+    dataIndex: 'reportedFailure',
+    key: 'reportedFailure',
+    fieldType: 'enum',
+    filterOptions: reportedFailureOptions,
+    width: 180,
+    render: (_, row) => reportedFailures[row.reportedFailure],
+  },
 ]
 
 type LookupForm = {instanceId: string}
@@ -69,6 +133,8 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
   const currentAllows = useRef(allows)
   const [form] = Form.useForm<LookupForm>()
   const [state, setState] = useState<LookupState>({phase: 'idle'})
+  const [pageNo, setPageNo] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
   const read = useRef<AbortController | null>(null)
   const sequence = useRef(0)
 
@@ -85,6 +151,12 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
     read.current = null
     form.setFields([{name: 'instanceId', errors: []}])
     setState({phase: 'idle'})
+    setPageNo(1)
+  }
+
+  const reset = () => {
+    form.setFieldsValue({instanceId: ''})
+    edit()
   }
 
   const load = async ({instanceId}: LookupForm) => {
@@ -97,7 +169,10 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
     setState({phase: 'loading'})
     try {
       const snapshot = await processWorkerFailuresApi.get(tenant, instanceId, controller.signal)
-      if (isCurrent()) setState({phase: 'snapshot', snapshot})
+      if (isCurrent()) {
+        setPageNo(1)
+        setState({phase: 'snapshot', snapshot})
+      }
     } catch (failure) {
       if (!isCurrent()) return
       if (failure instanceof ApiError) {
@@ -120,42 +195,110 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
     }
   }
 
-  return <section aria-labelledby={embedded ? undefined : 'worker-failures-title'} aria-label={embedded ? 'Worker 失败观察' : undefined} className="page-stack">
-    {!embedded && (
-      <div className="page-heading">
-        <div>
-          <Typography.Title id="worker-failures-title" level={2}>Worker 失败观察</Typography.Title>
-          <Typography.Text type="secondary">输入已知且由当前身份启动的流程实例标识，查看服务端失败快照。</Typography.Text>
+  const failures = state.phase === 'snapshot' ? state.snapshot.failures : []
+  const pagedFailures = failures.slice((pageNo - 1) * pageSize, pageNo * pageSize)
+
+  return (
+    <section
+      aria-labelledby={embedded ? undefined : 'worker-failures-title'}
+      aria-label={embedded ? 'Worker 失败观察' : undefined}
+      className="workspace-list-page"
+    >
+      {!embedded && (
+        <div className="page-heading" style={{flex: '0 0 auto'}}>
+          <div>
+            <Typography.Title id="worker-failures-title" level={2}>Worker 失败观察</Typography.Title>
+            <Typography.Text type="secondary">输入已知且由当前身份启动的流程实例标识，查看服务端失败快照。</Typography.Text>
+          </div>
         </div>
-      </div>
-    )}
-    <Card variant="borderless" className="surface-card" title="查询流程实例">
-      <Form form={form} layout="vertical" initialValues={{instanceId: ''}} onValuesChange={edit}
-        onFinish={values => void load(values)} onFinishFailed={() => form.focusField('instanceId')}>
-        <Form.Item name="instanceId" label="流程实例标识" validateTrigger="onSubmit"
-          rules={[{validator: (_, value: unknown) => isProcessInstanceId(value)
-            ? Promise.resolve() : Promise.reject(new Error(INVALID_ID))}]}>
-          <Input autoComplete="off" maxLength={255} />
-        </Form.Item>
-        <Form.Item>
-          <Button type="primary" htmlType="submit" disabled={state.phase === 'loading'}>查询失败快照</Button>
-        </Form.Item>
-      </Form>
-    </Card>
-    {state.phase === 'loading' && <div role="status">正在查询 Worker 失败快照</div>}
-    {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
-    {state.phase === 'snapshot' && <Card variant="borderless" className="surface-card" title="Worker 失败快照">
-      <Space orientation="vertical" className="full-width">
-        <Typography.Text>流程实例标识：{state.snapshot.instanceId}</Typography.Text>
-        {allows(PROCESS_INSTANCE_PAGE) && <Link to={'/process-instances/' + encodeURIComponent(state.snapshot.instanceId)}>
-          查看流程实例
-        </Link>}
-        <Typography.Text>观察时间：<time dateTime={state.snapshot.observedAt}>{state.snapshot.observedAt} UTC</time></Typography.Text>
-        {state.snapshot.failures.length === 0
-          ? <Alert type="info" showIcon title="此快照未返回 Worker 失败记录。" />
-          : <Table<ProcessWorkerFailure> rowKey="jobId" dataSource={state.snapshot.failures} columns={columns}
-              pagination={false} scroll={{x: 900}} />}
-      </Space>
-    </Card>}
-  </section>
+      )}
+      {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>正在查询 Worker 失败快照</div>}
+      {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message} />}
+      <WorkspaceList
+        ariaLabel="Worker 失败观察"
+        preserveTableOnEmpty
+        filters={(
+          <Form
+            form={form}
+            layout="inline"
+            className="workspace-inline-form"
+            initialValues={{instanceId: ''}}
+            onValuesChange={edit}
+            onFinish={values => void load(values)}
+            onFinishFailed={() => form.focusField('instanceId')}
+          >
+            <Form.Item
+              name="instanceId"
+              label="流程实例标识"
+              validateTrigger="onSubmit"
+              rules={[{validator: (_, value: unknown) => isProcessInstanceId(value)
+                ? Promise.resolve() : Promise.reject(new Error(INVALID_ID))}]}
+            >
+              <Input autoComplete="off" maxLength={255} style={{width: 280}} placeholder="输入流程实例标识" />
+            </Form.Item>
+            <Form.Item>
+              <Space>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  icon={<SearchOutlined aria-hidden="true" />}
+                  aria-label="查询失败快照"
+                  disabled={state.phase === 'loading'}
+                >
+                  查询失败快照
+                </Button>
+                <Button onClick={reset}>重置</Button>
+              </Space>
+            </Form.Item>
+          </Form>
+        )}
+        actions={state.phase === 'snapshot' ? (
+          <Space wrap size="middle">
+            <Typography.Text strong>Worker 失败快照</Typography.Text>
+            <Typography.Text>流程实例标识：{state.snapshot.instanceId}</Typography.Text>
+            <Typography.Text>
+              观察时间：<time dateTime={state.snapshot.observedAt}>{state.snapshot.observedAt} UTC</time>
+            </Typography.Text>
+            {allows(PROCESS_INSTANCE_PAGE) && (
+              <Link to={'/process-instances/' + encodeURIComponent(state.snapshot.instanceId)}>
+                查看流程实例
+              </Link>
+            )}
+          </Space>
+        ) : undefined}
+        pageState={{
+          loading: false,
+          error: null,
+          empty: false,
+        }}
+        pagination={{
+          mode: 'page',
+          current: pageNo,
+          pageSize,
+          total: failures.length,
+          onChange: (nextPage, nextSize) => {
+            if (nextSize !== pageSize) {
+              setPageSize(nextSize)
+              setPageNo(1)
+            } else {
+              setPageNo(nextPage)
+            }
+          },
+        }}
+        table={(
+          <WorkspaceTable<ProcessWorkerFailure>
+            rowKey="jobId"
+            loading={state.phase === 'loading'}
+            dataSource={[...pagedFailures]}
+            columns={columns}
+            locale={{
+              emptyText: state.phase === 'snapshot'
+                ? '此快照未返回 Worker 失败记录。'
+                : '请输入流程实例标识后点击查询失败快照',
+            }}
+          />
+        )}
+      />
+    </section>
+  )
 }

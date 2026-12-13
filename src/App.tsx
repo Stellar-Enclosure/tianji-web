@@ -172,7 +172,20 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
         </main>
       )
       : (
-        <div className="tianji-workbench-outlet" style={{width: '100%', minWidth: 0}}>
+        <div
+          className="tianji-workbench-outlet"
+          style={{
+            width: '100%',
+            height: '100%',
+            minWidth: 0,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            padding: 12,
+            boxSizing: 'border-box',
+          }}
+        >
           <AuthorizationButtons />
           <Outlet />
         </div>
@@ -331,6 +344,14 @@ function Shell({children}: {children?: ReactNode} = {}) {
         {key: 'sso-logout', label: '统一退出（SSO）', icon: <LogoutOutlined />, onClick: () => void logout(true)}]} : undefined,
     footer: {version: '0.0.1'},
     labels: {mainMenu: '主导航', userMenu: '用户菜单', openNavigation: '打开导航', version: '版本'},
+    contentStyle: {
+      height: '100%',
+      minHeight: 0,
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden',
+      padding: 12,
+    },
     ...(embedded ? {hideHeader: true, hideFooter: true} : {}),
   }
   return <EnterpriseLayout config={config}>{children ?? (authorization ? <Outlet /> : null)}</EnterpriseLayout>

@@ -1,9 +1,10 @@
 import {
   ApiError,
+  WorkspaceTable,
   useEmbeddedWorkbench,
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Form, Input, Modal, Space, Table, Tag, Timeline, Typography} from 'antd'
+import {Alert, Button, Card, Form, Input, Modal, Space, Tag, Timeline, Typography} from 'antd'
 import {useCallback, useEffect, useReducer, useRef, useState} from 'react'
 import {Link, useNavigate, useParams} from 'react-router-dom'
 import {casesApi, type ActOnPlanItemCommand, type CaseInstance, type CaseOperationResult, type CasePlanItem,
@@ -195,15 +196,40 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
         <Typography.Text>业务标识：{current.businessKey}；关联标识：{current.correlationId}</Typography.Text>
         <Alert type="info" showIcon title="当前接口不提供完整案件历史；这里只显示当前状态和真实提交、结束时间。" />
         <Timeline items={timeline} />
-        <Table<CasePlanItem> rowKey="planItemInstanceId" dataSource={[...current.planItems]} pagination={false} scroll={{x: 900}}
-          locale={{emptyText: '暂无当前计划项'}} columns={[
-            {title: '计划项', dataIndex: 'planItemDefinitionKey'},
-            {title: '类型', dataIndex: 'kind', render: (kind: CasePlanItem['kind']) => <Tag>{kind === 'MILESTONE' ? '里程碑' : '人工任务'}</Tag>},
-            {title: '当前状态', dataIndex: 'state'},
-            {title: '允许操作', key: 'actions', render: (_, item) => current.status === 'ACTIVE' && allows(ACT)
-              ? <Space wrap>{item.availableActions.map(action => <Button key={action} disabled={reading || frozen}
-                onClick={() => propose(item, action)}>{labels[action]}</Button>)}</Space> : null},
-          ]} />
+        <WorkspaceTable<CasePlanItem>
+          rowKey="planItemInstanceId"
+          dataSource={[...current.planItems]}
+          locale={{emptyText: '暂无当前计划项'}}
+          columns={[
+            {title: '计划项', dataIndex: 'planItemDefinitionKey', fieldType: 'text', strong: true, width: 200},
+            {
+              title: '类型',
+              dataIndex: 'kind',
+              fieldType: 'enum',
+              filterOptions: [
+                {value: 'MILESTONE', label: '里程碑'},
+                {value: 'HUMAN_TASK', label: '人工任务'},
+              ],
+              width: 120,
+              render: (kind: CasePlanItem['kind']) => <Tag style={{margin: 0}}>{kind === 'MILESTONE' ? '里程碑' : '人工任务'}</Tag>,
+            },
+            {title: '当前状态', dataIndex: 'state', fieldType: 'enum', width: 130},
+            {
+              title: '允许操作',
+              key: 'actions',
+              isAction: true,
+              width: 240,
+              render: (_, item) => current.status === 'ACTIVE' && allows(ACT)
+                ? <>
+                  {item.availableActions.map(action => (
+                    <Button key={action} size="small" disabled={reading || frozen} onClick={() => propose(item, action)}>
+                      {labels[action]}
+                    </Button>
+                  ))}
+                </> : null,
+            },
+          ]}
+        />
       </Space>
     </Card>}
     {reading && <Typography.Text role="status" type="secondary">正在读取当前案件…</Typography.Text>}

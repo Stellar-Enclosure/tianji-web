@@ -1,6 +1,6 @@
-import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {ApiError, WorkspaceTable, type WorkspaceTableColumn} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {allowsSnapshotRequirement} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
-import {Alert, Button, Descriptions, Empty, Modal, Space, Table, Tag, Typography, type TableColumnsType} from 'antd'
+import {Alert, Button, Descriptions, Empty, Modal, Space, Tag, Typography} from 'antd'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {isProcessReleaseVersion} from '../api/processReleases'
 import {processActivationsApi, type ActivationCommand, type ActivationPageDTO,
@@ -431,12 +431,35 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     && baseReleaseVersion !== current.releaseVersion
 
   const visibleHistory = page && (historyPage ?? page)
-  const columns: TableColumnsType<AutomationActivationDTO> = useMemo(() => [
-    {title: '生效修订', dataIndex: 'revision', key: 'revision', render: (value: number) => '修订 ' + value},
-    {title: '发布版本', dataIndex: 'releaseVersion', key: 'releaseVersion'},
-    {title: '命令时间（上海）', dataIndex: 'activatedAt', key: 'activatedAt',
-      render: (value: string) => <ActivationTime value={value} />},
-    {title: '命令', dataIndex: 'commandId', key: 'commandId', render: (value: string) => <Typography.Text code>{value}</Typography.Text>},
+  const columns: WorkspaceTableColumn<AutomationActivationDTO>[] = useMemo(() => [
+    {
+      title: '生效修订',
+      dataIndex: 'revision',
+      key: 'revision',
+      fieldType: 'number',
+      align: 'right',
+      mono: true,
+      width: 110,
+      render: (value: number) => '修订 ' + value,
+    },
+    {title: '发布版本', dataIndex: 'releaseVersion', key: 'releaseVersion', fieldType: 'text', strong: true, width: 160},
+    {
+      title: '命令时间（上海）',
+      dataIndex: 'activatedAt',
+      key: 'activatedAt',
+      fieldType: 'datetime',
+      width: 200,
+      render: (value: string) => <ActivationTime value={value} />,
+    },
+    {
+      title: '命令',
+      dataIndex: 'commandId',
+      key: 'commandId',
+      fieldType: 'text',
+      code: true,
+      width: 220,
+      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+    },
   ], [])
 
   return <section aria-labelledby="process-activation-title" className="page-stack">
@@ -483,8 +506,8 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       description={<Space wrap><span>命令生效版本</span><Tag>{commandReceipt.releaseVersion}</Tag>
         <span>修订 {commandReceipt.revision}</span></Space>} />}
 
-    {visibleHistory?.items.length ? <Table<AutomationActivationDTO> rowKey="commandId" columns={columns}
-      dataSource={[...visibleHistory.items]} pagination={false} scroll={{x: 720}} />
+    {visibleHistory?.items.length ? <WorkspaceTable<AutomationActivationDTO> rowKey="commandId" columns={columns}
+      dataSource={[...visibleHistory.items]} />
       : visibleHistory && <Empty description="暂无可见的生效历史记录" />}
     {visibleHistory && (historyCursor || visibleHistory.nextCursor) && <Space wrap>
       {historyCursor && <Button disabled={posting || intentState === 'checking'} onClick={() => { void readCurrent() }}>历史首页</Button>}

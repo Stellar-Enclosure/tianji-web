@@ -1,7 +1,10 @@
-import {Alert, Button, Input, Select, Space, Table, Tag, Typography, type TableColumnsType} from 'antd'
+import {PlusOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
+import {Alert, Button, Input, Select, Space, Tag, Typography} from 'antd'
 import {
   ApiError,
   WorkspaceList,
+  WorkspaceTable,
+  type WorkspaceTableColumn,
   useEmbeddedWorkbench,
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
@@ -498,11 +501,15 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       ...(pageCursor ? {cursor: pageCursor} : {}),
     }
     void processDraftsApi.list(tenant, query, request.signal).then(result => {
-      if (isCurrent() && !request.signal.aborted && sequence.current === requestSequence) setDraftPage(result)
+      if (isCurrent() && !request.signal.aborted && sequence.current === requestSequence) {
+        setDraftPage(result)
+        setLoading(false)
+      }
     }).catch(() => {
       if (isCurrent() && !request.signal.aborted && sequence.current === requestSequence) {
         setDraftPage(undefined)
         setListFailure(true)
+        setLoading(false)
       }
     }).finally(() => {
       if (listController.current === request) listController.current = null
@@ -590,6 +597,27 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     setListFailure(false)
   }
 
+  const resetFilters = () => {
+    setFilterError(undefined)
+    setFilterDefinition('')
+    setFilterState('EDITING')
+    setFilters({state: 'EDITING'})
+    setPreviousCursors([])
+    setPageCursor(undefined)
+    setDraftPage(undefined)
+    setLoading(true)
+    setListFailure(false)
+  }
+
+  const refreshDrafts = () => {
+    setDraftPage(undefined)
+    setPageCursor(undefined)
+    setPreviousCursors([])
+    setListFailure(false)
+    setLoading(true)
+    setFilters(current => ({...current}))
+  }
+
   const goNext = () => {
     const next = draftPage?.nextCursor
     if (!next || loading) return
@@ -608,56 +636,68 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     setLoading(true)
   }
 
-  const columns: TableColumnsType<DraftSummaryDTO> = useMemo(() => [
-    {title: '草稿名称', key: 'title', render: (_, draft) =>
-      <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>{draft.title}</Link>},
-    {title: '流程定义', dataIndex: 'definitionKey'},
-    {title: '状态', key: 'state', render: (_, draft) => <Tag>{draft.state}</Tag>},
-    {title: '修订', dataIndex: 'revision'},
-    {title: '创建时间（UTC）', key: 'createdAt', render: (_, draft) => <time dateTime={draft.createdAt}>{draft.createdAt}</time>},
-    {title: '发布版本', key: 'publishedReleaseVersion', render: (_, draft) => draft.publishedReleaseVersion ?? '—'},
+  const columns: WorkspaceTableColumn<DraftSummaryDTO>[] = useMemo(() => [
+    {
+      title: '草稿名称',
+      dataIndex: 'title',
+      key: 'title',
+      fieldType: 'text',
+      strong: true,
+      width: 220,
+      render: (_, draft) => (
+        <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>{draft.title}</Link>
+      ),
+    },
+    {title: '定义标识', dataIndex: 'definitionKey', fieldType: 'text', code: true, width: 180},
+    {
+      title: '状态',
+      dataIndex: 'state',
+      key: 'state',
+      fieldType: 'enum',
+      filterOptions: STATES.map(state => ({label: state, value: state})),
+      width: 120,
+      render: (_, draft) => <Tag style={{margin: 0}}>{draft.state}</Tag>,
+    },
+    {title: '修订', dataIndex: 'revision', fieldType: 'number', align: 'right', mono: true, width: 90},
+    {
+      title: '创建时间（UTC）',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      fieldType: 'datetime',
+      width: 220,
+      render: (_, draft) => <time dateTime={draft.createdAt}>{draft.createdAt}</time>,
+    },
+    {
+      title: '发布版本',
+      dataIndex: 'publishedReleaseVersion',
+      key: 'publishedReleaseVersion',
+      fieldType: 'text',
+      mono: true,
+      width: 160,
+      render: (_, draft) => draft.publishedReleaseVersion ?? '—',
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      isAction: true,
+      width: 90,
+      render: (_, draft) => (
+        <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>打开</Link>
+      ),
+    },
   ], [])
 
   if (!canView) return <Alert type="warning" showIcon message="当前身份不能访问草稿工作区。" />
   if (!isWorkspace) return null
 
-  return <section aria-labelledby={embedded ? undefined : 'process-definition-workspace-heading'} aria-label={embedded ? '流程设计' : undefined} className="page-stack">
-    <header className="page-heading">
-      {!embedded && (
-        <div>
-          <Typography.Title level={2} id="process-definition-workspace-heading">流程设计</Typography.Title>
-          <Typography.Text type="secondary">查看和恢复当前身份创建的流程草稿。</Typography.Text>
-        </div>
-      )}
-      <Space>
-        {isNew && <Button onClick={() => { setLoading(true); navigate('/process-definitions') }}>返回工作区</Button>}
-        {!isNew && canCreate && <Button type="primary" onClick={() => navigate('/process-definitions/new')}>新建草稿</Button>}
-      </Space>
-    </header>
-
-    {storageError && <Alert type="error" showIcon message="无法安全保存本次创建请求，请检查浏览器会话存储设置。" />}
-    {recovery && <Alert type={recoveryState === 'unknown' ? 'warning' : 'info'} showIcon
-      message={recoveryState === 'dispatching' ? '正在创建草稿'
-        : recoveryState === 'checking' ? '正在查证创建结果' : '创建结果尚未确认'}
-      description={<Space orientation="vertical" size="small">
-        <span>{recoveryError ?? (recoveryState === 'unknown'
-          ? '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。'
-          : '正在使用原命令键核对服务器记录。')}</span>
-        {recoveryState === 'unknown' && <Button onClick={() => void verifyRecovery(recovery)}>
-          查证创建结果
-        </Button>}
-      </Space>} />}
-
-    {copyFrom && isNew && canCopy && <Alert type="info" showIcon
-      message="已选择发布版作为草稿来源"
-      description={`${copyFrom.definitionKey} · ${copyFrom.releaseVersion}。提交后服务器会从此精确发布版创建草稿。`} />}
-
-    {canStart && !isNew && <section aria-labelledby="technical-start-heading" className="surface-card">
-      <Typography.Title level={3} id="technical-start-heading">技术启动</Typography.Title>
+  const technicalStartPanel = canStart && !isNew ? (
+    <section aria-labelledby="technical-start-heading" className="surface-card" style={{padding: 16, background: '#fff', borderRadius: 6, border: '1px solid #E3E8F1'}}>
+      <Typography.Title level={3} id="technical-start-heading" style={{marginTop: 0}}>技术启动</Typography.Title>
       <Typography.Text type="secondary">
         输入已知流程定义、业务标识、关联标识和类型化 JSON。服务器选择当前已生效发布版。
       </Typography.Text>
       {startPointer && <Alert type={startState === 'unknown' ? 'warning' : 'info'} showIcon
+        style={{marginTop: 12}}
         message={startState === 'checking' ? '正在查证原 START 回执'
           : startState === 'sending' ? '正在提交 START'
             : startState === 'unknown' ? '启动结果尚未确认' : '原 START 已保留待核对'}
@@ -673,16 +713,17 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           </Space>
         </Space>} />}
       {started && !startPointer && <Alert type="success" showIcon
+        style={{marginTop: 12}}
         message="流程实例已启动"
         description={<Space orientation="vertical">
           <span>{started.releaseVersion} · 生效修订 {started.activationRevision}</span>
           <Link to={'/process-instances/' + encodeURIComponent(started.instanceId)}>打开已启动实例</Link>
         </Space>} />}
-      {startFormError && <Alert type="error" showIcon message={startFormError} />}
-      {startState === 'preparing' && <Typography.Text role="status" type="secondary">
+      {startFormError && <Alert type="error" showIcon style={{marginTop: 12}} message={startFormError} />}
+      {startState === 'preparing' && <Typography.Text role="status" type="secondary" style={{display: 'block', marginTop: 8}}>
         正在计算请求摘要并安全保存原命令指针…
       </Typography.Text>}
-      <Space orientation="vertical" size="middle" className="full-width">
+      <Space orientation="vertical" size="small" className="full-width" style={{marginTop: 12}}>
         <label htmlFor="start-definition-key">启动定义标识</label>
         <Input id="start-definition-key" autoComplete="off" maxLength={128} value={startDefinitionKey}
           disabled={!!startPointer || !startPointerReady || storageError}
@@ -696,7 +737,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           disabled={!!startPointer || !startPointerReady || storageError}
           onChange={event => setStartCorrelationId(event.target.value)} />
         <label htmlFor="start-variables-json">启动变量 JSON</label>
-        <Input.TextArea id="start-variables-json" aria-label="启动变量 JSON" rows={6}
+        <Input.TextArea id="start-variables-json" aria-label="启动变量 JSON" rows={5}
           className="process-editor-source" spellCheck={false} value={startVariablesSource}
           disabled={!!startPointer || !startPointerReady || storageError}
           onChange={event => setStartVariablesSource(event.target.value)} />
@@ -709,85 +750,178 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           disabled={!startPointerReady || storageError || !!startPointer || startState !== undefined}
           onClick={() => void submitStart()}>技术启动</Button>
       </Space>
-    </section>}
+    </section>
+  ) : null
 
-    {isNew ? recovery ? null : <section aria-labelledby="new-draft-heading">
-      <Typography.Title level={3} id="new-draft-heading">新建草稿</Typography.Title>
-      <div className="surface-card">
-        <Space orientation="vertical" size="middle" className="full-width">
-          <label htmlFor="draft-definition-key">流程定义标识</label>
-          <Input id="draft-definition-key" autoComplete="off" maxLength={128} value={definitionInput}
-            onChange={event => setDefinitionInput(event.target.value)} disabled={!!recovery || !canCreate} />
-          <label htmlFor="draft-title">草稿标题</label>
-          <Input id="draft-title" autoComplete="off" maxLength={256} value={title}
-            onChange={event => setTitle(event.target.value)} disabled={!!recovery || !canCreate} />
-          {canCopy && <>
-            <label htmlFor="draft-base-release">复制自发布版本（可选）</label>
-            <Input id="draft-base-release" autoComplete="off" maxLength={128} value={baseReleaseVersion}
-              onChange={event => setBaseReleaseVersion(event.target.value)} disabled={!!recovery} />
-          </>}
-          {formError && <Alert type="error" showIcon message={formError} />}
-          <Space wrap>
-            {canCreate && <Button type="primary" onClick={() => void submitCreate(false)}
-              disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
-              创建空稿
-            </Button>}
-            {canCopy && <Button onClick={() => void submitCreate(true)}
-              disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
-              复制为草稿
-            </Button>}
-          </Space>
+  const draftListView = (
+    <WorkspaceList
+      ariaLabel="流程草稿列表"
+      preserveTableOnEmpty
+      filters={(
+        <div className="se-tl-search-layout" onKeyDown={event => {
+          if (event.key === 'Enter' && (event.target as HTMLElement | null)?.tagName === 'INPUT') {
+            applyFilters()
+          }
+        }}>
+          <div className="se-tl-search-grid">
+            <div style={{minWidth: 0, display: 'flex', alignItems: 'center', gap: 6}}>
+              <label htmlFor="draft-filter-definition" style={{whiteSpace: 'nowrap', fontSize: 13}}>流程定义</label>
+              <Input
+                id="draft-filter-definition"
+                autoComplete="off"
+                maxLength={128}
+                placeholder="流程定义标识"
+                value={filterDefinition}
+                onChange={event => setFilterDefinition(event.target.value)}
+              />
+            </div>
+            <div style={{minWidth: 0, display: 'flex', alignItems: 'center', gap: 6}}>
+              <label htmlFor="draft-filter-state" style={{whiteSpace: 'nowrap', fontSize: 13}}>状态</label>
+              <Select
+                id="draft-filter-state"
+                aria-label="状态"
+                value={filterState}
+                style={{width: '100%', minWidth: 130}}
+                options={STATES.map(state => ({value: state, label: state}))}
+                onChange={(state: DraftState) => setFilterState(state)}
+              />
+            </div>
+          </div>
+          <div className="se-tl-search-actions">
+            <Button
+              type="primary"
+              icon={<SearchOutlined aria-hidden="true" />}
+              aria-label="筛选"
+              onClick={applyFilters}
+            >
+              查询
+            </Button>
+            <Button onClick={resetFilters}>重置</Button>
+          </div>
+        </div>
+      )}
+      actions={(
+        <Space wrap>
+          {canCreate && (
+            <Button
+              type="primary"
+              icon={<PlusOutlined aria-hidden="true" />}
+              aria-label="新建草稿"
+              onClick={() => navigate('/process-definitions/new')}
+            >
+              新建草稿
+            </Button>
+          )}
+          <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label="刷新" onClick={refreshDrafts}>
+            刷新
+          </Button>
         </Space>
-      </div>
-    </section> : <>
-      {filterError && <Alert type="error" showIcon message={filterError} />}
-      <WorkspaceList
-        ariaLabel="流程草稿列表"
-        filters={(
-          <Space wrap align="end">
-            <label htmlFor="draft-filter-definition">流程定义</label>
-            <Input id="draft-filter-definition" autoComplete="off" maxLength={128} value={filterDefinition}
-              onChange={event => setFilterDefinition(event.target.value)} />
-            <label htmlFor="draft-filter-state">状态</label>
-            <Select id="draft-filter-state" aria-label="状态" value={filterState} style={{minWidth: 150}}
-              options={STATES.map(state => ({value: state, label: state}))}
-              onChange={(state: DraftState) => setFilterState(state)} />
-            <Button aria-label="筛选" onClick={applyFilters}>应用筛选</Button>
+      )}
+      pageState={{
+        loading: false,
+        error: listFailure ? new Error('暂时无法读取草稿列表。') : null,
+        empty: false,
+        onRetry: refreshDrafts,
+      }}
+      table={(
+        <WorkspaceTable<DraftSummaryDTO>
+          rowKey="draftId"
+          loading={loading}
+          dataSource={draftPage?.items ? [...draftPage.items] : []}
+          locale={{emptyText: loading ? '加载中…' : '还没有草稿'}}
+          columns={columns}
+        />
+      )}
+      pagination={{
+        mode: 'cursor',
+        hasMore: !loading && Boolean(draftPage?.nextCursor),
+        hasPrevious: !loading && previousCursors.length > 0,
+        onNext: goNext,
+        onPrevious: goPrevious,
+      }}
+    />
+  )
+
+  return (
+    <section
+      aria-labelledby={embedded ? undefined : 'process-definition-workspace-heading'}
+      aria-label={embedded ? '流程设计' : undefined}
+      className={isNew ? 'page-stack' : 'workspace-list-page'}
+    >
+      {(!embedded || isNew) && (
+        <header className="page-heading" style={{flex: '0 0 auto'}}>
+          {!embedded && (
+            <div>
+              <Typography.Title level={2} id="process-definition-workspace-heading">流程设计</Typography.Title>
+              <Typography.Text type="secondary">查看和恢复当前身份创建的流程草稿。</Typography.Text>
+            </div>
+          )}
+          {isNew && (
+            <Space>
+              <Button onClick={() => { setLoading(true); navigate('/process-definitions') }}>返回工作区</Button>
+            </Space>
+          )}
+        </header>
+      )}
+
+      {storageError && <Alert type="error" showIcon style={{flex: '0 0 auto'}} message="无法安全保存本次创建请求，请检查浏览器会话存储设置。" />}
+      {recovery && <Alert type={recoveryState === 'unknown' ? 'warning' : 'info'} showIcon style={{flex: '0 0 auto'}}
+        message={recoveryState === 'dispatching' ? '正在创建草稿'
+          : recoveryState === 'checking' ? '正在查证创建结果' : '创建结果尚未确认'}
+        description={<Space orientation="vertical" size="small">
+          <span>{recoveryError ?? (recoveryState === 'unknown'
+            ? '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。'
+            : '正在使用原命令键核对服务器记录。')}</span>
+          {recoveryState === 'unknown' && <Button onClick={() => void verifyRecovery(recovery)}>
+            查证创建结果
+          </Button>}
+        </Space>} />}
+
+      {copyFrom && isNew && canCopy && <Alert type="info" showIcon style={{flex: '0 0 auto'}}
+        message="已选择发布版作为草稿来源"
+        description={`${copyFrom.definitionKey} · ${copyFrom.releaseVersion}。提交后服务器会从此精确发布版创建草稿。`} />}
+
+      {isNew ? recovery ? null : <section aria-labelledby="new-draft-heading">
+        <Typography.Title level={3} id="new-draft-heading">新建草稿</Typography.Title>
+        <div className="surface-card">
+          <Space orientation="vertical" size="middle" className="full-width">
+            <label htmlFor="draft-definition-key">流程定义标识</label>
+            <Input id="draft-definition-key" autoComplete="off" maxLength={128} value={definitionInput}
+              onChange={event => setDefinitionInput(event.target.value)} disabled={!!recovery || !canCreate} />
+            <label htmlFor="draft-title">草稿标题</label>
+            <Input id="draft-title" autoComplete="off" maxLength={256} value={title}
+              onChange={event => setTitle(event.target.value)} disabled={!!recovery || !canCreate} />
+            {canCopy && <>
+              <label htmlFor="draft-base-release">复制自发布版本（可选）</label>
+              <Input id="draft-base-release" autoComplete="off" maxLength={128} value={baseReleaseVersion}
+                onChange={event => setBaseReleaseVersion(event.target.value)} disabled={!!recovery} />
+            </>}
+            {formError && <Alert type="error" showIcon message={formError} />}
+            <Space wrap>
+              {canCreate && <Button type="primary" onClick={() => void submitCreate(false)}
+                disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
+                创建空稿
+              </Button>}
+              {canCopy && <Button onClick={() => void submitCreate(true)}
+                disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
+                复制为草稿
+              </Button>}
+            </Space>
           </Space>
-        )}
-        pageState={{
-          loading,
-          error: listFailure ? new Error('暂时无法读取草稿列表。') : null,
-          empty: !loading && !listFailure && draftPage?.items.length === 0,
-          emptyDescription: '还没有草稿',
-          onRetry: () => {
-            setDraftPage(undefined)
-            setPageCursor(undefined)
-            setPreviousCursors([])
-            setListFailure(false)
-            setLoading(true)
-            setFilters(current => ({...current}))
-          },
-        }}
-        table={(
-          <Table<DraftSummaryDTO> rowKey="draftId" dataSource={draftPage?.items ? [...draftPage.items] : []} columns={columns} pagination={false}
-            scroll={{x: 760}} />
-        )}
-        pagination={
-          draftPage && (previousCursors.length > 0 || draftPage.nextCursor !== null)
-            ? {
-                mode: 'cursor',
-                hasMore: draftPage.nextCursor !== null,
-                hasPrevious: previousCursors.length > 0,
-                loadingMore: loading,
-                onNext: goNext,
-                onPrevious: goPrevious,
-              }
-            : undefined
-        }
-      />
-    </>}
-  </section>
+        </div>
+      </section> : (
+        <>
+          {filterError && <Alert type="error" showIcon style={{flex: '0 0 auto'}} message={filterError} />}
+          {technicalStartPanel ? (
+            <div className="workspace-split-body">
+              <div className="workspace-split-main">{draftListView}</div>
+              <div className="workspace-split-aside">{technicalStartPanel}</div>
+            </div>
+          ) : draftListView}
+        </>
+      )}
+    </section>
+  )
 }
 
 export default function ProcessDefinitionWorkspacePage() {
