@@ -1,6 +1,6 @@
 import {ApiError, createHttpClient, PublicOAuthError, type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {gatewayAuth, type TianjiResource} from '../auth/gatewayAuth'
-import {isTianquanSessionActive, readTianquanAccessToken, setTianquanSessionActive, tianquanApiBaseUrl} from '../auth/tianquanSession'
+import {ensureTianquanAccessToken, isTianquanSessionActive, readTianquanAccessToken, setTianquanSessionActive, tianquanApiBaseUrl} from '../auth/tianquanSession'
 
 export const TENANT_HEADER = 'X-Egon-Tianji-Tenant'
 export const isCanonicalTenant = (value: string): boolean => /^[1-9][0-9]{0,18}$/.test(value)
@@ -45,10 +45,16 @@ function apiResource(path: string): TianjiResource {
 export const createTianjiTransport = (tenantId: string, resource: TianjiResource, timeout?: number, fetcher: typeof fetch = fetchResponse) => {
   if (isTianquanSessionActive()) {
     const context = gatewayAuth.usesDualResources() ? gatewayAuth.permissionContext(resource) : gatewayAuth.context
+    const apiBaseUrl = tianquanApiBaseUrl()
     const authority: ResourceRequestAuthority = {
-      apiBaseUrl: tianquanApiBaseUrl(),
-      resource: window.location.origin,
+      apiBaseUrl,
+      resource: typeof window !== 'undefined' && window.location.origin.startsWith('https://')
+        ? window.location.origin
+        : apiBaseUrl,
       context,
+      beforeRequest: async (signal) => {
+        await ensureTianquanAccessToken(signal)
+      },
       authorizationHeader: () => {
         const token = readTianquanAccessToken()
         if (!token) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
@@ -59,11 +65,32 @@ export const createTianjiTransport = (tenantId: string, resource: TianjiResource
         context.invalidate()
       },
     }
+    const tianquanFetcher: typeof fetch = async (input, options) => {
+      const target =
+        typeof input === 'string' &&
+        typeof window !== 'undefined' &&
+        window.location?.protocol === 'http:' &&
+        input.startsWith(`https://${window.location.host}`)
+          ? `${window.location.origin}${input.slice(`https://${window.location.host}`.length)}`
+          : input
+      const response = await fetcher(target, options)
+      if (response.status === 401) {
+        const refreshed = await ensureTianquanAccessToken(options?.signal ?? undefined)
+        options?.signal?.throwIfAborted()
+        if (refreshed) {
+          void response.body?.cancel()
+          const retryHeaders = new Headers(options?.headers)
+          retryHeaders.set('Authorization', `Bearer ${refreshed}`)
+          return fetcher(target, {...options, headers: retryHeaders})
+        }
+      }
+      return response
+    }
     return createHttpClient({
       baseUrl: authority.apiBaseUrl,
       authority,
       timeout,
-      fetch: fetcher,
+      fetch: tianquanFetcher,
       onAuthError: status => notifyAuthFailure(status === 401 ? 'unauthenticated' : 'forbidden', resource),
     })
   }

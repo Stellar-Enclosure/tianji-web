@@ -8,8 +8,8 @@ import {permissionResource, resourceRegistry} from '../permissions/registry'
 import {gatewayAuth, permissionPaths, type TianjiResource} from './gatewayAuth'
 import {clearAgentEventCheckpoint} from './agentEventCheckpoint'
 import {
+  ensureTianquanAccessToken,
   isTianquanSessionActive,
-  readTianquanAccessToken,
   setTianquanSessionActive,
   TIANQUAN_SESSION_ISSUER,
   TIANQUAN_TIANJI_PERMS,
@@ -59,7 +59,7 @@ async function loadTianquanSessionAuthorizations(
   processPermissionEpoch: number,
   signal?: AbortSignal,
 ): Promise<Authorizations | null> {
-  const token = readTianquanAccessToken()
+  const token = await ensureTianquanAccessToken(signal)
   if (!token) return null
   const resp = await fetch('/tianquan/api/v1/tianquan/me/permissions', {
     headers: {Authorization: `Bearer ${token}`, Accept: 'application/json'},
