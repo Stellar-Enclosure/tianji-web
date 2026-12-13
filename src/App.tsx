@@ -90,6 +90,8 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
           ),
           errorElement: <Result status="error" title="页面加载失败" />,
           children: [
+            {index: true, element: <Navigate replace to="/process-definitions" />},
+            {path: 'workbench', element: <Navigate replace to="/process-definitions" />},
             {path: '__workbench/idle', element: null},
             {path: 'process-definitions', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/new', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
@@ -140,14 +142,16 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
     if (presentation.mode !== 'show') {
       return bridgeOk()
     }
-    const matched = matchTianjiRoute(presentation.target.path)
+    const rawPath = presentation.target.path
+    const resolvedPath = !rawPath || rawPath === '/' || rawPath === '/workbench' ? '/process-definitions' : rawPath
+    const matched = matchTianjiRoute(resolvedPath)
     if (!matched) {
       return bridgeFail('NOT_FOUND')
     }
     if (!matched.route.legacyHandoff && !canAccessTianjiRoute({allows}, matched.route)) {
       return bridgeFail('DENIED')
     }
-    await navigate(`${presentation.target.path}${presentation.target.search ?? ''}`, {replace: true})
+    await navigate(`${resolvedPath}${presentation.target.search ?? ''}`, {replace: true})
     return bridgeOk()
   }, [allows, navigate])
 

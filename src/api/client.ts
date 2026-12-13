@@ -1,5 +1,6 @@
-import {ApiError, createHttpClient, PublicOAuthError} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {ApiError, createHttpClient, PublicOAuthError, type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {gatewayAuth, type TianjiResource} from '../auth/gatewayAuth'
+import {isTianquanSessionActive, readTianquanAccessToken, setTianquanSessionActive, tianquanApiBaseUrl} from '../auth/tianquanSession'
 
 export const TENANT_HEADER = 'X-Egon-Tianji-Tenant'
 export const isCanonicalTenant = (value: string): boolean => /^[1-9][0-9]{0,18}$/.test(value)
@@ -42,6 +43,30 @@ function apiResource(path: string): TianjiResource {
 }
 
 export const createTianjiTransport = (tenantId: string, resource: TianjiResource, timeout?: number, fetcher: typeof fetch = fetchResponse) => {
+  if (isTianquanSessionActive()) {
+    const context = gatewayAuth.usesDualResources() ? gatewayAuth.permissionContext(resource) : gatewayAuth.context
+    const authority: ResourceRequestAuthority = {
+      apiBaseUrl: tianquanApiBaseUrl(),
+      resource: window.location.origin,
+      context,
+      authorizationHeader: () => {
+        const token = readTianquanAccessToken()
+        if (!token) throw new PublicOAuthError('AUTHORIZATION_REQUIRED')
+        return `Bearer ${token}`
+      },
+      invalidate: () => {
+        setTianquanSessionActive(false)
+        context.invalidate()
+      },
+    }
+    return createHttpClient({
+      baseUrl: authority.apiBaseUrl,
+      authority,
+      timeout,
+      fetch: fetcher,
+      onAuthError: status => notifyAuthFailure(status === 401 ? 'unauthenticated' : 'forbidden', resource),
+    })
+  }
   const authority = gatewayAuth.authority(tenantId, resource)
   const fetchWithRecovery: typeof fetch = async (input, options) => {
     const response = await fetcher(input, options)

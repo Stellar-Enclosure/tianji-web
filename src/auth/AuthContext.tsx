@@ -7,6 +7,13 @@ import {isCanonicalTenant, setAuthFailureHandler} from '../api/client'
 import {permissionResource, resourceRegistry} from '../permissions/registry'
 import {gatewayAuth, permissionPaths, type TianjiResource} from './gatewayAuth'
 import {clearAgentEventCheckpoint} from './agentEventCheckpoint'
+import {
+  isTianquanSessionActive,
+  readTianquanAccessToken,
+  setTianquanSessionActive,
+  TIANQUAN_SESSION_ISSUER,
+  TIANQUAN_TIANJI_PERMS,
+} from './tianquanSession'
 
 export type Authorization = Readonly<{
   identity: PublicOAuthIdentity
@@ -45,6 +52,76 @@ const canOpenConsole = (authorizations: Authorizations, dual: boolean) => dual
   : hasPermission('tianji.app.console', 'agent', authorizations.agent)
 const sameActor = (left: PublicOAuthIdentity, right: PublicOAuthIdentity) => left.issuer === right.issuer
   && left.subject === right.subject && left.tenantId === right.tenantId && left.clientId === right.clientId
+
+async function loadTianquanSessionAuthorizations(
+  requestEpoch: number,
+  agentPermissionEpoch: number,
+  processPermissionEpoch: number,
+  signal?: AbortSignal,
+): Promise<Authorizations | null> {
+  const token = readTianquanAccessToken()
+  if (!token) return null
+  const resp = await fetch('/tianquan/api/v1/tianquan/me/permissions', {
+    headers: {Authorization: `Bearer ${token}`, Accept: 'application/json'},
+    signal,
+  })
+  if (!resp.ok) return null
+  const json = (await resp.json()) as {
+    success?: boolean
+    data?: {
+      tenantId?: number
+      tenantCode?: string
+      superAdmin?: boolean
+      userId?: number
+      username?: string
+      realName?: string
+      subscribedApps?: string[]
+    }
+  }
+  const me = json.data
+  if (!json.success || !me || !me.tenantId) return null
+  const canEnterTianji = Boolean(me.superAdmin) || (me.subscribedApps ?? []).includes('tianji')
+  if (!canEnterTianji) return null
+  const tenantId = String(me.tenantId)
+  if (!isCanonicalTenant(tenantId)) return null
+  const subject = (me.username || me.realName || (me.userId ? `user-${me.userId}` : 'user')).trim().slice(0, 256) || 'user'
+  const expiresAt = Date.now() + 8 * 3600 * 1000
+  const {namespace, environment} = runtimePermissionScope(
+    import.meta.env.VITE_PERMISSION_NAMESPACE,
+    import.meta.env.VITE_PERMISSION_ENVIRONMENT,
+  )
+  const identity: PublicOAuthIdentity = {
+    issuer: TIANQUAN_SESSION_ISSUER,
+    subject,
+    tenantId,
+    clientId: 'tianji-web',
+    resource: window.location.origin,
+    accessExpiresAt: expiresAt,
+  }
+  const snapshot: PermissionSnapshot = {
+    issuer: TIANQUAN_SESSION_ISSUER,
+    subject,
+    catalogScope: {
+      catalogScopeId: tenantId,
+      tenantId,
+      businessCode: 'xingyuan',
+      applicationCode: 'tianji',
+      namespaceCode: namespace || 'default',
+      environment: environment || 'test',
+    },
+    catalogVersion: '1',
+    authVersion: '1',
+    policyVersion: '1',
+    activeRoleContext: {applicationCode: 'tianji', rootRoleIds: ['1'], effectiveRoleIds: ['1']},
+    permissionCodes: [...TIANQUAN_TIANJI_PERMS],
+    snapshotExpiresAt: new Date(expiresAt).toISOString(),
+  }
+  const binding = snapshotContext(snapshot, requestEpoch)
+  return {
+    agent: {identity, snapshot, binding, permissionEpoch: agentPermissionEpoch},
+    process: {identity, snapshot, binding, permissionEpoch: processPermissionEpoch},
+  }
+}
 
 async function loadAuthorization(kind: TianjiResource, identity: PublicOAuthIdentity, session: AuthRequestSnapshot): Promise<ScopedAuthorization> {
   const view = gatewayAuth.permissionContext(kind).capture(session.signal)
@@ -149,12 +226,14 @@ export function AuthProvider({children}: {children: ReactNode}) {
   const pendingLogin = useRef<AbortController | null>(null)
   const scopedRequests = useRef<Partial<Record<TianjiResource, AbortController>>>({})
   const rejectActorChange = useCallback(() => {
+    setTianquanSessionActive(false)
     gatewayAuth.invalidate()
     setStatus('error')
     setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
   }, [])
 
   const retry = useCallback(async () => {
+    setTianquanSessionActive(false)
     gatewayAuth.context.invalidate()
     pending.current?.abort()
     setAuthorizations({})
@@ -164,6 +243,29 @@ export function AuthProvider({children}: {children: ReactNode}) {
     pending.current = controller
     const serial = ++sequence.current
     try {
+      const tianquanCaptured = gatewayAuth.context.capture(controller.signal)
+      const agentPermEpoch = gatewayAuth.permissionContext('agent').epoch
+      const processPermEpoch = gatewayAuth.permissionContext('process').epoch
+      try {
+        const tianquan = await loadTianquanSessionAuthorizations(
+          tianquanCaptured.epoch,
+          agentPermEpoch,
+          processPermEpoch,
+          tianquanCaptured.signal,
+        )
+        tianquanCaptured.assertCurrent()
+        if (tianquan && serial === sequence.current) {
+          setTianquanSessionActive(true)
+          setAuthorizations(tianquan)
+          setStatus(canOpenConsole(tianquan, dualResources) ? 'ready' : 'forbidden')
+          return
+        }
+      } catch (tianquanFailure) {
+        if (tianquanFailure instanceof DOMException && tianquanFailure.name === 'AbortError') {
+          throw tianquanFailure
+        }
+        // Fall back to standard OAuth2 gateway auth below
+      }
       const [agentResult, processResult] = await Promise.allSettled([gatewayAuth.identity('agent', controller.signal),
         dualResources ? gatewayAuth.identity('process', controller.signal) : undefined])
       if (serial !== sequence.current) return
@@ -293,6 +395,21 @@ export function AuthProvider({children}: {children: ReactNode}) {
     const session = gatewayAuth.context.capture(view.signal)
     if (session.epoch !== expectedEpoch || view.epoch !== expectedPermissionEpoch) return
     try {
+      if (isTianquanSessionActive()) {
+        const tianquan = await loadTianquanSessionAuthorizations(
+          session.epoch,
+          gatewayAuth.permissionContext('agent').epoch,
+          gatewayAuth.permissionContext('process').epoch,
+          session.signal,
+        )
+        session.assertCurrent()
+        const renewed = tianquan?.[kind]
+        if (!renewed) return
+        latestExpiresAt.current[kind] = Date.parse(renewed.snapshot.snapshotExpiresAt)
+        setAuthorizations(current => ({...current, [kind]: renewed}))
+        setPermissionRefreshes(current => current[kind] ? {...current, [kind]: undefined} : current)
+        return
+      }
       const [identity, peer] = await Promise.all([
         gatewayAuth.identity(kind, session.signal),
         dualResources ? gatewayAuth.identity(kind === 'agent' ? 'process' : 'agent', session.signal) : undefined,
@@ -384,6 +501,7 @@ export function AuthProvider({children}: {children: ReactNode}) {
     })
   }, [dualResources, retry])
   const logout = useCallback(async (sso = false) => {
+    setTianquanSessionActive(false)
     pendingLogin.current?.abort()
     clearAgentEventCheckpoint()
     setPopupUnavailable(undefined)
