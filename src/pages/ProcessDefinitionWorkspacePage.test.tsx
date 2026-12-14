@@ -279,6 +279,40 @@ describe('Process definition owner workspace', () => {
     rendered.unmount()
   })
 
+  it('clears the recovery pointer and keeps the form editable when CREATE returns 403 TIANJI_PERMISSION_DENIED', async () => {
+    create.mockRejectedValueOnce(new ApiError('Draft write admission is disabled', 403, 'TIANJI_PERMISSION_DENIED'))
+    render(<Harness initialEntry="/process-definitions/new" />)
+    await screen.findByRole('heading', {name: '新建草稿'})
+    await waitFor(() => expect(screen.getByRole('button', {name: '创建空稿'})).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('流程定义标识'), {target: {value: 'orderFlow'}})
+    fireEvent.change(screen.getByLabelText('草稿标题'), {target: {value: 'Order flow'}})
+    fireEvent.click(screen.getByRole('button', {name: '创建空稿'}))
+
+    expect(await screen.findByText('当前无权创建草稿，或服务端尚未开启流程草稿写准入。')).toBeInTheDocument()
+    expect(sessionStorage.getItem('tianji.process-draft-create.v1')).toBeNull()
+    expect(screen.getByRole('button', {name: '创建空稿'})).toBeEnabled()
+    expect(create).toHaveBeenCalledOnce()
+  })
+
+  it('allows discarding an unpersisted recovery pointer after the server confirms no draft exists for that commandId', async () => {
+    create.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    list.mockResolvedValueOnce(page([]))
+    render(<Harness initialEntry="/process-definitions/new" />)
+    await screen.findByRole('heading', {name: '新建草稿'})
+    await waitFor(() => expect(screen.getByRole('button', {name: '创建空稿'})).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('流程定义标识'), {target: {value: 'orderFlow'}})
+    fireEvent.change(screen.getByLabelText('草稿标题'), {target: {value: 'Order flow'}})
+    fireEvent.click(screen.getByRole('button', {name: '创建空稿'}))
+
+    expect(await screen.findByText('创建结果尚未确认')).toBeInTheDocument()
+    const discardButton = await screen.findByRole('button', {name: '放弃未落库记录'})
+    fireEvent.click(discardButton)
+
+    expect(sessionStorage.getItem('tianji.process-draft-create.v1')).toBeNull()
+    expect(await screen.findByRole('heading', {name: '新建草稿'})).toBeInTheDocument()
+    expect(screen.getByRole('button', {name: '创建空稿'})).toBeEnabled()
+  })
+
   it('rejects malformed definition filters before making a request', async () => {
     render(<Harness />)
     await screen.findByText('还没有草稿')
@@ -503,7 +537,7 @@ describe('Process definition owner workspace', () => {
     expect(screen.getByRole('button', {name: '查证原 START 回执'})).toBeEnabled()
     fireEvent.click(screen.getByRole('button', {name: '查证原 START 回执'}))
     await waitFor(() => expect(getStartReceipt).toHaveBeenCalledTimes(2))
-    expect(await screen.findByLabelText('当前地址')).toHaveTextContent('/process-instances/pi-recovered')
+    await waitFor(() => expect(screen.getByLabelText('当前地址')).toHaveTextContent('/process-instances/pi-recovered'))
     expect(start).not.toHaveBeenCalled()
   })
 

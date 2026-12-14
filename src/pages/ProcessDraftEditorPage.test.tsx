@@ -433,4 +433,33 @@ describe('Process draft editor', () => {
       expect.objectContaining({ok: true, dirty: true}),
     )
   })
+
+  it('fills a minimal publishable BPMN and schema template for an empty draft and clears 403 save rejections cleanly', async () => {
+    get.mockResolvedValueOnce(detail({
+      revision: 1,
+      content: {
+        models: null,
+        inputSchemaSource: null,
+        outputSchemaSource: null,
+        nodeBindingsSource: null,
+        eventRoutesSource: null,
+      },
+    }))
+    save.mockRejectedValueOnce(new ApiError('Draft write admission is disabled', 403, 'TIANJI_PERMISSION_DENIED'))
+    renderEditor()
+
+    const fillButton = await screen.findByRole('button', {name: '填充最小可发布模板'})
+    fireEvent.click(fillButton)
+
+    expect(screen.getByLabelText('模型定义键 1')).toHaveValue('orders')
+    expect((screen.getByLabelText('BPMN 模型 1 XML') as HTMLTextAreaElement).value).toContain('<process id="orders"')
+    expect(screen.getByRole('checkbox', {name: '不设置输入结构 JSON'})).not.toBeChecked()
+    expect(screen.getByRole('checkbox', {name: '不设置输出结构 JSON'})).not.toBeChecked()
+    expect(screen.getByLabelText('节点绑定 JSON')).toHaveValue('[]')
+    expect(screen.getByLabelText('事件路由 JSON')).toHaveValue('[]')
+
+    fireEvent.click(screen.getByRole('button', {name: /暂存修订 1/}))
+    expect(await screen.findByText('当前无权执行此草稿写操作，或服务端尚未开启流程草稿写准入。')).toBeInTheDocument()
+    expect(sessionStorage.getItem(`tianji.process-draft-editor.v1:20:${draftId}`)).toBeNull()
+  })
 })

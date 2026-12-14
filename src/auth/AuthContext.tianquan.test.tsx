@@ -1,6 +1,7 @@
-import {cleanup, render, screen, waitFor} from '@testing-library/react'
+import {act, cleanup, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {AuthProvider, useAuth} from './AuthContext'
+import {gatewayAuth} from './gatewayAuth'
 import {isTianquanSessionActive, setTianquanSessionActive, TIANQUAN_SESSION_ISSUER, TIANQUAN_TOKEN_KEY} from './tianquanSession'
 import {requestJson} from '../api/client'
 
@@ -91,5 +92,57 @@ describe('Tianji Tianquan session bridge', () => {
 
     const result = await requestJson<{items: unknown[]}>('/api/tianji/v1/agent-runs', '1')
     expect(result.items).toEqual([])
+  })
+
+  it.each([false, true])('keeps the Tianquan console session ready when a business endpoint returns 403 (dualResources=%s)', async (dual) => {
+    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(dual)
+    localStorage.setItem(TIANQUAN_TOKEN_KEY, 'tq_tianji_test_token')
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === '/tianquan/api/v1/tianquan/me/permissions') {
+        return new Response(JSON.stringify({
+          success: true,
+          data: {
+            tenantId: 1,
+            tenantCode: 'control',
+            superAdmin: true,
+            userId: 100,
+            username: 'admin',
+            subscribedApps: ['tianji'],
+          },
+        }), {status: 200, headers: {'Content-Type': 'application/json'}})
+      }
+      if (url.endsWith('/api/tianji/v2/process-definitions/orderFlow/drafts')) {
+        return new Response(JSON.stringify({code: 'TIANJI_PERMISSION_DENIED'}), {
+          status: 403,
+          headers: {'Content-Type': 'application/json'},
+        })
+      }
+      return new Response('not found', {status: 404})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthProvider>
+        <AuthProbe />
+      </AuthProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toBe('ready')
+    })
+
+    await act(async () => {
+      await expect(
+        requestJson('/api/tianji/v2/process-definitions/orderFlow/drafts', '1', {
+          method: 'POST',
+          body: JSON.stringify({title: 'Draft', commandId: 'cmd-1'}),
+        }, 200),
+      ).rejects.toMatchObject({status: 403, code: 'TIANJI_PERMISSION_DENIED'})
+    })
+
+    expect(screen.getByTestId('status').textContent).toBe('ready')
+    expect(screen.getByTestId('can-defs').textContent).toBe('true')
+    expect(isTianquanSessionActive()).toBe(true)
   })
 })

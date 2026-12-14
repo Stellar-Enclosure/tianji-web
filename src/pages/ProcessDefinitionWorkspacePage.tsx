@@ -27,6 +27,7 @@ const RECOVERY_KEY = 'tianji.process-draft-create.v1'
 const START_RECOVERY_KEY = 'tianji.process-start.v2'
 const CREATE_REJECTIONS: Readonly<Partial<Record<number, string>>> = {
   400: 'TIANJI_INVALID_COMMAND',
+  403: 'TIANJI_PERMISSION_DENIED',
   404: 'TIANJI_RESOURCE_NOT_FOUND',
   409: 'TIANJI_DRAFT_SOURCE_UNAVAILABLE',
   413: 'TIANJI_REQUEST_TOO_LARGE',
@@ -160,6 +161,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const [recovery, setRecovery] = useState<CreateIntent | null>(null)
   const [recoveryState, setRecoveryState] = useState<RecoveryState>()
   const [recoveryError, setRecoveryError] = useState<string>()
+  const [recoveryConfirmedAbsent, setRecoveryConfirmedAbsent] = useState(false)
   const [definitionInput, setDefinitionInput] = useState(() => copyFrom?.definitionKey ?? '')
   const [title, setTitle] = useState('')
   const [baseReleaseVersion, setBaseReleaseVersion] = useState(() => copyFrom?.releaseVersion ?? '')
@@ -431,29 +433,45 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     recoveryController.current = request
     setRecoveryState('checking')
     setRecoveryError(undefined)
+    setRecoveryConfirmedAbsent(false)
     try {
       const result = await processDraftsApi.list(tenant, {creationCommandId: intent.commandId}, request.signal)
       if (!isCurrent() || request.signal.aborted) return
       const found = result.items[0]
       if (!found) {
+        setRecoveryConfirmedAbsent(true)
         setRecoveryState('unknown')
         return
       }
       if (!isExactRecovery(found, intent)) {
+        setRecoveryConfirmedAbsent(false)
         setRecoveryError('上次创建结果与原请求不一致，请联系流程管理员核查。')
         setRecoveryState('unknown')
         return
       }
+      setRecoveryConfirmedAbsent(false)
       removeRecovery(intent.commandId)
       navigate('/process-definitions/drafts/' + encodeURIComponent(found.draftId))
     } catch {
       if (!isCurrent() || request.signal.aborted) return
+      setRecoveryConfirmedAbsent(false)
       setRecoveryState('unknown')
       setRecoveryError('暂时无法核对创建结果，请稍后重试。')
     } finally {
       if (recoveryController.current === request) recoveryController.current = null
     }
   }, [fingerprint, isCurrent, navigate, removeRecovery, tenant])
+
+  const discardUncreatedRecovery = (intent: CreateIntent) => {
+    if (!isCurrent() || intent.actorFingerprint !== fingerprint || intent.tenantId !== tenant) return
+    recoveryController.current?.abort()
+    recoveryController.current = null
+    removeRecovery(intent.commandId)
+    setRecovery(null)
+    setRecoveryState(undefined)
+    setRecoveryError(undefined)
+    setRecoveryConfirmedAbsent(false)
+  }
 
   useEffect(() => {
     if (!fingerprint) return
@@ -574,7 +592,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         removeRecovery(intent.commandId)
         setRecovery(null)
         setRecoveryState(undefined)
-        setFormError('无法创建此草稿。请检查流程标识、标题和发布版本权限后重试。')
+        setRecoveryConfirmedAbsent(false)
+        setFormError(failure.status === 403
+          ? '当前无权创建草稿，或服务端尚未开启流程草稿写准入。'
+          : '无法创建此草稿。请检查流程标识、标题和发布版本权限后重试。')
       } else {
         void verifyRecovery(intent)
       }
@@ -872,9 +893,14 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           <span>{recoveryError ?? (recoveryState === 'unknown'
             ? '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。'
             : '正在使用原命令键核对服务器记录。')}</span>
-          {recoveryState === 'unknown' && <Button onClick={() => void verifyRecovery(recovery)}>
-            查证创建结果
-          </Button>}
+          {recoveryState === 'unknown' && <Space wrap>
+            <Button onClick={() => void verifyRecovery(recovery)}>
+              查证创建结果
+            </Button>
+            {recoveryConfirmedAbsent && <Button onClick={() => discardUncreatedRecovery(recovery)}>
+              放弃未落库记录
+            </Button>}
+          </Space>}
         </Space>} />}
 
       {copyFrom && isNew && canCopy && <Alert type="info" showIcon style={{flex: '0 0 auto'}}

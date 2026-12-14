@@ -26,6 +26,38 @@ const RECOVERY_PREFIX = 'tianji.process-draft-editor.v1'
 const COMMAND_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?![\s\S])/
 const SHA256 = /^[a-f0-9]{64}(?![\s\S])/
 const KNOWN_CONFLICTS = new Set(['TIANJI_DRAFT_VERSION_CONFLICT', 'TIANJI_DRAFT_STATE_CONFLICT'])
+const DEFINITE_MUTATION_REJECTIONS: Readonly<Partial<Record<number, string>>> = {
+  400: 'TIANJI_INVALID_COMMAND',
+  403: 'TIANJI_PERMISSION_DENIED',
+  413: 'TIANJI_REQUEST_TOO_LARGE',
+}
+const EMPTY_OBJECT_SCHEMA_SOURCE = '{\n  "type": "object",\n  "properties": {},\n  "required": [],\n  "additionalProperties": false\n}'
+
+function definiteMutationError(failure: unknown): string | null {
+  if (!(failure instanceof ApiError) || DEFINITE_MUTATION_REJECTIONS[failure.status] !== failure.code) return null
+  if (failure.status === 403) return '当前无权执行此草稿写操作，或服务端尚未开启流程草稿写准入。'
+  if (failure.status === 413) return '草稿内容超出服务端允许大小，请精简后重试。'
+  return '草稿请求格式或版本参数无效，请检查字段后重试。'
+}
+
+function escapeXmlAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function minimalBpmnXml(definitionKey: string, title: string): string {
+  const safeId = escapeXmlAttr(definitionKey)
+  const safeName = escapeXmlAttr(title.trim() || definitionKey)
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="definitions" targetNamespace="https://stellar.egon.top/tianji/bpmn">',
+    `  <process id="${safeId}" name="${safeName}" isExecutable="true">`,
+    '    <startEvent id="start" name="开始"/>',
+    '    <sequenceFlow id="flow_start_end" sourceRef="start" targetRef="end"/>',
+    '    <endEvent id="end" name="结束"/>',
+    '  </process>',
+    '</definitions>',
+  ].join('\n')
+}
 
 type Operation = 'SAVE' | 'PUBLISH' | 'DISCARD'
 type RecoveryPointer = Readonly<{
@@ -444,7 +476,11 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
         : `已暂存修订 ${result.revision}。`)
     } catch (failure) {
       if (!isCurrent(controller)) return
-      if (failure instanceof ApiError && failure.status === 409 && KNOWN_CONFLICTS.has(failure.code)) {
+      const definiteError = definiteMutationError(failure)
+      if (definiteError !== null) {
+        clearIntentAndMessage(pointer)
+        setFormError(definiteError)
+      } else if (failure instanceof ApiError && failure.status === 409 && KNOWN_CONFLICTS.has(failure.code)) {
         await refreshAfterConflict(pointer, controller)
       } else {
         await handleUnknown(pointer)
@@ -452,7 +488,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
     } finally {
       endRequest(controller)
     }
-  }, [beginRequest, clearPointer, draftId, endRequest, handleUnknown, isCurrent, refreshAfterConflict,
+  }, [beginRequest, clearIntentAndMessage, clearPointer, draftId, endRequest, handleUnknown, isCurrent, refreshAfterConflict,
     setDraft, tenantId, writePointer])
 
   const saveBuffer = useCallback(() => {
@@ -555,7 +591,11 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       setMessage(`已发布修订 ${outcome.publishedRevision}，发布版本 ${outcome.releaseVersion}。`)
     } catch (failure) {
       if (!isCurrent(controller)) return
-      if (failure instanceof ApiError && failure.status === 409 && KNOWN_CONFLICTS.has(failure.code)) {
+      const definiteError = definiteMutationError(failure)
+      if (definiteError !== null) {
+        clearIntentAndMessage(pointer)
+        setFormError(definiteError)
+      } else if (failure instanceof ApiError && failure.status === 409 && KNOWN_CONFLICTS.has(failure.code)) {
         await refreshAfterConflict(pointer, controller)
       } else {
         await handleUnknown(pointer)
@@ -563,7 +603,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
     } finally {
       endRequest(controller)
     }
-  }, [beginRequest, clearPointer, dirty, endRequest, handleUnknown, isCurrent, refreshAfterConflict,
+  }, [beginRequest, clearIntentAndMessage, clearPointer, dirty, endRequest, handleUnknown, isCurrent, refreshAfterConflict,
     pending, requiresReload, setDraft, tenantId, validation, writePointer])
 
   const sendDiscard = useCallback(async (pendingDiscard: PendingBody, alreadyStored = false) => {
@@ -601,7 +641,11 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       navigate('/process-definitions')
     } catch (failure) {
       if (!isCurrent(controller)) return
-      if (failure instanceof ApiError && failure.status === 409 && KNOWN_CONFLICTS.has(failure.code)) {
+      const definiteError = definiteMutationError(failure)
+      if (definiteError !== null) {
+        clearIntentAndMessage(pointer)
+        setFormError(definiteError)
+      } else if (failure instanceof ApiError && failure.status === 409 && KNOWN_CONFLICTS.has(failure.code)) {
         await refreshAfterConflict(pointer, controller)
       } else {
         await handleUnknown(pointer)
@@ -609,7 +653,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
     } finally {
       endRequest(controller)
     }
-  }, [beginRequest, clearPointer, draftId, endRequest, handleUnknown, isCurrent, navigate, pending,
+  }, [beginRequest, clearIntentAndMessage, clearPointer, draftId, endRequest, handleUnknown, isCurrent, navigate, pending,
     refreshAfterConflict, requiresReload, setDraft, tenantId, writePointer])
 
   const retryOriginal = () => {
@@ -689,6 +733,25 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
 
   const changeContent = (update: (current: DraftContentVO) => DraftContentVO) => {
     updateBuffer(current => ({...current, content: update(current.content)}))
+  }
+
+  const fillMinimalTemplate = () => {
+    if (!currentDraft || !draftBuffer) return
+    changeContent(source => {
+      const hasModels = source.models !== null && source.models.length > 0
+      const nextModels = hasModels
+        ? source.models.map((row, idx) => idx === 0 && row.type === 'BPMN' && !row.definitionKey.trim() && !row.xml.trim()
+          ? {type: 'BPMN' as const, definitionKey: currentDraft.definitionKey, xml: minimalBpmnXml(currentDraft.definitionKey, draftBuffer.title)}
+          : row)
+        : [{type: 'BPMN' as const, definitionKey: currentDraft.definitionKey, xml: minimalBpmnXml(currentDraft.definitionKey, draftBuffer.title)}]
+      return {
+        models: nextModels,
+        inputSchemaSource: source.inputSchemaSource?.trim() ? source.inputSchemaSource : EMPTY_OBJECT_SCHEMA_SOURCE,
+        outputSchemaSource: source.outputSchemaSource?.trim() ? source.outputSchemaSource : EMPTY_OBJECT_SCHEMA_SOURCE,
+        nodeBindingsSource: source.nodeBindingsSource?.trim() ? source.nodeBindingsSource : '[]',
+        eventRoutesSource: source.eventRoutesSource?.trim() ? source.eventRoutesSource : '[]',
+      }
+    })
   }
 
   const canSave = !!currentDraft && currentDraft.state === 'EDITING' && currentDraft.availableActions.includes('SAVE')
@@ -845,8 +908,9 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
         <div className="page-heading">
           <Typography.Title level={3}>流程模型</Typography.Title>
           {contentEditable && <Space wrap>
+            <Button onClick={fillMinimalTemplate}>填充最小可发布模板</Button>
             <Button onClick={() => changeContent(source => ({...source, models: [
-              ...(source.models ?? []), {type: 'BPMN', definitionKey: '', xml: ''},
+              ...(source.models ?? []), {type: 'BPMN', definitionKey: (source.models?.length ?? 0) === 0 ? currentDraft.definitionKey : '', xml: ''},
             ]}))}>添加 BPMN 模型</Button>
             <Button onClick={() => changeContent(source => ({...source, models: [
               ...(source.models ?? []), {type: 'DMN', definitionKey: '', xml: ''},
@@ -881,6 +945,9 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
 
         <Divider />
         <Typography.Title level={3}>输入、输出与节点配置</Typography.Title>
+        <Typography.Text type="secondary">
+          暂存草稿时可保留未设置状态；执行“校验已保存修订”与“发布已保存修订”前，四项均需填写有效 JSON（无额外字段时可点击上方“填充最小可发布模板”）。
+        </Typography.Text>
         {contentFields.map(([field, label]) => {
           const value = draftBuffer.content[field]
           return <section key={field} className="page-stack">

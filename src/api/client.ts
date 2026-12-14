@@ -91,7 +91,9 @@ export const createTianjiTransport = (tenantId: string, resource: TianjiResource
       authority,
       timeout,
       fetch: tianquanFetcher,
-      onAuthError: status => notifyAuthFailure(status === 401 ? 'unauthenticated' : 'forbidden', resource),
+      onAuthError: status => {
+        if (status === 401) notifyAuthFailure('unauthenticated', resource)
+      },
     })
   }
   const authority = gatewayAuth.authority(tenantId, resource)

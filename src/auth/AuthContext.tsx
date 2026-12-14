@@ -330,6 +330,24 @@ export function AuthProvider({children}: {children: ReactNode}) {
     const session = gatewayAuth.context.capture(view.signal)
     setPermissionRefreshes(current => ({...current, [kind]: 'checking'}))
     try {
+      if (isTianquanSessionActive()) {
+        const tianquan = await loadTianquanSessionAuthorizations(
+          session.epoch,
+          gatewayAuth.permissionContext('agent').epoch,
+          gatewayAuth.permissionContext('process').epoch,
+          session.signal,
+        )
+        session.assertCurrent()
+        const renewed = tianquan?.[kind]
+        if (renewed) {
+          setAuthorizations(current => ({...current, [kind]: renewed}))
+          setStatus('ready')
+          setPermissionRefreshes(current => ({...current, [kind]: undefined}))
+        } else {
+          setPermissionRefreshes(current => ({...current, [kind]: reason}))
+        }
+        return
+      }
       const [identity, peer] = await Promise.all([gatewayAuth.identity(kind), gatewayAuth.identity(kind === 'agent' ? 'process' : 'agent')])
       session.assertCurrent()
       if (identity && (!isCanonicalTenant(identity.tenantId) || (peer && !sameActor(identity, peer)))) {
