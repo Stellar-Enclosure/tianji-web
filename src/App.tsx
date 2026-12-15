@@ -12,6 +12,7 @@ import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react'
 import {createBrowserRouter, createMemoryRouter, Link, matchPath, Navigate, Outlet, Route, RouterProvider, Routes, useLocation, useNavigate} from 'react-router-dom'
 import {AuthProvider, useAuth, type PermissionRefreshes} from './auth/AuthContext'
 import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK, type TianjiResource} from './auth/gatewayAuth'
+import {TianjiNotifyProvider} from './components/GlobalNotify'
 import {permissionResource} from './permissions/registry'
 import AgentRunDetailPage from './pages/AgentRunDetailPage'
 import AgentRunsPage from './pages/AgentRunsPage'
@@ -84,9 +85,11 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
         {
           path: '/',
           element: (
-            <AuthProvider>
-              <TianjiWorkbenchBridge workbenchHost={workbenchHost} />
-            </AuthProvider>
+            <TianjiNotifyProvider>
+              <AuthProvider>
+                <TianjiWorkbenchBridge workbenchHost={workbenchHost} />
+              </AuthProvider>
+            </TianjiNotifyProvider>
           ),
           errorElement: <Result status="error" title="页面加载失败" />,
           children: [
@@ -213,7 +216,7 @@ function ConsoleEntry() {
     if (legacy) return <LegacyBusinessHandoff />
     setSessionStarted(true)
   }
-  return <AuthProvider><SessionRoutes legacy={legacy} /></AuthProvider>
+  return <TianjiNotifyProvider><AuthProvider><SessionRoutes legacy={legacy} /></AuthProvider></TianjiNotifyProvider>
 }
 
 function OAuthCallback({popup}: {popup: boolean}) {

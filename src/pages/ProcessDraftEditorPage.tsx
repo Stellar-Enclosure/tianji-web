@@ -4,7 +4,7 @@ import {
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {EditOutlined, PlusOutlined} from '@ant-design/icons'
-import {Alert, Button, Checkbox, Descriptions, Divider, Empty, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography} from 'antd'
+import {Alert, Button, Card, Checkbox, Descriptions, Divider, Empty, Input, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography} from 'antd'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useBlocker, useBeforeUnload, useNavigate, useParams} from 'react-router-dom'
 import {prepareDraftSave, processDraftsApi, type DraftCommandReceiptDTO, type DraftContentVO,
@@ -25,6 +25,7 @@ import {buildFallbackGroups, ProcessTaxonomyModals} from '../components/process/
 import {DmnDecisionTableEditor} from '../components/process/designer/DmnDecisionTableEditor'
 import {createDefaultDmnModel, serializeDmnXml} from '../components/process/designer/dmnCodec'
 import {canParseDraftVisually, ProcessVisualDesigner} from '../components/process/designer/ProcessVisualDesigner'
+import {useSyncNotify, useTianjiNotify, type NotifyLevel} from '../components/GlobalNotify'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
 import {ProcessActivationPanel} from './ProcessActivationPanel'
@@ -233,6 +234,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
   const [groupModal, setGroupModal] = useState<Readonly<{mode: 'create'} | {mode: 'edit'; group: ProcessGroupDTO}> | null>(null)
   const [typeModal, setTypeModal] = useState<Readonly<{mode: 'create'; group: ProcessGroupDTO} | {mode: 'edit'; group: ProcessGroupDTO; item: ProcessTypeDTO}> | null>(null)
   const [bindModal, setBindModal] = useState<Readonly<{definitionKey: string; groupCode: string; typeCode: string}> | null>(null)
+  const [notify, notifyHolder] = useTianjiNotify()
   const preparing = useRef(false)
 
   const currentDraft = editorState.phase === 'loaded' ? editorState.draft : undefined
@@ -540,11 +542,20 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
         || inFlight.current || preparing.current || pending || pointerRef.current || requiresReload || storageError) return
     preparing.current = true
     const capturedGeneration = bufferGeneration.current
+    const effectiveContent: DraftContentVO = designTab === 'visual' && currentBuffer.content.models === null
+      ? {
+        models: [{type: 'BPMN', definitionKey: current.definitionKey, xml: minimalBpmnXml(current.definitionKey, currentBuffer.title)}],
+        inputSchemaSource: currentBuffer.content.inputSchemaSource?.trim() ? currentBuffer.content.inputSchemaSource : EMPTY_OBJECT_SCHEMA_SOURCE,
+        outputSchemaSource: currentBuffer.content.outputSchemaSource?.trim() ? currentBuffer.content.outputSchemaSource : EMPTY_OBJECT_SCHEMA_SOURCE,
+        nodeBindingsSource: currentBuffer.content.nodeBindingsSource?.trim() ? currentBuffer.content.nodeBindingsSource : '[]',
+        eventRoutesSource: currentBuffer.content.eventRoutesSource?.trim() ? currentBuffer.content.eventRoutesSource : '[]',
+      }
+      : currentBuffer.content
     let prepared: PreparedDraftSave
     try {
       const command: SaveProcessDraftCommand = {
         commandId: randomCommandId('draft-save'), expectedRevision: current.revision,
-        title: currentBuffer.title, content: currentBuffer.content,
+        title: currentBuffer.title, content: effectiveContent,
       }
       prepared = prepareDraftSave(draftId, command)
     } catch {
@@ -562,7 +573,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
     preparing.current = false
     if (!isCurrent() || !currentAllows.current(SAVE_ACTION)) return
     void sendSave(captured)
-  }, [draftBuffer, draftId, fingerprint, isCurrent, pending, requiresReload, sendSave, storageError, tenantId])
+  }, [designTab, draftBuffer, draftId, fingerprint, isCurrent, pending, requiresReload, sendSave, storageError, tenantId])
 
   const startValidation = useCallback(async () => {
     const current = savedRef.current
@@ -584,7 +595,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
           || generationAtStart !== bufferGeneration.current) return
       setValidation(result)
       setSelectedNodeId(undefined)
-      setMessage(result.valid ? undefined : '模型校验发现需要修正的问题。')
+      setMessage(undefined)
     } catch (failure) {
       if (!isCurrent(controller, serial)) return
       setFormError(failure instanceof ApiError && failure.status === 409
@@ -889,17 +900,127 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
 
   const validationIssues = useMemo(() => validation && !validation.valid ? validation.issues : [], [validation])
 
+  const publishDisabledReason = useMemo(() => {
+    if (!currentDraft || currentDraft.state !== 'EDITING') return undefined
+    if (canPublish) return undefined
+    if (dirty) return '当前有未暂存修改，请先点击“暂存修订”保存后再校验并发布。'
+    if (pending || requiresReload) return '请先处理当前未决命令或重载最新服务器修订。'
+    if (!validation || validation.revision !== currentDraft.revision || validation.contentSha256 !== currentDraft.contentSha256) {
+      return '发布前请先点击“校验已保存修订”，确认当前已保存版本通过模型校验。'
+    }
+    if (!validation.valid) return '当前修订存在模型校验问题，请根据校验明细修正并重新暂存、校验后再发布。'
+    if (!releaseVersion.trim()) return '请在“发布版本号”输入版本号（如 v1.0.0 或 1.0.0）后点击发布。'
+    if (!isProcessReleaseVersion(releaseVersion)) return '发布版本号格式无效（需以字母或数字开头，仅支持字母、数字、_、.、-）。'
+    return '当前身份暂无发布权限或正在执行请求。'
+  }, [canPublish, currentDraft, dirty, pending, releaseVersion, requiresReload, validation])
+
+  const messageNotifyLevel: NotifyLevel = useMemo(() => {
+    if (!message) return 'info'
+    if (mutationState === 'unknown' || pending || serverRevision || message.includes('变化') || message.includes('修正')) {
+      return 'warning'
+    }
+    if (message.startsWith('已暂存修订') || message.startsWith('已发布修订')) {
+      return 'success'
+    }
+    return 'info'
+  }, [message, mutationState, pending, serverRevision])
+
+  useSyncNotify(
+    'draft-storage-error',
+    editorState.phase === 'loaded' && storageError
+      ? {
+        level: 'warning',
+        signature: 'storage-error',
+        title: '会话恢复存储受限',
+        description: '浏览器无法安全保存恢复引用。草稿内容仍留在当前页面，写操作已停用。',
+        duration: 0,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'draft-form-error',
+    editorState.phase === 'loaded' && formError
+      ? {
+        level: 'error',
+        signature: formError,
+        title: '流程草稿操作失败',
+        description: formError,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'draft-status-message',
+    editorState.phase === 'loaded' && message
+      ? {
+        level: messageNotifyLevel,
+        signature: `${message}:${mutationState}:${pending?.commandId ?? ''}:${pendingBodyAvailable}:${serverRevision?.revision ?? ''}`,
+        title: messageNotifyLevel === 'success' ? '操作成功' : messageNotifyLevel === 'warning' ? '请注意' : '提示',
+        description: message,
+        duration: (pending || serverRevision) ? 0 : (messageNotifyLevel === 'warning' ? 6 : 4),
+        actions: (pending || serverRevision) ? (
+          <Space wrap>
+            {pending && (
+              <>
+                <Button size="small" onClick={checkOriginal} disabled={mutationState === 'checking'}>
+                  查询原命令
+                </Button>
+                {(pendingBodyAvailable || pending.operation !== 'SAVE') && (
+                  <Button size="small" type="primary" onClick={retryOriginal} disabled={mutationState !== 'unknown'}>
+                    用同一命令重试
+                  </Button>
+                )}
+              </>
+            )}
+            {serverRevision && (
+              <Button size="small" onClick={() => setReloadOpen(true)}>
+                查看并重载服务器修订 {serverRevision.revision}
+              </Button>
+            )}
+          </Space>
+        ) : undefined,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'draft-validation-outcome',
+    editorState.phase === 'loaded' && validation
+      ? validation.valid
+        ? {
+          level: 'success',
+          signature: `valid:${validation.revision}:${validation.contentSha256}`,
+          title: '模型校验通过',
+          description: `当前已保存版本已通过校验（编译器 ${validation.compilerVersion}），填写发布版本号后即可发布。`,
+        }
+        : {
+          level: 'warning',
+          signature: `invalid:${validation.revision}:${validation.contentSha256}:${validation.issues.length}`,
+          title: '模型校验发现需要修正的问题',
+          description: `共发现 ${validation.issues.length} 项校验问题，请查看下方校验问题明细修正后再暂存并校验。`,
+        }
+      : null,
+    notify,
+  )
+
   if (editorState.phase === 'loading') return <section className="page-stack" aria-labelledby="process-draft-editor-title">
+    {notifyHolder}
     <div className="page-heading"><Typography.Title id="process-draft-editor-title" level={2}>流程草稿编辑</Typography.Title></div>
     <Spin tip="正在恢复已保存草稿" />
   </section>
   if (editorState.phase === 'unavailable') return <section className="page-stack" aria-labelledby="process-draft-editor-title">
+    {notifyHolder}
     <div className="page-heading"><Typography.Title id="process-draft-editor-title" level={2}>流程草稿编辑</Typography.Title></div>
     <Alert type="warning" showIcon title={editorState.message} />
   </section>
 
   const stateLabel = currentDraft?.state === 'PUBLISHED' ? '已发布封存' : currentDraft?.state === 'DISCARDED' ? '已放弃' : '编辑中'
   return <section className="page-stack process-draft-editor" aria-labelledby={embedded ? undefined : 'process-draft-editor-title'} aria-label={embedded ? '编辑流程草稿' : undefined}>
+    {notifyHolder}
     <header className="page-heading">
       {!embedded && (
         <div>
@@ -909,6 +1030,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       )}
       <Space wrap>
         <Tag color={currentDraft?.state === 'EDITING' ? 'processing' : 'default'}>{stateLabel}</Tag>
+        {currentDraft?.state === 'EDITING' && dirty && <Tag color="warning">尚有未暂存修改</Tag>}
         <Button onClick={() => void queryCurrent()} aria-label="重新读取服务器稿" aria-busy={mutationState === 'reading'}
           loading={mutationState === 'reading'}
           disabled={mutationState !== 'idle' || dirty && !requiresReload || !!pending || !!serverRevision}>重新读取服务器稿</Button>
@@ -950,23 +1072,8 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       {currentDraft.publication && <Descriptions.Item label="发布版本">{currentDraft.publication.releaseVersion}</Descriptions.Item>}
     </Descriptions>}
 
-    {currentDraft?.state === 'EDITING' && dirty && <Alert type="info" showIcon title="尚有未暂存修改" />}
-    {storageError && <Alert type="warning" showIcon title="浏览器无法安全保存恢复引用。草稿内容仍留在当前页面，写操作已停用。" />}
-    {message && <Alert type={mutationState === 'unknown' ? 'warning' : 'info'} showIcon title={message}
-      action={<Space wrap>
-        {pending && <>
-          <Button onClick={checkOriginal} disabled={mutationState === 'checking'}>查询原命令</Button>
-          {(pendingBodyAvailable || pending.operation !== 'SAVE')
-            && <Button onClick={retryOriginal} disabled={mutationState !== 'unknown'}>
-            用同一命令重试
-          </Button>}
-        </>}
-        {serverRevision && <Button onClick={() => setReloadOpen(true)}>查看并重载服务器修订 {serverRevision.revision}</Button>}
-      </Space>} />}
-    {formError && <Alert type="error" showIcon title={formError} />}
-
     {currentDraft && draftBuffer && <>
-      <section className="page-stack" aria-label="草稿正文">
+      <section style={{display: 'grid', gap: 16, minWidth: 0}} aria-label="草稿正文">
         <Typography.Title level={3}>基本信息</Typography.Title>
         <label htmlFor="draft-title">草稿标题</label>
         <Input id="draft-title" value={draftBuffer.title} maxLength={256} disabled={!contentEditable}
@@ -1127,48 +1234,97 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
         </>}
       </section>
 
-      {validation && <section className="page-stack" aria-labelledby="draft-validation-title">
-        <Typography.Title id="draft-validation-title" level={3}>已保存修订校验</Typography.Title>
-        <Typography.Text>修订 {validation.revision} · 摘要 {validation.contentSha256}</Typography.Text>
-        {validation.valid ? <>
-          <Alert type="success" showIcon title="模型校验通过" description={`编译器 ${validation.compilerVersion} · 来源摘要 ${validation.sourceManifestSha256}`} />
-          {validation.graph && <>
-            <ProcessGraph graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
-              onSelectNode={setSelectedNodeId} />
-            <ProcessGraphList graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
-              onSelectNode={setSelectedNodeId} />
+      {validation && (
+        <Card
+          size="small"
+          aria-labelledby="draft-validation-title"
+          title={(
+            <Space size={8} wrap>
+              <span id="draft-validation-title">已保存修订校验</span>
+              <Tag color={validation.valid ? 'success' : 'warning'} style={{margin: 0}}>
+                {validation.valid ? '校验合法' : `${validationIssues.length} 项待修正`}
+              </Tag>
+              <Typography.Text type="secondary" style={{fontSize: 12, fontWeight: 400}}>
+                修订 {validation.revision} · 编译器 {validation.compilerVersion}
+                {validation.sourceManifestSha256 ? ` · 来源摘要 ${validation.sourceManifestSha256.slice(0, 16)}…` : ''}
+              </Typography.Text>
+            </Space>
+          )}
+        >
+          {validation.valid ? (
+            validation.graph ? (
+              <Space orientation="vertical" size="small" className="full-width">
+                <ProcessGraph graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
+                  onSelectNode={setSelectedNodeId} />
+                <ProcessGraphList graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
+                  onSelectNode={setSelectedNodeId} />
+              </Space>
+            ) : (
+              <Typography.Text type="secondary">当前修订已通过编译器校验。</Typography.Text>
+            )
+          ) : (
+            <ul style={{margin: 0, paddingInlineStart: 18}}>
+              {validationIssues.map((issue, index) => (
+                <li key={`${issue.path}-${index}`} style={{marginBottom: 4}}>
+                  <Typography.Text code>{issue.path}</Typography.Text>
+                  {issue.nodeId && <> · 节点 {issue.nodeId}</>}
+                  {' · '}{issue.message}{' · '}<Tag color="warning" style={{margin: 0}}>{issue.code}</Tag>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+
+      {currentDraft.publication && (
+        <section style={{display: 'grid', gap: 12, minWidth: 0}} aria-label="已发布成果">
+          <Descriptions size="small" bordered column={{xs: 1, sm: 3}}>
+            <Descriptions.Item label="已发布修订">{currentDraft.publication.publishedRevision}</Descriptions.Item>
+            <Descriptions.Item label="发布版本"><Tag color="success">{currentDraft.publication.releaseVersion}</Tag></Descriptions.Item>
+            <Descriptions.Item label="来源摘要">
+              <Typography.Text code copyable>{currentDraft.publication.sourceManifestSha256}</Typography.Text>
+            </Descriptions.Item>
+          </Descriptions>
+          <ProcessActivationPanel definitionKey={currentDraft.definitionKey}
+            releaseVersion={currentDraft.publication.releaseVersion} baseReleaseVersion={currentDraft.baseReleaseVersion} />
+        </section>
+      )}
+
+      <Divider style={{margin: '4px 0'}} />
+      <Space orientation="vertical" size={6} className="full-width">
+        <Space wrap align="center">
+          {currentDraft.state === 'EDITING' && <>
+            <Button type="primary" onClick={saveBuffer} disabled={!canSave}>
+              {mutationState === 'saving' ? '正在暂存' : `暂存修订 ${currentDraft.revision}`}
+            </Button>
+            <Button onClick={() => void startValidation()} disabled={!canValidate}>
+              {mutationState === 'validating' ? '正在校验' : '校验已保存修订'}
+            </Button>
+            <label htmlFor="draft-release-version">发布版本号</label>
+            <Input
+              id="draft-release-version"
+              aria-label="发布版本号"
+              placeholder="例如：v1.0.0 或 1"
+              style={{width: 180}}
+              value={releaseVersion}
+              maxLength={128}
+              disabled={pending?.operation === 'PUBLISH' || pending?.operation === 'DISCARD'}
+              onChange={event => setReleaseVersion(event.target.value)}
+            />
+            <Tooltip title={publishDisabledReason}>
+              <span>
+                <Button onClick={openPublishConfirmation} disabled={!canPublish}>发布已保存修订</Button>
+              </span>
+            </Tooltip>
+            <Button danger onClick={openDiscardConfirmation} disabled={!canDiscard}>放弃草稿</Button>
           </>}
-        </> : <Alert type="error" showIcon title="模型校验发现需要修正的问题" description={<ul>
-          {validationIssues.map((issue, index) => <li key={`${issue.path}-${index}`}>
-            <Typography.Text code>{issue.path}</Typography.Text>{issue.nodeId && <> · 节点 {issue.nodeId}</>} · {issue.message} · {issue.code}
-          </li>)}
-        </ul>} />}
-      </section>}
-
-      {currentDraft.publication && <section className="page-stack" aria-label="已发布成果">
-        <Alert type="success" showIcon title={`已发布修订 ${currentDraft.publication.publishedRevision}`}
-          description={`发布版本 ${currentDraft.publication.releaseVersion} · 来源摘要 ${currentDraft.publication.sourceManifestSha256}`} />
-        <ProcessActivationPanel definitionKey={currentDraft.definitionKey}
-          releaseVersion={currentDraft.publication.releaseVersion} baseReleaseVersion={currentDraft.baseReleaseVersion} />
-      </section>}
-
-      <Divider />
-      <Space wrap>
-        {currentDraft.state === 'EDITING' && <>
-          <Button type="primary" onClick={saveBuffer} disabled={!canSave}>
-            {mutationState === 'saving' ? '正在暂存' : `暂存修订 ${currentDraft.revision}`}
-          </Button>
-          <Button onClick={() => void startValidation()} disabled={!canValidate}>
-            {mutationState === 'validating' ? '正在校验' : '校验已保存修订'}
-          </Button>
-          <label htmlFor="draft-release-version">发布版本号</label>
-          <Input id="draft-release-version" aria-label="发布版本号" value={releaseVersion} maxLength={128}
-            disabled={pending?.operation === 'PUBLISH' || pending?.operation === 'DISCARD'}
-            onChange={event => setReleaseVersion(event.target.value)} />
-          <Button onClick={openPublishConfirmation} disabled={!canPublish}>发布已保存修订</Button>
-          <Button danger onClick={openDiscardConfirmation} disabled={!canDiscard}>放弃草稿</Button>
-        </>}
-        {currentDraft.state !== 'EDITING' && <Typography.Text type="secondary">此草稿已封存，正文为只读状态。</Typography.Text>}
+          {currentDraft.state !== 'EDITING' && <Typography.Text type="secondary">此草稿已封存，正文为只读状态。</Typography.Text>}
+        </Space>
+        {currentDraft.state === 'EDITING' && publishDisabledReason && (
+          <Typography.Text type="secondary" style={{fontSize: 12}}>
+            发布引导：{publishDisabledReason}
+          </Typography.Text>
+        )}
       </Space>
     </>}
 

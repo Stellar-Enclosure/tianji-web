@@ -1,7 +1,15 @@
-import {EditOutlined, FolderOpenOutlined, PlusOutlined, TagOutlined} from '@ant-design/icons'
+import {
+  AppstoreOutlined,
+  EditOutlined,
+  FolderOpenOutlined,
+  FolderOutlined,
+  PlusOutlined,
+  SearchOutlined,
+  TagOutlined,
+} from '@ant-design/icons'
 import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Badge, Button, Input, Modal, Select, Space, Switch, Tag, Typography} from 'antd'
-import {useMemo, useState} from 'react'
+import {Button, Card, Empty, Input, Modal, Select, Space, Switch, Tag, Tooltip, Tree, Typography, type TreeDataNode} from 'antd'
+import {useMemo, useState, type Key} from 'react'
 import {
   DEFAULT_GROUP_CODE,
   DEFAULT_GROUP_NAME,
@@ -13,6 +21,7 @@ import {
   type ProcessTaxonomyTreeDTO,
   type ProcessTypeDTO,
 } from '../../api/processTaxonomy'
+import {useTianjiNotify} from '../GlobalNotify'
 
 export type SelectedTaxonomyFilter = Readonly<{
   groupCode?: string
@@ -83,27 +92,24 @@ export function ProcessTaxonomyModals({
   onOpenQuickGroup?: () => void
   onOpenQuickType?: (group: ProcessGroupDTO) => void
 }) {
+  const [notify, notifyHolder] = useTianjiNotify()
   const [groupName, setGroupName] = useState('')
   const [groupDescription, setGroupDescription] = useState('')
   const [groupEnabled, setGroupEnabled] = useState(true)
   const [groupSaving, setGroupSaving] = useState(false)
-  const [groupError, setGroupError] = useState<string>()
 
   const [typeName, setTypeName] = useState('')
   const [typeDescription, setTypeDescription] = useState('')
   const [typeEnabled, setTypeEnabled] = useState(true)
   const [typeSaving, setTypeSaving] = useState(false)
-  const [typeError, setTypeError] = useState<string>()
 
   const [bindGroupCode, setBindGroupCode] = useState('')
   const [bindTypeCode, setBindTypeCode] = useState('')
   const [bindSaving, setBindSaving] = useState(false)
-  const [bindError, setBindError] = useState<string>()
 
   const [lastGroupModal, setLastGroupModal] = useState(groupModal)
   if (groupModal !== lastGroupModal) {
     setLastGroupModal(groupModal)
-    setGroupError(undefined)
     if (groupModal?.mode === 'edit') {
       setGroupName(groupModal.group.name)
       setGroupDescription(groupModal.group.description ?? '')
@@ -118,7 +124,6 @@ export function ProcessTaxonomyModals({
   const [lastTypeModal, setLastTypeModal] = useState(typeModal)
   if (typeModal !== lastTypeModal) {
     setLastTypeModal(typeModal)
-    setTypeError(undefined)
     if (typeModal?.mode === 'edit') {
       setTypeName(typeModal.item.name)
       setTypeDescription(typeModal.item.description ?? '')
@@ -133,7 +138,6 @@ export function ProcessTaxonomyModals({
   const [lastBindModal, setLastBindModal] = useState(bindModal)
   if (bindModal !== lastBindModal) {
     setLastBindModal(bindModal)
-    setBindError(undefined)
     setBindGroupCode(bindModal?.groupCode ?? DEFAULT_GROUP_CODE)
     setBindTypeCode(bindModal?.typeCode ?? DEFAULT_TYPE_CODE)
   }
@@ -146,11 +150,10 @@ export function ProcessTaxonomyModals({
   const submitGroup = async () => {
     if (!groupModal || !canManage || groupSaving) return
     if (!groupName.trim()) {
-      setGroupError('请填写分组名称。')
+      notify.warning('请填写分组名称。')
       return
     }
     setGroupSaving(true)
-    setGroupError(undefined)
     try {
       const saved = groupModal.mode === 'create'
         ? await processTaxonomyApi.createGroup(tenant, {
@@ -164,10 +167,13 @@ export function ProcessTaxonomyModals({
           enabled: groupEnabled,
           commandId: nextCommandId('pg-update'),
         })
+      notify.success(groupModal.mode === 'create'
+        ? {title: '流程分组已创建', description: `分组“${saved.name}”创建成功，可在其下继续新建流程类型。`}
+        : {title: '流程分组已保存', description: `分组“${saved.name}”已更新。`})
       onGroupSaved(saved)
       onCloseGroupModal()
     } catch (failure) {
-      setGroupError(failure instanceof ApiError && failure.status === 409
+      notify.error(failure instanceof ApiError && failure.status === 409
         ? '分组名称已存在，请更换其他名称。'
         : '保存分组失败，请检查名称后重试。')
     } finally {
@@ -178,11 +184,10 @@ export function ProcessTaxonomyModals({
   const submitType = async () => {
     if (!typeModal || !canManage || typeSaving) return
     if (!typeName.trim()) {
-      setTypeError('请填写流程类型名称。')
+      notify.warning('请填写流程类型名称。')
       return
     }
     setTypeSaving(true)
-    setTypeError(undefined)
     try {
       const saved = typeModal.mode === 'create'
         ? await processTaxonomyApi.createType(tenant, typeModal.group.groupCode, {
@@ -196,10 +201,13 @@ export function ProcessTaxonomyModals({
           enabled: typeEnabled,
           commandId: nextCommandId('pt-update'),
         })
+      notify.success(typeModal.mode === 'create'
+        ? {title: '流程类型已创建', description: `已在“${typeModal.group.name}”下新增类型“${saved.name}”。`}
+        : {title: '流程类型已保存', description: `类型“${saved.name}”已更新。`})
       onTypeSaved(saved)
       onCloseTypeModal()
     } catch (failure) {
-      setTypeError(failure instanceof ApiError && failure.status === 409
+      notify.error(failure instanceof ApiError && failure.status === 409
         ? '同一分组下已存在同名流程类型，请更换名称。'
         : '保存流程类型失败，请检查名称后重试。')
     } finally {
@@ -210,21 +218,24 @@ export function ProcessTaxonomyModals({
   const submitBind = async () => {
     if (!bindModal || !canManage || bindSaving) return
     if (!bindGroupCode || !bindTypeCode) {
-      setBindError('请选择所属分组和流程类型。')
+      notify.warning('请选择所属分组和流程类型。')
       return
     }
     setBindSaving(true)
-    setBindError(undefined)
     try {
       const saved = await processTaxonomyApi.bindClassification(tenant, bindModal.definitionKey, {
         groupCode: bindGroupCode,
         typeCode: bindTypeCode,
         commandId: nextCommandId('pd-bind'),
       })
+      notify.success({
+        title: '流程分类已更新',
+        description: `${saved.definitionKey} 已归属至“${saved.groupName} / ${saved.typeName}”。`,
+      })
       onClassificationBound(saved)
       onCloseBindModal()
     } catch {
-      setBindError('保存流程分类归属失败，请确认所选分组与类型有效后重试。')
+      notify.error('保存流程分类归属失败，请确认所选分组与类型有效后重试。')
     } finally {
       setBindSaving(false)
     }
@@ -232,6 +243,7 @@ export function ProcessTaxonomyModals({
 
   return (
     <>
+      {notifyHolder}
       <Modal
         title={groupModal?.mode === 'edit' ? '编辑流程分组' : '新建流程分组'}
         open={groupModal !== null}
@@ -243,7 +255,6 @@ export function ProcessTaxonomyModals({
         destroyOnHidden
       >
         <Space orientation="vertical" size="small" className="full-width">
-          {groupError && <Alert type="error" showIcon message={groupError} />}
           <label htmlFor="taxonomy-group-name">分组名称</label>
           <Input
             id="taxonomy-group-name"
@@ -288,7 +299,6 @@ export function ProcessTaxonomyModals({
         destroyOnHidden
       >
         <Space orientation="vertical" size="small" className="full-width">
-          {typeError && <Alert type="error" showIcon message={typeError} />}
           <div>
             <Typography.Text type="secondary">所属分组：</Typography.Text>
             <Tag color="blue" style={{marginInlineStart: 6}}>{typeModal?.group.name}</Tag>
@@ -337,7 +347,6 @@ export function ProcessTaxonomyModals({
         destroyOnHidden
       >
         <Space orientation="vertical" size="small" className="full-width">
-          {bindError && <Alert type="error" showIcon message={bindError} />}
           <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
             <label htmlFor="rebind-group-select">所属分组</label>
             {onOpenQuickGroup && (
@@ -412,125 +421,229 @@ export function ProcessTaxonomySidebar({
   onEditType: (group: ProcessGroupDTO, item: ProcessTypeDTO) => void
 }) {
   const groups = useMemo(() => buildFallbackGroups(tree), [tree])
+  const [keyword, setKeyword] = useState('')
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const normalizedKeyword = keyword.trim().toLowerCase()
+
   const totalCount = useMemo(
     () => groups.reduce((acc, item) => acc + item.definitionCount, 0),
     [groups],
   )
-  const allActive = !selected.groupCode && !selected.typeCode
 
-  return (
-    <aside aria-label="流程分类导航" className="taxonomy-sidebar surface-card">
-      <div className="taxonomy-sidebar__header">
-        <Typography.Text strong>流程分组与类型</Typography.Text>
-        {canManage && (
-          <Button
-            type="link"
-            size="small"
-            icon={<PlusOutlined aria-hidden="true" />}
-            aria-label="新建分组"
-            onClick={onCreateGroup}
-          >
-            新建分组
-          </Button>
-        )}
-      </div>
+  const filteredGroups = useMemo(() => {
+    if (!normalizedKeyword) return groups
+    return groups.flatMap(group => {
+      const groupHit = group.name.toLowerCase().includes(normalizedKeyword)
+        || (group.description ?? '').toLowerCase().includes(normalizedKeyword)
+      if (groupHit) return [group]
+      const matchingTypes = group.types.filter(
+        item => item.name.toLowerCase().includes(normalizedKeyword)
+          || (item.description ?? '').toLowerCase().includes(normalizedKeyword),
+      )
+      return matchingTypes.length > 0 ? [{...group, types: matchingTypes}] : []
+    })
+  }, [groups, normalizedKeyword])
 
-      <div className="taxonomy-tree" role="tree" aria-label="流程分组树">
-        <button
-          type="button"
-          role="treeitem"
-          aria-selected={allActive}
-          className={`taxonomy-tree__item taxonomy-tree__item--root${allActive ? ' is-active' : ''}`}
-          onClick={() => onSelect({})}
-        >
-          <span className="taxonomy-tree__label">全部流程</span>
-          <Badge count={totalCount} showZero color="#8c9bab" />
-        </button>
+  const allGroupKeys = useMemo(
+    () => filteredGroups.map(group => `group:${group.groupCode}`),
+    [filteredGroups],
+  )
 
-        {groups.map(group => {
-          const groupSelected = selected.groupCode === group.groupCode && !selected.typeCode
-          return (
-            <div key={group.groupCode} className="taxonomy-tree__group">
-              <div className={`taxonomy-tree__row${groupSelected ? ' is-active' : ''}`}>
-                <button
-                  type="button"
-                  role="treeitem"
-                  aria-selected={groupSelected}
-                  className="taxonomy-tree__item"
-                  onClick={() => onSelect({groupCode: group.groupCode})}
-                >
-                  <FolderOpenOutlined aria-hidden="true" style={{color: '#1677ff'}} />
-                  <span className="taxonomy-tree__label" title={group.description ?? group.name}>
-                    {group.name}
-                    {!group.enabled && <Tag style={{marginInlineStart: 4}}>停用</Tag>}
-                  </span>
-                  <Badge count={group.definitionCount} showZero color={groupSelected ? '#1677ff' : '#d0d7e2'} />
-                </button>
-                {canManage && (
-                  <span className="taxonomy-tree__actions">
+  const expandedKeys = useMemo<Key[]>(() => {
+    if (normalizedKeyword) return allGroupKeys
+    return allGroupKeys.filter(key => !collapsedGroupKeys.has(key))
+  }, [allGroupKeys, collapsedGroupKeys, normalizedKeyword])
+
+  const expandedSet = useMemo(() => new Set(expandedKeys.map(String)), [expandedKeys])
+
+  const selectedTreeKey = selected.groupCode && selected.typeCode
+    ? `type:${selected.groupCode}:${selected.typeCode}`
+    : selected.groupCode
+      ? `group:${selected.groupCode}`
+      : 'all'
+
+  const treeData = useMemo<TreeDataNode[]>(() => {
+    const nodes: TreeDataNode[] = []
+    if (!normalizedKeyword || '全部流程'.includes(normalizedKeyword)) {
+      nodes.push({
+        key: 'all',
+        isLeaf: true,
+        title: (
+          <div className="tj-tree-node">
+            <span className="tj-tree-node__main">
+              <AppstoreOutlined className="tj-tree-node__icon" style={{color: '#315acb'}} aria-hidden="true" />
+              <span className="tj-tree-node__label">全部流程</span>
+            </span>
+            <span className="tj-tree-node__meta">
+              <span className="tj-tree-count">{totalCount}</span>
+            </span>
+          </div>
+        ),
+      })
+    }
+
+    for (const group of filteredGroups) {
+      const gKey = `group:${group.groupCode}`
+      const isExpanded = expandedSet.has(gKey) && group.types.length > 0
+      nodes.push({
+        key: gKey,
+        isLeaf: group.types.length === 0,
+        title: (
+          <div className="tj-tree-node" title={group.description ?? group.name}>
+            <span className="tj-tree-node__main">
+              {isExpanded
+                ? <FolderOpenOutlined className="tj-tree-node__icon" style={{color: group.enabled ? '#315acb' : '#94a3b8'}} aria-hidden="true" />
+                : <FolderOutlined className="tj-tree-node__icon" style={{color: group.enabled ? '#315acb' : '#94a3b8'}} aria-hidden="true" />}
+              <span className="tj-tree-node__label">{group.name}</span>
+              {!group.enabled && <Tag style={{margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 4}}>停用</Tag>}
+            </span>
+            <span className="tj-tree-node__meta">
+              {canManage && (
+                <span className="tj-tree-node__actions" onClick={e => e.stopPropagation()}>
+                  <Tooltip title={`在“${group.name}”下新建类型`}>
                     <Button
                       type="text"
                       size="small"
+                      className="tj-tree-action-btn"
                       icon={<PlusOutlined aria-hidden="true" />}
-                      title={`在 ${group.name} 下新建类型`}
                       aria-label={`在 ${group.name} 下新建类型`}
-                      onClick={() => onCreateType(group)}
+                      onClick={event => {
+                        event.stopPropagation()
+                        onCreateType(group)
+                      }}
                     />
-                    {!group.builtIn && (
+                  </Tooltip>
+                  {!group.builtIn && (
+                    <Tooltip title={`编辑分组“${group.name}”`}>
                       <Button
                         type="text"
                         size="small"
+                        className="tj-tree-action-btn"
                         icon={<EditOutlined aria-hidden="true" />}
-                        title={`编辑分组 ${group.name}`}
                         aria-label={`编辑分组 ${group.name}`}
-                        onClick={() => onEditGroup(group)}
+                        onClick={event => {
+                          event.stopPropagation()
+                          onEditGroup(group)
+                        }}
                       />
-                    )}
+                    </Tooltip>
+                  )}
+                </span>
+              )}
+              <span className="tj-tree-count">{group.definitionCount}</span>
+            </span>
+          </div>
+        ),
+        children: group.types.map(item => ({
+          key: `type:${group.groupCode}:${item.typeCode}`,
+          isLeaf: true,
+          title: (
+            <div className="tj-tree-node" title={item.description ?? item.name}>
+              <span className="tj-tree-node__main">
+                <TagOutlined className="tj-tree-node__icon" style={{color: item.enabled ? '#64748b' : '#94a3b8'}} aria-hidden="true" />
+                <span className="tj-tree-node__label">{item.name}</span>
+                {!item.enabled && <Tag style={{margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 4}}>停用</Tag>}
+              </span>
+              <span className="tj-tree-node__meta">
+                {canManage && !item.builtIn && (
+                  <span className="tj-tree-node__actions" onClick={e => e.stopPropagation()}>
+                    <Tooltip title={`编辑类型“${item.name}”`}>
+                      <Button
+                        type="text"
+                        size="small"
+                        className="tj-tree-action-btn"
+                        icon={<EditOutlined aria-hidden="true" />}
+                        aria-label={`编辑类型 ${item.name}`}
+                        onClick={event => {
+                          event.stopPropagation()
+                          onEditType(group, item)
+                        }}
+                      />
+                    </Tooltip>
                   </span>
                 )}
-              </div>
-
-              {group.types.length > 0 && (
-                <div className="taxonomy-tree__children" role="group">
-                  {group.types.map(item => {
-                    const typeSelected = selected.groupCode === group.groupCode && selected.typeCode === item.typeCode
-                    return (
-                      <div key={item.typeCode} className={`taxonomy-tree__row taxonomy-tree__row--child${typeSelected ? ' is-active' : ''}`}>
-                        <button
-                          type="button"
-                          role="treeitem"
-                          aria-selected={typeSelected}
-                          className="taxonomy-tree__item"
-                          onClick={() => onSelect({groupCode: group.groupCode, typeCode: item.typeCode})}
-                        >
-                          <TagOutlined aria-hidden="true" style={{color: '#64748b'}} />
-                          <span className="taxonomy-tree__label" title={item.description ?? item.name}>
-                            {item.name}
-                            {!item.enabled && <Tag style={{marginInlineStart: 4}}>停用</Tag>}
-                          </span>
-                          <Badge count={item.definitionCount} showZero color={typeSelected ? '#1677ff' : '#e2e8f0'} />
-                        </button>
-                        {canManage && !item.builtIn && (
-                          <span className="taxonomy-tree__actions">
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<EditOutlined aria-hidden="true" />}
-                              title={`编辑类型 ${item.name}`}
-                              aria-label={`编辑类型 ${item.name}`}
-                              onClick={() => onEditType(group, item)}
-                            />
-                          </span>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+                <span className="tj-tree-count">{item.definitionCount}</span>
+              </span>
             </div>
-          )
-        })}
+          ),
+        })),
+      })
+    }
+
+    return nodes
+  }, [canManage, expandedSet, filteredGroups, normalizedKeyword, onCreateType, onEditGroup, onEditType, totalCount])
+
+  return (
+    <Card
+      size="small"
+      title="流程分类"
+      role="complementary"
+      aria-label="流程分类导航"
+      className="tj-side-card"
+      extra={canManage ? (
+        <Button
+          type="link"
+          size="small"
+          icon={<PlusOutlined aria-hidden="true" />}
+          aria-label="新建分组"
+          style={{paddingInline: 0}}
+          onClick={onCreateGroup}
+        >
+          新建分组
+        </Button>
+      ) : undefined}
+    >
+      <div className="tj-taxonomy-search">
+        <Input
+          allowClear
+          size="small"
+          prefix={<SearchOutlined style={{color: '#94a3b8'}} aria-hidden="true" />}
+          aria-label="搜索分组或类型"
+          placeholder="搜索分组或类型"
+          value={keyword}
+          onChange={event => setKeyword(event.target.value)}
+        />
       </div>
-    </aside>
+      <div className="tj-taxonomy-tree-scroll" aria-label="流程分组树">
+        {treeData.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            style={{marginBlock: 24}}
+            description="未找到匹配的分组或类型"
+          />
+        ) : (
+          <Tree
+            blockNode
+            className="tj-taxonomy-tree"
+            expandedKeys={expandedKeys}
+            selectedKeys={[selectedTreeKey]}
+            treeData={treeData}
+            onExpand={nextKeys => {
+              if (normalizedKeyword) return
+              const nextSet = new Set(nextKeys.map(String))
+              const nextCollapsed = new Set<string>()
+              for (const gKey of allGroupKeys) {
+                if (!nextSet.has(gKey)) nextCollapsed.add(gKey)
+              }
+              setCollapsedGroupKeys(nextCollapsed)
+            }}
+            onSelect={(_keys, info) => {
+              const rawKey = String(info.node.key)
+              if (rawKey === 'all') {
+                onSelect({})
+              } else if (rawKey.startsWith('group:')) {
+                onSelect({groupCode: rawKey.slice('group:'.length)})
+              } else if (rawKey.startsWith('type:')) {
+                const rest = rawKey.slice('type:'.length)
+                const sep = rest.indexOf(':')
+                if (sep > 0) {
+                  onSelect({groupCode: rest.slice(0, sep), typeCode: rest.slice(sep + 1)})
+                }
+              }
+            }}
+          />
+        )}
+      </div>
+    </Card>
   )
 }

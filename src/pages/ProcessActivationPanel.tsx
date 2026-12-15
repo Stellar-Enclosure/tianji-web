@@ -7,6 +7,7 @@ import {processActivationsApi, type ActivationCommand, type ActivationPageDTO,
   type AutomationActivationDTO} from '../api/processActivations'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
+import {useSyncNotify, useTianjiNotify} from '../components/GlobalNotify'
 
 const ACTIVATE_BUTTON = 'tianji.button.processActivation.activate'
 const READ_REQUIREMENT = {mode: 'ALL', codes: ['TIANJI_PROCESS_RELEASE_READ']} as const
@@ -128,6 +129,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
   const [writeError, setWriteError] = useState<string>()
   const [historyPage, setHistoryPage] = useState<ActivationPageDTO>()
   const [historyCursor, setHistoryCursor] = useState<string>()
+  const [notify, notifyHolder] = useTianjiNotify()
   const alive = useRef(false)
   const inFlight = useRef(false)
   const readController = useRef<AbortController | null>(null)
@@ -462,7 +464,62 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     },
   ], [])
 
-  return <section aria-labelledby="process-activation-title" className="page-stack">
+  useSyncNotify(
+    'activation-write-error',
+    writeError
+      ? {
+        level: intentState ? 'warning' : 'error',
+        signature: `${intentState ?? 'none'}:${writeError}`,
+        title: intentState ? '生效状态提示' : '无法设为生效版本',
+        description: writeError,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'activation-unknown-intent',
+    intent && intentState === 'unknown'
+      ? {
+        level: 'warning',
+        signature: `${intent.commandId}:${posting}:${readState.phase}`,
+        title: '生效结果尚未确认',
+        description: '请先查证原生效命令或使用同一命令重试。',
+        duration: 0,
+        actions: (
+          <Space wrap>
+            <Button size="small" onClick={checkOriginal} disabled={posting || readState.phase === 'loading'}>查证原命令</Button>
+            <Button size="small" type="primary" onClick={retryOriginal} disabled={!canActivate || posting || readState.phase === 'loading'}>
+              用同一命令重试
+            </Button>
+          </Space>
+        ),
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'activation-receipt-success',
+    commandReceipt
+      ? {
+        level: 'success',
+        signature: `${commandReceipt.commandId}:${commandReceipt.revision}`,
+        title: '此命令已生效',
+        description: (
+          <Space wrap>
+            <span>命令生效版本</span>
+            <Tag color="success">{commandReceipt.releaseVersion}</Tag>
+            <span>修订 {commandReceipt.revision}</span>
+          </Space>
+        ),
+      }
+      : null,
+    notify,
+  )
+
+  return <section aria-labelledby="process-activation-title" style={{display: 'grid', gap: 14, minWidth: 0}}>
+    {notifyHolder}
     <header className="page-heading">
       <div>
         <Typography.Title level={3} id="process-activation-title">流程生效状态</Typography.Title>
@@ -487,24 +544,20 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       {current && <Descriptions.Item label="生效时间（上海）"><ActivationTime value={current.activatedAt} /></Descriptions.Item>}
     </Descriptions>
 
-    {baseDiffersFromCurrent && <Alert type="warning" showIcon
-      message="当前生效版本与此草稿的来源版本不同。请确认切换影响。" />}
+    {baseDiffersFromCurrent && <Tag color="warning" style={{justifySelf: 'start', margin: 0}}>
+      当前生效版本与此草稿的来源版本不同，请确认切换影响。
+    </Tag>}
     {readState.phase === 'loading' && <div role="status">正在读取当前生效状态</div>}
     {readState.phase === 'denied' && <Alert type="warning" showIcon title={readState.message} />}
     {readState.phase === 'unavailable' && <Alert type="warning" showIcon title={readState.message} />}
-    {readState.phase === 'loaded' && !current && page?.items.length === 0
-      && <Alert type="info" showIcon title="当前未生效" description="尚无可见的流程生效修订。" />}
-    {writeError && <Alert type={intentState ? 'warning' : 'error'} showIcon title={writeError} />}
+    {readState.phase === 'loaded' && !current && page?.items.length === 0 && (
+      <Space size={6} wrap>
+        <Tag style={{margin: 0}}>当前未生效</Tag>
+        <Typography.Text type="secondary" style={{fontSize: 12}}>尚无可见的流程生效修订。</Typography.Text>
+      </Space>
+    )}
     {intent && intentState === 'checking' && <div role="status">正在查证原生效命令</div>}
     {intent && intentState === 'sending' && <div role="status">正在提交原生效命令</div>}
-    {intent && intentState === 'unknown' && <Alert type="warning" showIcon title="生效结果尚未确认"
-      description={<Space wrap>
-        <Button onClick={checkOriginal} disabled={posting || readState.phase === 'loading'}>查证原命令</Button>
-        <Button onClick={retryOriginal} disabled={!canActivate || posting || readState.phase === 'loading'}>用同一命令重试</Button>
-      </Space>} />}
-    {commandReceipt && <Alert type="success" showIcon title="此命令已生效"
-      description={<Space wrap><span>命令生效版本</span><Tag>{commandReceipt.releaseVersion}</Tag>
-        <span>修订 {commandReceipt.revision}</span></Space>} />}
 
     {visibleHistory?.items.length ? <WorkspaceTable<AutomationActivationDTO> rowKey="commandId" columns={columns}
       dataSource={[...visibleHistory.items]} />

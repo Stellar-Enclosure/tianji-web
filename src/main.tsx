@@ -1,5 +1,7 @@
 import {StrictMode} from 'react'
 import {createRoot, type Root} from 'react-dom/client'
+import {App as AntdApp, ConfigProvider} from 'antd'
+import zhCN from 'antd/locale/zh_CN'
 import {AdminThemeProvider, I18nProvider, initI18n, injectTokens, type WorkbenchHost} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import 'antd/dist/reset.css'
 import App, {createConsoleRouter} from './App'
@@ -33,7 +35,20 @@ const mount = () => {
     <StrictMode>
       <I18nProvider>
         <AdminThemeProvider>
-          <App router={router} workbenchHost={workbenchHost} />
+          <ConfigProvider locale={zhCN}>
+            <AntdApp
+              notification={{placement: 'topRight', maxCount: 4, showProgress: true, pauseOnHover: true}}
+              style={{
+                height: '100%',
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              <App router={router} workbenchHost={workbenchHost} />
+            </AntdApp>
+          </ConfigProvider>
         </AdminThemeProvider>
       </I18nProvider>
     </StrictMode>,

@@ -376,7 +376,7 @@ export function ProcessVisualDesigner({
   }
 
   return (
-    <div className="page-stack" style={{gap: 12}}>
+    <div style={{display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0}}>
       <div className="surface-card" style={{padding: '10px 14px', background: '#fff', borderRadius: 8, border: '1px solid #e3e8f1', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10}}>
         <Space wrap>
           {bpmnModels.length > 1 && (

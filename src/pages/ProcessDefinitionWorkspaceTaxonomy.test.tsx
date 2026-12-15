@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {MemoryRouter, Route, Routes} from 'react-router-dom'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {processDraftsApi} from '../api/processDrafts'
@@ -162,7 +162,7 @@ describe('ProcessDefinitionWorkspacePage taxonomy integration', () => {
       expect.arrayContaining([expect.stringContaining('财务审批'), expect.stringContaining('费用报销')]),
     )
 
-    fireEvent.click(screen.getByRole('treeitem', {name: /费用报销/}))
+    fireEvent.click(within(screen.getByRole('tree')).getByText('费用报销'))
     await waitFor(() => expect(processDraftsApi.list).toHaveBeenLastCalledWith(
       '20',
       {groupCode: 'pg-finance-001', typeCode: 'pt-expense-001', state: 'EDITING', limit: 20},
@@ -223,7 +223,7 @@ describe('ProcessDefinitionWorkspacePage taxonomy integration', () => {
     )
 
     await screen.findByText('差旅报销主流程')
-    fireEvent.click(screen.getByRole('treeitem', {name: /费用报销/}))
+    fireEvent.click(within(screen.getByRole('tree')).getByText('费用报销'))
     fireEvent.click(screen.getByRole('button', {name: '新建草稿'}))
 
     expect(await screen.findByRole('heading', {name: '新建草稿'})).toBeInTheDocument()

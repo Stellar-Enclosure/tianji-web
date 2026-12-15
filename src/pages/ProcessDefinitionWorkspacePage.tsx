@@ -1,5 +1,5 @@
-import {EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
-import {Alert, Button, Input, Select, Space, Tag, Typography} from 'antd'
+import {EditOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
+import {Alert, Badge, Button, Input, Modal, Select, Space, Splitter, Tag, Typography} from 'antd'
 import {
   ApiError,
   WorkspaceList,
@@ -32,6 +32,7 @@ import {
   ProcessTaxonomySidebar,
   type SelectedTaxonomyFilter,
 } from '../components/process/ProcessTaxonomyPanel'
+import {useSyncNotify, useTianjiNotify} from '../components/GlobalNotify'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
 
@@ -217,6 +218,9 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const [groupModal, setGroupModal] = useState<Readonly<{mode: 'create'} | {mode: 'edit'; group: ProcessGroupDTO}> | null>(null)
   const [typeModal, setTypeModal] = useState<Readonly<{mode: 'create'; group: ProcessGroupDTO} | {mode: 'edit'; group: ProcessGroupDTO; item: ProcessTypeDTO}> | null>(null)
   const [bindModal, setBindModal] = useState<Readonly<{definitionKey: string; groupCode: string; typeCode: string}> | null>(null)
+  const [startModalOpen, setStartModalOpen] = useState(false)
+  const [dismissedStartCommandId, setDismissedStartCommandId] = useState<string>()
+  const [notify, notifyHolder] = useTianjiNotify()
   const [filterError, setFilterError] = useState<string>()
   const [filterDefinition, setFilterDefinition] = useState('')
   const [filterState, setFilterState] = useState<DraftState>('EDITING')
@@ -888,71 +892,165 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     },
   ], [canCreate, taxonomyTree])
 
-  if (!canView) return <Alert type="warning" showIcon message="当前身份不能访问草稿工作区。" />
+  const selectedTaxonomyLabel = useMemo(() => {
+    if (!selectedTaxonomy.groupCode) return undefined
+    const matchedGroup = availableGroups.find(item => item.groupCode === selectedTaxonomy.groupCode)
+    const gName = matchedGroup?.name ?? selectedTaxonomy.groupCode
+    if (!selectedTaxonomy.typeCode) return gName
+    const matchedType = matchedGroup?.types.find(item => item.typeCode === selectedTaxonomy.typeCode)
+    return `${gName} / ${matchedType?.name ?? selectedTaxonomy.typeCode}`
+  }, [availableGroups, selectedTaxonomy.groupCode, selectedTaxonomy.typeCode])
+
+  useSyncNotify(
+    'workspace-storage-error',
+    canView && storageError
+      ? {level: 'error', signature: 'storage', title: '无法安全保存本次创建请求，请检查浏览器会话存储设置。', duration: 0}
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-filter-error',
+    canView && !isNew && filterError
+      ? {level: 'warning', signature: filterError, title: '筛选条件无效', description: filterError}
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-create-form-error',
+    canView && isNew && formError
+      ? {level: 'error', signature: formError, title: '无法创建流程草稿', description: formError}
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-copy-from',
+    canView && isNew && canCopy && copyFrom
+      ? {
+        level: 'info',
+        signature: `${copyFrom.definitionKey}:${copyFrom.releaseVersion}`,
+        title: '已选择发布版作为草稿来源',
+        description: `${copyFrom.definitionKey} · ${copyFrom.releaseVersion}。提交后服务器会从此精确发布版创建草稿。`,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-create-recovery',
+    canView && recovery
+      ? {
+        level: recoveryState === 'unknown' ? 'warning' : 'info',
+        signature: `${recovery.commandId}:${recoveryState ?? 'none'}:${recoveryError ?? ''}:${recoveryConfirmedAbsent}`,
+        title: recoveryState === 'dispatching'
+          ? '正在创建草稿'
+          : recoveryState === 'checking'
+            ? '正在查证创建结果'
+            : '创建结果尚未确认',
+        description: recoveryError ?? (recoveryState === 'unknown'
+          ? '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。'
+          : '正在使用原命令键核对服务器记录。'),
+        duration: 0,
+        actions: recoveryState === 'unknown' ? (
+          <Space wrap>
+            <Button size="small" type="primary" onClick={() => void verifyRecovery(recovery)}>
+              查证创建结果
+            </Button>
+            {recoveryConfirmedAbsent && (
+              <Button size="small" onClick={() => discardUncreatedRecovery(recovery)}>
+                放弃未落库记录
+              </Button>
+            )}
+          </Space>
+        ) : undefined,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-start-form-error',
+    canView && canStart && !isNew && startFormError
+      ? {level: 'error', signature: startFormError, title: '技术启动校验未通过', description: startFormError}
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-start-success',
+    canView && canStart && !isNew && started && !startPointer
+      ? {
+        level: 'success',
+        signature: `${started.instanceId}:${started.releaseVersion}:${started.activationRevision}`,
+        title: '流程实例已启动',
+        description: (
+          <Space orientation="vertical" size={4}>
+            <span>{started.releaseVersion} · 生效修订 {started.activationRevision}</span>
+            <Link to={'/process-instances/' + encodeURIComponent(started.instanceId)}>打开已启动实例</Link>
+          </Space>
+        ),
+        duration: 8,
+      }
+      : null,
+    notify,
+  )
+
+  useSyncNotify(
+    'workspace-start-recovery',
+    canView && canStart && !isNew && startPointer
+      ? {
+        level: startState === 'unknown' ? 'warning' : 'info',
+        signature: `${startPointer.commandId}:${startState ?? 'none'}:${startError ?? ''}:${Boolean(pendingStartBody)}`,
+        title: startState === 'checking'
+          ? '正在查证原 START 回执'
+          : startState === 'sending'
+            ? '正在提交 START'
+            : startState === 'unknown'
+              ? '启动结果尚未确认'
+              : '原 START 已保留待核对',
+        description: startError ?? (pendingStartBody
+          ? '原始请求仍在本页内存。请重放同一请求或查证 APPLIED 回执。'
+          : '刷新后不再保留业务正文，只能查证原命令的 APPLIED 回执。'),
+        duration: 0,
+        actions: (
+          <Space wrap>
+            <Button
+              size="small"
+              disabled={startState === 'checking' || startState === 'sending'}
+              onClick={() => void verifyStartReceipt(startPointer)}
+            >
+              查证原 START 回执
+            </Button>
+            {pendingStartBody && (
+              <Button
+                size="small"
+                type="primary"
+                disabled={startState === 'checking' || startState === 'sending'}
+                onClick={() => void transmitStart(startPointer, pendingStartBody)}
+              >
+                重放原 START 请求
+              </Button>
+            )}
+          </Space>
+        ),
+      }
+      : null,
+    notify,
+  )
+
+  if (!canView) return <Alert type="warning" showIcon title="当前身份不能访问草稿工作区。" />
   if (!isWorkspace) return null
 
-  const technicalStartPanel = canStart && !isNew ? (
-    <section aria-labelledby="technical-start-heading" className="surface-card" style={{padding: 16, background: '#fff', borderRadius: 6, border: '1px solid #E3E8F1'}}>
-      <Typography.Title level={3} id="technical-start-heading" style={{marginTop: 0}}>技术启动</Typography.Title>
-      <Typography.Text type="secondary">
-        输入已知流程定义、业务标识、关联标识和类型化 JSON。服务器选择当前已生效发布版。
-      </Typography.Text>
-      {startPointer && <Alert type={startState === 'unknown' ? 'warning' : 'info'} showIcon
-        style={{marginTop: 12}}
-        message={startState === 'checking' ? '正在查证原 START 回执'
-          : startState === 'sending' ? '正在提交 START'
-            : startState === 'unknown' ? '启动结果尚未确认' : '原 START 已保留待核对'}
-        description={<Space orientation="vertical" size="small">
-          <span>{startError ?? (pendingStartBody
-            ? '原始请求仍在本页内存。请重放同一请求或查证 APPLIED 回执。'
-            : '刷新后不再保留业务正文，只能查证原命令的 APPLIED 回执。')}</span>
-          <Space wrap>
-            <Button disabled={startState === 'checking' || startState === 'sending'}
-              onClick={() => void verifyStartReceipt(startPointer)}>查证原 START 回执</Button>
-            {pendingStartBody && <Button disabled={startState === 'checking' || startState === 'sending'}
-              onClick={() => void transmitStart(startPointer, pendingStartBody)}>重放原 START 请求</Button>}
-          </Space>
-        </Space>} />}
-      {started && !startPointer && <Alert type="success" showIcon
-        style={{marginTop: 12}}
-        message="流程实例已启动"
-        description={<Space orientation="vertical">
-          <span>{started.releaseVersion} · 生效修订 {started.activationRevision}</span>
-          <Link to={'/process-instances/' + encodeURIComponent(started.instanceId)}>打开已启动实例</Link>
-        </Space>} />}
-      {startFormError && <Alert type="error" showIcon style={{marginTop: 12}} message={startFormError} />}
-      {startState === 'preparing' && <Typography.Text role="status" type="secondary" style={{display: 'block', marginTop: 8}}>
-        正在计算请求摘要并安全保存原命令指针…
-      </Typography.Text>}
-      <Space orientation="vertical" size="small" className="full-width" style={{marginTop: 12}}>
-        <label htmlFor="start-definition-key">启动定义标识</label>
-        <Input id="start-definition-key" autoComplete="off" maxLength={128} value={startDefinitionKey}
-          disabled={!!startPointer || !startPointerReady || storageError}
-          onChange={event => setStartDefinitionKey(event.target.value)} />
-        <label htmlFor="start-business-key">业务标识</label>
-        <Input id="start-business-key" autoComplete="off" maxLength={255} value={startBusinessKey}
-          disabled={!!startPointer || !startPointerReady || storageError}
-          onChange={event => setStartBusinessKey(event.target.value)} />
-        <label htmlFor="start-correlation-id">关联标识</label>
-        <Input id="start-correlation-id" autoComplete="off" maxLength={128} value={startCorrelationId}
-          disabled={!!startPointer || !startPointerReady || storageError}
-          onChange={event => setStartCorrelationId(event.target.value)} />
-        <label htmlFor="start-variables-json">启动变量 JSON</label>
-        <Input.TextArea id="start-variables-json" aria-label="启动变量 JSON" rows={5}
-          className="process-editor-source" spellCheck={false} value={startVariablesSource}
-          disabled={!!startPointer || !startPointerReady || storageError}
-          onChange={event => setStartVariablesSource(event.target.value)} />
-        <label htmlFor="start-overrides-json">Agent 节点覆盖 JSON（可选）</label>
-        <Input.TextArea id="start-overrides-json" aria-label="Agent 节点覆盖 JSON（可选）" rows={4}
-          className="process-editor-source" spellCheck={false} value={startOverridesSource}
-          disabled={!!startPointer || !startPointerReady || storageError}
-          onChange={event => setStartOverridesSource(event.target.value)} />
-        <Button type="primary" aria-label="技术启动" loading={startState === 'preparing' || startState === 'sending'}
-          disabled={!startPointerReady || storageError || !!startPointer || startState !== undefined}
-          onClick={() => void submitStart()}>技术启动</Button>
-      </Space>
-    </section>
-  ) : null
+  const startBusy = startState === 'preparing' || startState === 'sending' || startState === 'checking'
+  const autoOpenStart = Boolean(startPointer && dismissedStartCommandId !== startPointer.commandId)
+  const isStartModalVisible = canStart && !isNew && (startModalOpen || autoOpenStart)
+  const closeStartModal = () => {
+    if (startBusy) return
+    if (startPointer) setDismissedStartCommandId(startPointer.commandId)
+    setStartModalOpen(false)
+  }
 
   const draftListView = (
     <WorkspaceList
@@ -1002,7 +1100,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         </div>
       )}
       actions={(
-        <Space wrap>
+        <Space wrap align="center">
           {canCreate && (
             <Button
               type="primary"
@@ -1019,6 +1117,33 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label="刷新" onClick={refreshDrafts}>
             刷新
           </Button>
+          {canStart && (
+            <Badge dot={Boolean(startPointer)} offset={[-2, 2]}>
+              <Button
+                icon={<PlayCircleOutlined aria-hidden="true" />}
+                aria-label="技术启动"
+                onClick={() => {
+                  setDismissedStartCommandId(undefined)
+                  setStartModalOpen(true)
+                }}
+              >
+                技术启动
+              </Button>
+            </Badge>
+          )}
+          {selectedTaxonomyLabel && (
+            <Tag
+              closable
+              color="blue"
+              style={{margin: 0}}
+              onClose={event => {
+                event.preventDefault()
+                selectTaxonomyNode({})
+              }}
+            >
+              当前分类：{selectedTaxonomyLabel}
+            </Tag>
+          )}
         </Space>
       )}
       pageState={{
@@ -1052,6 +1177,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       aria-label={embedded ? '流程设计' : undefined}
       className={isNew ? 'page-stack' : 'workspace-list-page'}
     >
+      {notifyHolder}
       {(!embedded || isNew) && (
         <header className="page-heading" style={{flex: '0 0 auto'}}>
           {!embedded && (
@@ -1067,28 +1193,6 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           )}
         </header>
       )}
-
-      {storageError && <Alert type="error" showIcon style={{flex: '0 0 auto'}} message="无法安全保存本次创建请求，请检查浏览器会话存储设置。" />}
-      {recovery && <Alert type={recoveryState === 'unknown' ? 'warning' : 'info'} showIcon style={{flex: '0 0 auto'}}
-        message={recoveryState === 'dispatching' ? '正在创建草稿'
-          : recoveryState === 'checking' ? '正在查证创建结果' : '创建结果尚未确认'}
-        description={<Space orientation="vertical" size="small">
-          <span>{recoveryError ?? (recoveryState === 'unknown'
-            ? '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。'
-            : '正在使用原命令键核对服务器记录。')}</span>
-          {recoveryState === 'unknown' && <Space wrap>
-            <Button onClick={() => void verifyRecovery(recovery)}>
-              查证创建结果
-            </Button>
-            {recoveryConfirmedAbsent && <Button onClick={() => discardUncreatedRecovery(recovery)}>
-              放弃未落库记录
-            </Button>}
-          </Space>}
-        </Space>} />}
-
-      {copyFrom && isNew && canCopy && <Alert type="info" showIcon style={{flex: '0 0 auto'}}
-        message="已选择发布版作为草稿来源"
-        description={`${copyFrom.definitionKey} · ${copyFrom.releaseVersion}。提交后服务器会从此精确发布版创建草稿。`} />}
 
       {isNew ? recovery ? null : <section aria-labelledby="new-draft-heading">
         <Typography.Title level={3} id="new-draft-heading">新建草稿</Typography.Title>
@@ -1164,7 +1268,6 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               <Input id="draft-base-release" autoComplete="off" maxLength={128} value={baseReleaseVersion}
                 onChange={event => setBaseReleaseVersion(event.target.value)} disabled={!!recovery} />
             </>}
-            {formError && <Alert type="error" showIcon message={formError} />}
             <Space wrap>
               {canCreate && <Button type="primary" onClick={() => void submitCreate(false)}
                 disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
@@ -1178,9 +1281,8 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           </Space>
         </div>
       </section> : (
-        <>
-          {filterError && <Alert type="error" showIcon style={{flex: '0 0 auto'}} message={filterError} />}
-          <div className="workspace-split-body">
+        <Splitter className="tj-splitter">
+          <Splitter.Panel defaultSize={268} min={216} max={380} className="tj-splitter-left">
             <ProcessTaxonomySidebar
               tree={taxonomyTree}
               selected={selectedTaxonomy}
@@ -1191,49 +1293,154 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               onCreateType={group => setTypeModal({mode: 'create', group})}
               onEditType={(group, item) => setTypeModal({mode: 'edit', group, item})}
             />
-            <div className="workspace-split-main">{draftListView}</div>
-            {technicalStartPanel && <div className="workspace-split-aside">{technicalStartPanel}</div>}
-          </div>
-        </>
+          </Splitter.Panel>
+          <Splitter.Panel className="tj-splitter-right">
+            {draftListView}
+          </Splitter.Panel>
+        </Splitter>
       )}
 
-      <ProcessTaxonomyModals
-        tenant={tenant}
-        canManage={canCreate}
-        groups={availableGroups}
-        groupModal={groupModal}
-        onCloseGroupModal={() => setGroupModal(null)}
-        onGroupSaved={savedGroup => {
-          setTaxonomyLoaded(true)
-          reloadTaxonomy()
-          if (isNew) {
-            setUserTouchedClassification(true)
-            setNewGroupCode(savedGroup.groupCode)
-            const firstType = savedGroup.types.find(item => item.enabled) ?? savedGroup.types[0]
-            setNewTypeCode(firstType?.typeCode ?? '')
-          }
-        }}
-        typeModal={typeModal}
-        onCloseTypeModal={() => setTypeModal(null)}
-        onTypeSaved={savedType => {
-          setTaxonomyLoaded(true)
-          reloadTaxonomy()
-          if (isNew) {
-            setUserTouchedClassification(true)
-            setNewGroupCode(savedType.groupCode)
-            setNewTypeCode(savedType.typeCode)
-          }
-        }}
-        bindModal={bindModal}
-        onCloseBindModal={() => setBindModal(null)}
-        onClassificationBound={() => {
-          setTaxonomyLoaded(true)
-          reloadTaxonomy()
-          refreshDrafts()
-        }}
-        onOpenQuickGroup={() => setGroupModal({mode: 'create'})}
-        onOpenQuickType={group => setTypeModal({mode: 'create', group})}
-      />
+      {canStart && !isNew && (
+        <Modal
+          title="技术启动"
+          open={isStartModalVisible}
+          width={600}
+          closable={!startBusy}
+          mask={{closable: !startBusy}}
+          onCancel={closeStartModal}
+          footer={(
+            <Space>
+              <Button onClick={closeStartModal} disabled={startBusy}>
+                关闭
+              </Button>
+              <Button
+                type="primary"
+                aria-label="立即启动"
+                loading={startState === 'preparing' || startState === 'sending'}
+                disabled={!startPointerReady || storageError || !!startPointer || startState !== undefined}
+                onClick={() => void submitStart()}
+              >
+                立即启动
+              </Button>
+            </Space>
+          )}
+        >
+          <Space orientation="vertical" size="small" className="full-width">
+            <Typography.Text type="secondary" style={{fontSize: 13}}>
+              输入已激活流程的定义标识、业务标识、关联标识与类型化 JSON 变量，服务器将按当前已生效发布版启动流程实例。
+            </Typography.Text>
+            {startState === 'preparing' && (
+              <Typography.Text role="status" type="secondary" style={{display: 'block'}}>
+                正在计算请求摘要并安全保存原命令指针…
+              </Typography.Text>
+            )}
+            <div>
+              <label htmlFor="start-definition-key">启动定义标识</label>
+              <Input
+                id="start-definition-key"
+                autoComplete="off"
+                maxLength={128}
+                placeholder="例如：expense_approval"
+                value={startDefinitionKey}
+                disabled={!!startPointer || !startPointerReady || storageError}
+                onChange={event => setStartDefinitionKey(event.target.value)}
+              />
+            </div>
+            <div className="taxonomy-select-grid">
+              <div>
+                <label htmlFor="start-business-key">业务标识</label>
+                <Input
+                  id="start-business-key"
+                  autoComplete="off"
+                  maxLength={255}
+                  placeholder="例如：biz-order-1001"
+                  value={startBusinessKey}
+                  disabled={!!startPointer || !startPointerReady || storageError}
+                  onChange={event => setStartBusinessKey(event.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor="start-correlation-id">关联标识</label>
+                <Input
+                  id="start-correlation-id"
+                  autoComplete="off"
+                  maxLength={128}
+                  placeholder="例如：corr-order-1001"
+                  value={startCorrelationId}
+                  disabled={!!startPointer || !startPointerReady || storageError}
+                  onChange={event => setStartCorrelationId(event.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="start-variables-json">启动变量 JSON</label>
+              <Input.TextArea
+                id="start-variables-json"
+                aria-label="启动变量 JSON"
+                rows={4}
+                className="process-editor-source"
+                spellCheck={false}
+                value={startVariablesSource}
+                disabled={!!startPointer || !startPointerReady || storageError}
+                onChange={event => setStartVariablesSource(event.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="start-overrides-json">Agent 节点覆盖 JSON（可选）</label>
+              <Input.TextArea
+                id="start-overrides-json"
+                aria-label="Agent 节点覆盖 JSON（可选）"
+                rows={3}
+                className="process-editor-source"
+                spellCheck={false}
+                value={startOverridesSource}
+                disabled={!!startPointer || !startPointerReady || storageError}
+                onChange={event => setStartOverridesSource(event.target.value)}
+              />
+            </div>
+          </Space>
+        </Modal>
+      )}
+
+      {(groupModal !== null || typeModal !== null || bindModal !== null) && (
+        <ProcessTaxonomyModals
+          tenant={tenant}
+          canManage={canCreate}
+          groups={availableGroups}
+          groupModal={groupModal}
+          onCloseGroupModal={() => setGroupModal(null)}
+          onGroupSaved={savedGroup => {
+            setTaxonomyLoaded(true)
+            reloadTaxonomy()
+            if (isNew) {
+              setUserTouchedClassification(true)
+              setNewGroupCode(savedGroup.groupCode)
+              const firstType = savedGroup.types.find(item => item.enabled) ?? savedGroup.types[0]
+              setNewTypeCode(firstType?.typeCode ?? '')
+            }
+          }}
+          typeModal={typeModal}
+          onCloseTypeModal={() => setTypeModal(null)}
+          onTypeSaved={savedType => {
+            setTaxonomyLoaded(true)
+            reloadTaxonomy()
+            if (isNew) {
+              setUserTouchedClassification(true)
+              setNewGroupCode(savedType.groupCode)
+              setNewTypeCode(savedType.typeCode)
+            }
+          }}
+          bindModal={bindModal}
+          onCloseBindModal={() => setBindModal(null)}
+          onClassificationBound={() => {
+            setTaxonomyLoaded(true)
+            reloadTaxonomy()
+            refreshDrafts()
+          }}
+          onOpenQuickGroup={() => setGroupModal({mode: 'create'})}
+          onOpenQuickType={group => setTypeModal({mode: 'create', group})}
+        />
+      )}
     </section>
   )
 }
