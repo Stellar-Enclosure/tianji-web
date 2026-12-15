@@ -18,6 +18,7 @@ import {
   defaultSimpleCondition,
   EMPTY_OBJECT_SCHEMA,
   fieldRowsToSchema,
+  normalizeServiceEffectMode,
   schemaToFieldRows,
   sha256HexUtf8,
   type ConditionOperator,
@@ -743,11 +744,11 @@ export function ProcessInspectorPanel({
                       size="small"
                       className="full-width"
                       disabled={!editable}
-                      value={binding.service.effectMode}
+                      value={normalizeServiceEffectMode(binding.service.effectMode)}
                       options={[
-                        {value: 'READ_ONLY', label: '只读 (READ_ONLY)'},
-                        {value: 'IDEMPOTENT_WRITE', label: '幂等写 (IDEMPOTENT)'},
-                        {value: 'NON_IDEMPOTENT_WRITE', label: '非幂等写'},
+                        {value: 'READ_ONLY', label: '只读查询 (READ_ONLY)'},
+                        {value: 'EXTERNAL_IDEMPOTENT', label: '外部幂等写入 (EXTERNAL_IDEMPOTENT)'},
+                        {value: 'TRANSACTIONAL_RECEIPT', label: '事务回执写入 (TRANSACTIONAL_RECEIPT)'},
                       ]}
                       onChange={effectMode => updateNodeBinding(selectedNode.id, b => ({
                         ...b,

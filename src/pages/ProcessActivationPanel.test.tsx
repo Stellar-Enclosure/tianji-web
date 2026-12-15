@@ -236,7 +236,7 @@ describe('Process activation panel', () => {
     render(<ProcessActivationPanel definitionKey={definitionKey} releaseVersion="auto-8" />)
 
     expect(await screen.findByText('auto-6')).toBeInTheDocument()
-    expect(screen.getByText('命令生效版本')).toBeInTheDocument()
+    expect(await screen.findByText('命令生效版本')).toBeInTheDocument()
     expect(screen.getByText('此命令已生效')).toBeInTheDocument()
     expect(activate).not.toHaveBeenCalled()
   })
@@ -259,7 +259,7 @@ describe('Process activation panel', () => {
   it('keeps current-state reads available when session storage cannot be read', async () => {
     currentAuth = auth('20', ['TIANJI_PROCESS_RELEASE_READ', 'TIANJI_PROCESS_RELEASE_ACTIVATE'],
       [READ, ACTIVATE])
-    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    const getItem = vi.spyOn(Object.getPrototypeOf(sessionStorage) as Storage, 'getItem').mockImplementation(() => {
       throw new Error('storage unavailable')
     })
     render(<ProcessActivationPanel definitionKey={definitionKey} releaseVersion={releaseVersion} />)
@@ -284,7 +284,7 @@ describe('Process activation panel', () => {
     fireEvent.click(screen.getByRole('button', {name: '确认生效'}))
 
     expect(await screen.findByText('auto-8')).toBeInTheDocument()
-    expect(screen.getByText('当前生效版本已变化。已重新读取当前状态，请再次确认后使用新命令。')).toBeInTheDocument()
+    expect(await screen.findByText('当前生效版本已变化。已重新读取当前状态，请再次确认后使用新命令。')).toBeInTheDocument()
     expect(sessionStorage.getItem('tianji.process-activation.v1:20:orderFlow')).toBeNull()
     expect(activate).toHaveBeenCalledOnce()
   })

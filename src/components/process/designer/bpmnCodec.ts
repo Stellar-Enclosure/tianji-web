@@ -72,13 +72,22 @@ export type ConditionWire =
   | Readonly<{path: string}>
   | Readonly<{literal: unknown}>
 
+export type ServiceEffectMode = 'READ_ONLY' | 'TRANSACTIONAL_RECEIPT' | 'EXTERNAL_IDEMPOTENT'
+
 export type CapabilityRefWire = Readonly<{
   capabilityKey: string
   version: number
   inputSchemaSha256: string
   outputSchemaSha256: string
-  effectMode: 'READ_ONLY' | 'IDEMPOTENT_WRITE' | 'NON_IDEMPOTENT_WRITE'
+  effectMode: ServiceEffectMode
 }>
+
+export function normalizeServiceEffectMode(raw: unknown): ServiceEffectMode {
+  if (raw === 'READ_ONLY' || raw === 'TRANSACTIONAL_RECEIPT' || raw === 'EXTERNAL_IDEMPOTENT') {
+    return raw
+  }
+  return 'EXTERNAL_IDEMPOTENT'
+}
 
 export type DecisionRefWire = Readonly<{
   definitionKey: string
@@ -399,7 +408,7 @@ export function createDefaultNodeModel(
             version: 1,
             inputSchemaSha256: EMPTY_SCHEMA_SHA,
             outputSchemaSha256: EMPTY_SCHEMA_SHA,
-            effectMode: 'IDEMPOTENT_WRITE',
+            effectMode: 'EXTERNAL_IDEMPOTENT',
           },
         },
       }
@@ -940,6 +949,10 @@ export function parseDraftToVisualDocument(
       }
     }
 
+    const normalizedBinding = binding?.service
+      ? {...binding, service: {...binding.service, effectMode: normalizeServiceEffectMode(binding.service.effectMode)}}
+      : binding
+
     return {
       id,
       name,
@@ -951,7 +964,11 @@ export function parseDraftToVisualDocument(
       ...(messageName ? {messageName} : {}),
       ...(calledElement ? {calledElement} : {}),
       ...(innerSubProcessXml ? {innerSubProcessXml} : {}),
-      ...(binding ? {binding} : createDefaultNodeModel(kind, id, name, position).binding ? {binding: createDefaultNodeModel(kind, id, name, position).binding} : {}),
+      ...(normalizedBinding
+        ? {binding: normalizedBinding}
+        : createDefaultNodeModel(kind, id, name, position).binding
+          ? {binding: createDefaultNodeModel(kind, id, name, position).binding}
+          : {}),
     }
   })
 
@@ -1182,6 +1199,7 @@ export function serializeVisualDocumentToDraftContent(
         ...synced,
         service: {
           ...synced.service,
+          effectMode: normalizeServiceEffectMode(synced.service.effectMode),
           inputSchemaSha256: canonicalSchemaSha256(synced.inputSchema),
           outputSchemaSha256: canonicalSchemaSha256(synced.outputSchema),
         },

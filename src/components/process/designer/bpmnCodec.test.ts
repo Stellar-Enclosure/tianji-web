@@ -73,4 +73,40 @@ describe('bpmnCodec', () => {
     })
     expect(schemaToFieldRows(reparsed.inputSchema)).toHaveLength(2)
   })
+
+  it('uses WorkerEffectSafetyEnum effectMode values for SERVICE nodes and normalizes legacy values', () => {
+    const base = createMinimalVisualDocument('svc_flow', '服务调用流程')
+    const svc = createDefaultNodeModel('SERVICE', 'svc_1', '服务节点', {x: 320, y: 180})
+    expect(svc.binding?.service?.effectMode).toBe('EXTERNAL_IDEMPOTENT')
+
+    const content = serializeVisualDocumentToDraftContent(
+      {
+        ...base,
+        nodes: [
+          {id: 'start', name: '开始', kind: 'START', position: {x: 80, y: 180}},
+          svc,
+          {id: 'end', name: '结束', kind: 'END', position: {x: 560, y: 180}},
+        ],
+        edges: [
+          {id: 'f1', name: '', source: 'start', target: 'svc_1'},
+          {id: 'f2', name: '', source: 'svc_1', target: 'end'},
+        ],
+      },
+      {
+        models: null,
+        inputSchemaSource: null,
+        outputSchemaSource: null,
+        nodeBindingsSource: null,
+        eventRoutesSource: null,
+      },
+      0,
+    )
+
+    const legacyContent = {
+      ...content,
+      nodeBindingsSource: content.nodeBindingsSource!.replace('EXTERNAL_IDEMPOTENT', 'IDEMPOTENT_WRITE'),
+    }
+    const parsed = parseDraftToVisualDocument(legacyContent, 0, 'svc_flow', '服务调用流程')
+    expect(parsed.nodes.find(n => n.id === 'svc_1')?.binding?.service?.effectMode).toBe('EXTERNAL_IDEMPOTENT')
+  })
 })
