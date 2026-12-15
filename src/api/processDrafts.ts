@@ -99,14 +99,16 @@ export type PreparedDraftSave = Readonly<{
   serializedBody: string
 }>
 export type ListProcessDraftsQuery = Readonly<{limit?: number}> & (
-  | Readonly<{definitionKey?: string; state?: DraftState; cursor?: string; creationCommandId?: never}>
-  | Readonly<{creationCommandId: string; definitionKey?: never; state?: never; cursor?: never}>
+  | Readonly<{definitionKey?: string; groupCode?: string; typeCode?: string; state?: DraftState; cursor?: string; creationCommandId?: never}>
+  | Readonly<{creationCommandId: string; definitionKey?: never; groupCode?: never; typeCode?: never; state?: never; cursor?: never}>
 )
 
 const BASE = '/api/tianji/v2'
 const DRAFTS = `${BASE}/process-drafts`
 const LOGICAL_ID = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}(?![\s\S])/
 const DEFINITION_KEY = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}(?![\s\S])/
+const GROUP_CODE = /^pg-[A-Za-z0-9_.-]{1,125}(?![\s\S])/
+const TYPE_CODE = /^pt-[A-Za-z0-9_.-]{1,125}(?![\s\S])/
 const COMMAND_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?![\s\S])/
 const SHA256 = /^[0-9a-f]{64}(?![\s\S])/
 const CURSOR = /^[A-Za-z0-9_-]{1,2048}(?![\s\S])/
@@ -120,7 +122,7 @@ const utf8 = new TextEncoder()
 
 const REVISION_FIELDS = ['draftId', 'expectedRevision', 'expectedContentSha256']
 const MUTATION_FIELDS = ['commandId', 'expectedRevision']
-const LIST_FIELDS = ['definitionKey', 'state', 'cursor', 'limit', 'creationCommandId']
+const LIST_FIELDS = ['definitionKey', 'groupCode', 'typeCode', 'state', 'cursor', 'limit', 'creationCommandId']
 const SUMMARY_FIELDS = ['draftId', 'definitionKey', 'title', 'baseReleaseVersion', 'state', 'revision', 'contentSha256',
   'publishedReleaseVersion', 'createdAt', 'updatedAt', 'availableActions']
 const DETAIL_FIELDS = [...SUMMARY_FIELDS, 'baseSourceManifestSha256', 'content', 'lastCommandId', 'publication', 'commandReceipt']
@@ -360,10 +362,11 @@ function checkMutation(value: DiscardProcessDraftCommand) {
 
 function listParameters(query: ListProcessDraftsQuery): URLSearchParams {
   if (!exactObject(query, [], LIST_FIELDS)) return invalidRequest()
-  const {definitionKey, state, limit, cursor, creationCommandId} = query
+  const {definitionKey, groupCode, typeCode, state, limit, cursor, creationCommandId} = query
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) return invalidRequest()
   if (creationCommandId !== undefined) {
-    if (!matches(creationCommandId, COMMAND_ID) || definitionKey !== undefined || state !== undefined || cursor !== undefined) {
+    if (!matches(creationCommandId, COMMAND_ID) || definitionKey !== undefined
+        || groupCode !== undefined || typeCode !== undefined || state !== undefined || cursor !== undefined) {
       return invalidRequest()
     }
     const params = new URLSearchParams({creationCommandId})
@@ -371,9 +374,13 @@ function listParameters(query: ListProcessDraftsQuery): URLSearchParams {
     return params
   }
   if ((definitionKey !== undefined && !matches(definitionKey, DEFINITION_KEY))
+      || (groupCode !== undefined && !matches(groupCode, GROUP_CODE))
+      || (typeCode !== undefined && !matches(typeCode, TYPE_CODE))
       || (state !== undefined && !enumValue(state, STATES)) || (cursor !== undefined && !matches(cursor, CURSOR))) return invalidRequest()
   const params = new URLSearchParams()
   if (definitionKey !== undefined) params.set('definitionKey', definitionKey)
+  if (groupCode !== undefined) params.set('groupCode', groupCode)
+  if (typeCode !== undefined) params.set('typeCode', typeCode)
   params.set('state', state ?? 'EDITING')
   params.set('limit', String(limit ?? 20))
   if (cursor !== undefined) params.set('cursor', cursor)

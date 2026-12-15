@@ -1,0 +1,76 @@
+import {describe, expect, it} from 'vitest'
+import {
+  BPMN_NS,
+  BPMNDI_NS,
+  createDefaultNodeModel,
+  createMinimalVisualDocument,
+  fieldRowsToSchema,
+  parseDraftToVisualDocument,
+  schemaToFieldRows,
+  serializeVisualDocumentToDraftContent,
+} from './bpmnCodec'
+
+describe('bpmnCodec', () => {
+  it('round-trips BPMN 2.0 nodes, XOR conditions, BPMNDI coordinates, and typed nodeBindings', () => {
+    const base = createMinimalVisualDocument('expense_approval', '费用报销审批')
+    const human = createDefaultNodeModel('HUMAN', 'approve_step', '主管审批', {x: 260, y: 140})
+    const xor = createDefaultNodeModel('XOR_GATEWAY', 'xor_check', '审批判断', {x: 500, y: 140})
+    const timer = createDefaultNodeModel('TIMER', 'wait_cooldown', '冷静期等待', {x: 500, y: 300})
+    const endNode = {id: 'end', name: '结束', kind: 'END' as const, position: {x: 760, y: 140}}
+
+    const doc = {
+      ...base,
+      inputSchema: fieldRowsToSchema([
+        {name: 'amount', type: 'integer', required: true, minimum: 1},
+        {name: 'reason', type: 'string', required: true, maxLength: 128},
+      ]),
+      nodes: [
+        {id: 'start', name: '开始', kind: 'START' as const, position: {x: 60, y: 140}},
+        human,
+        {...xor, defaultEdgeId: 'flow_xor_timer'},
+        timer,
+        endNode,
+      ],
+      edges: [
+        {id: 'flow_start_human', name: '', source: 'start', target: 'approve_step'},
+        {id: 'flow_human_xor', name: '', source: 'approve_step', target: 'xor_check'},
+        {
+          id: 'flow_xor_end',
+          name: '同意',
+          source: 'xor_check',
+          target: 'end',
+          condition: {op: 'EQ' as const, args: [{path: 'approved'}, {literal: true}]},
+        },
+        {id: 'flow_xor_timer', name: '默认分支', source: 'xor_check', target: 'wait_cooldown'},
+        {id: 'flow_timer_end', name: '', source: 'wait_cooldown', target: 'end'},
+      ],
+    }
+
+    const content = serializeVisualDocumentToDraftContent(doc, {
+      models: null,
+      inputSchemaSource: null,
+      outputSchemaSource: null,
+      nodeBindingsSource: null,
+      eventRoutesSource: null,
+    }, 0)
+
+    expect(content.models).toHaveLength(1)
+    const xml = content.models![0].xml
+    expect(xml).toContain(`xmlns="${BPMN_NS}"`)
+    expect(xml).toContain(`xmlns:bpmndi="${BPMNDI_NS}"`)
+    expect(xml).toContain('default="flow_xor_timer"')
+    expect(xml).toContain('<conditionExpression>{&quot;op&quot;:&quot;EQ&quot;')
+    expect(xml).toContain('<timeDuration>PT30S</timeDuration>')
+
+    const reparsed = parseDraftToVisualDocument(content, 0, 'expense_approval', '费用报销审批')
+    expect(reparsed.nodes).toHaveLength(5)
+    expect(reparsed.nodes.find(n => n.id === 'approve_step')?.position).toEqual({x: 260, y: 140})
+    expect(reparsed.nodes.find(n => n.id === 'approve_step')?.kind).toBe('HUMAN')
+    expect(reparsed.nodes.find(n => n.id === 'wait_cooldown')?.timerDuration).toBe('PT30S')
+    expect(reparsed.edges.find(e => e.id === 'flow_xor_end')?.condition).toEqual({
+      op: 'EQ',
+      args: [{path: 'approved'}, {literal: true}],
+    })
+    expect(schemaToFieldRows(reparsed.inputSchema)).toHaveLength(2)
+  })
+})

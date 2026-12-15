@@ -3,16 +3,28 @@ import {
   useEmbeddedWorkbench,
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Checkbox, Descriptions, Divider, Empty, Input, Modal, Select, Space, Spin, Tag, Typography} from 'antd'
+import {EditOutlined, PlusOutlined} from '@ant-design/icons'
+import {Alert, Button, Checkbox, Descriptions, Divider, Empty, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography} from 'antd'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useBlocker, useBeforeUnload, useNavigate, useParams} from 'react-router-dom'
 import {prepareDraftSave, processDraftsApi, type DraftCommandReceiptDTO, type DraftContentVO,
   type DraftValidationResultDTO, type PreparedDraftSave,
   type ProcessDraftDTO, type PublishProcessDraftCommand, type SaveProcessDraftCommand} from '../api/processDrafts'
+import {
+  processTaxonomyApi,
+  resolveDefinitionClassification,
+  type ProcessGroupDTO,
+  type ProcessTaxonomyTreeDTO,
+  type ProcessTypeDTO,
+} from '../api/processTaxonomy'
 import {isCanonicalTenant} from '../api/client'
 import {isProcessReleaseVersion} from '../api/processReleases'
 import {ProcessGraph} from '../components/process/ProcessGraph'
 import {ProcessGraphList} from '../components/process/ProcessGraphList'
+import {buildFallbackGroups, ProcessTaxonomyModals} from '../components/process/ProcessTaxonomyPanel'
+import {DmnDecisionTableEditor} from '../components/process/designer/DmnDecisionTableEditor'
+import {createDefaultDmnModel, serializeDmnXml} from '../components/process/designer/dmnCodec'
+import {canParseDraftVisually, ProcessVisualDesigner} from '../components/process/designer/ProcessVisualDesigner'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
 import {ProcessActivationPanel} from './ProcessActivationPanel'
@@ -216,6 +228,11 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
   const [discardConfirmation, setDiscardConfirmation] = useState<Readonly<{
     expectedRevision: number; expectedContentSha256: string
   }> | undefined>(undefined)
+  const [designTab, setDesignTab] = useState<'visual' | 'dmn' | 'source'>('visual')
+  const [taxonomyTree, setTaxonomyTree] = useState<ProcessTaxonomyTreeDTO>()
+  const [groupModal, setGroupModal] = useState<Readonly<{mode: 'create'} | {mode: 'edit'; group: ProcessGroupDTO}> | null>(null)
+  const [typeModal, setTypeModal] = useState<Readonly<{mode: 'create'; group: ProcessGroupDTO} | {mode: 'edit'; group: ProcessGroupDTO; item: ProcessTypeDTO}> | null>(null)
+  const [bindModal, setBindModal] = useState<Readonly<{definitionKey: string; groupCode: string; typeCode: string}> | null>(null)
   const preparing = useRef(false)
 
   const currentDraft = editorState.phase === 'loaded' ? editorState.draft : undefined
@@ -282,6 +299,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
   const applyCurrentDraft = useCallback((draft: ProcessDraftDTO) => {
     setDraft(draft)
     setBuffer(toBuffer(draft))
+    setDesignTab(canParseDraftVisually(draft.content, draft.definitionKey, draft.title) ? 'visual' : 'source')
     bufferGeneration.current += 1
     setValidation(undefined)
   }, [setDraft])
@@ -363,6 +381,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
         if (!active || !isCurrent(controller, serial)) return
         setDraft(draft)
         setBuffer(toBuffer(draft))
+        setDesignTab(canParseDraftVisually(draft.content, draft.definitionKey, draft.title) ? 'visual' : 'source')
         bufferGeneration.current += 1
         if (savedPointer) {
           if (confirmRecoveredOperation(draft, savedPointer)) return
@@ -382,6 +401,28 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
     })
     return () => { active = false }
   }, [confirmRecoveredOperation, draftId, isCurrent, issuer, setDraft, subject, tenantId])
+
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    void processTaxonomyApi.tree(tenantId, controller.signal).then(result => {
+      if (active && isCurrent()) setTaxonomyTree(result)
+    }).catch(() => {
+      // Fallback classification display when taxonomy endpoint is unreachable or unmocked.
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [isCurrent, tenantId])
+
+  const reloadTaxonomy = useCallback(() => {
+    void processTaxonomyApi.tree(tenantId).then(result => {
+      if (isCurrent()) setTaxonomyTree(result)
+    }).catch(() => {})
+  }, [isCurrent, tenantId])
+
+  const availableGroups = useMemo(() => buildFallbackGroups(taxonomyTree), [taxonomyTree])
 
   const writePointer = useCallback((pointer: RecoveryPointer) => {
     try {
@@ -876,6 +917,33 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
 
     {currentDraft && <Descriptions size="small" bordered column={{xs: 1, sm: 2, lg: 3}}>
       <Descriptions.Item label="定义键">{currentDraft.definitionKey}</Descriptions.Item>
+      <Descriptions.Item label="所属分类">
+        {(() => {
+          const resolved = resolveDefinitionClassification(currentDraft.definitionKey, taxonomyTree)
+          return (
+            <Space size={4} wrap>
+              <Tag color={resolved.builtInFallback ? 'default' : 'blue'} style={{margin: 0}}>{resolved.groupName}</Tag>
+              <span>/</span>
+              <Tag color={resolved.builtInFallback ? 'default' : 'geekblue'} style={{margin: 0}}>{resolved.typeName}</Tag>
+              {allows(SAVE_ACTION) && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{padding: 0}}
+                  icon={<EditOutlined />}
+                  onClick={() => setBindModal({
+                    definitionKey: currentDraft.definitionKey,
+                    groupCode: resolved.groupCode,
+                    typeCode: resolved.typeCode,
+                  })}
+                >
+                  修改
+                </Button>
+              )}
+            </Space>
+          )
+        })()}
+      </Descriptions.Item>
       <Descriptions.Item label="当前为已保存修订">{currentDraft.revision}</Descriptions.Item>
       <Descriptions.Item label="内容摘要"><Typography.Text code copyable>{currentDraft.contentSha256}</Typography.Text></Descriptions.Item>
       <Descriptions.Item label="来源发布版本">{currentDraft.baseReleaseVersion ?? '新建草稿'}</Descriptions.Item>
@@ -905,63 +973,158 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
           onChange={event => updateBuffer(current => ({...current, title: event.target.value}))} />
 
         <Divider />
-        <div className="page-heading">
-          <Typography.Title level={3}>流程模型</Typography.Title>
+        <div className="page-heading" style={{alignItems: 'center'}}>
+          <Space wrap align="center">
+            <Typography.Title level={3} style={{marginBottom: 0}}>流程设计器</Typography.Title>
+            <Segmented
+              aria-label="设计器视图切换"
+              value={designTab}
+              options={[
+                {value: 'visual', label: '图形化编排'},
+                {value: 'dmn', label: `DMN 决策表 (${(draftBuffer.content.models ?? []).filter(m => m.type === 'DMN').length})`},
+                {value: 'source', label: '源码视图 (高级)'},
+              ]}
+              onChange={val => setDesignTab(val as 'visual' | 'dmn' | 'source')}
+            />
+          </Space>
           {contentEditable && <Space wrap>
             <Button onClick={fillMinimalTemplate}>填充最小可发布模板</Button>
-            <Button onClick={() => changeContent(source => ({...source, models: [
-              ...(source.models ?? []), {type: 'BPMN', definitionKey: (source.models?.length ?? 0) === 0 ? currentDraft.definitionKey : '', xml: ''},
-            ]}))}>添加 BPMN 模型</Button>
-            <Button onClick={() => changeContent(source => ({...source, models: [
-              ...(source.models ?? []), {type: 'DMN', definitionKey: '', xml: ''},
-            ]}))}>添加 DMN 模型</Button>
+            {designTab === 'dmn' && (
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => changeContent(source => {
+                  const dmnCount = (source.models ?? []).filter(m => m.type === 'DMN').length + 1
+                  const dmnKey = `${currentDraft.definitionKey}_rule_${dmnCount}`
+                  const dmnXml = serializeDmnXml(createDefaultDmnModel(dmnKey, `业务决策表 ${dmnCount}`))
+                  const baseModels = source.models && source.models.length > 0
+                    ? [...source.models]
+                    : [{type: 'BPMN' as const, definitionKey: currentDraft.definitionKey, xml: minimalBpmnXml(currentDraft.definitionKey, draftBuffer.title)}]
+                  return {
+                    ...source,
+                    models: [...baseModels, {type: 'DMN' as const, definitionKey: dmnKey, xml: dmnXml}],
+                    inputSchemaSource: source.inputSchemaSource?.trim() ? source.inputSchemaSource : EMPTY_OBJECT_SCHEMA_SOURCE,
+                    outputSchemaSource: source.outputSchemaSource?.trim() ? source.outputSchemaSource : EMPTY_OBJECT_SCHEMA_SOURCE,
+                    nodeBindingsSource: source.nodeBindingsSource?.trim() ? source.nodeBindingsSource : '[]',
+                    eventRoutesSource: source.eventRoutesSource?.trim() ? source.eventRoutesSource : '[]',
+                  }
+                })}
+              >
+                新建 DMN 决策表
+              </Button>
+            )}
+            {designTab === 'source' && <>
+              <Button onClick={() => changeContent(source => ({...source, models: [
+                ...(source.models ?? []), {type: 'BPMN', definitionKey: (source.models?.length ?? 0) === 0 ? currentDraft.definitionKey : '', xml: ''},
+              ]}))}>添加 BPMN 模型</Button>
+              <Button onClick={() => changeContent(source => ({...source, models: [
+                ...(source.models ?? []), {type: 'DMN', definitionKey: '', xml: ''},
+              ]}))}>添加 DMN 模型</Button>
+            </>}
           </Space>}
         </div>
-        {draftBuffer.content.models === null && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="模型内容尚未设置。选择 BPMN 或 DMN 可创建模型草稿。" />}
-        {draftBuffer.content.models?.map((model, index) => <section key={`${index}-${model.type}`} className="surface-card">
-          <div className="page-heading">
-            <Typography.Title level={4}>{model.type} 模型 {index + 1}</Typography.Title>
-            {contentEditable && <Button danger onClick={() => changeContent(source => ({...source,
-              models: (source.models ?? []).filter((_, row) => row !== index)}))}>移除模型 {index + 1}</Button>}
-          </div>
-          <label htmlFor={`model-type-${index}`}>模型类型</label>
-          <Select id={`model-type-${index}`} aria-label={`模型类型 ${index + 1}`} value={model.type}
-            disabled={!contentEditable} options={[{value: 'BPMN', label: 'BPMN'}, {value: 'DMN', label: 'DMN'}]}
-            onChange={type => changeContent(source => ({...source,
-              models: (source.models ?? []).map((row, position) => position === index ? {...row, type} : row)}))} />
-          <label htmlFor={`model-key-${index}`}>模型定义键 {index + 1}</label>
-          <Input id={`model-key-${index}`} aria-label={`模型定义键 ${index + 1}`} value={model.definitionKey} maxLength={128}
-            disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
-              models: (source.models ?? []).map((row, position) => position === index
-                ? {...row, definitionKey: event.target.value} : row)}))} />
-          <label htmlFor={`model-source-${index}`}>{model.type} 模型 {index + 1} XML</label>
-          <Input.TextArea id={`model-source-${index}`} aria-label={`${model.type} 模型 ${index + 1} XML`}
-            className="process-editor-source" rows={14} spellCheck={false} value={model.xml}
-            disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
-              models: (source.models ?? []).map((row, position) => position === index
-                ? {...row, xml: event.target.value} : row)}))} />
-        </section>)}
 
-        <Divider />
-        <Typography.Title level={3}>输入、输出与节点配置</Typography.Title>
-        <Typography.Text type="secondary">
-          暂存草稿时可保留未设置状态；执行“校验已保存修订”与“发布已保存修订”前，四项均需填写有效 JSON（无额外字段时可点击上方“填充最小可发布模板”）。
-        </Typography.Text>
-        {contentFields.map(([field, label]) => {
-          const value = draftBuffer.content[field]
-          return <section key={field} className="page-stack">
-            <label htmlFor={`draft-source-${field}`}>{label}</label>
-            <Checkbox checked={value === null} disabled={!contentEditable}
-              onChange={event => {
-                const checked = event.target.checked
-                changeContent(source => ({...source, [field]: checked ? null : ''}))
-              }}>不设置{label}</Checkbox>
-            <Input.TextArea id={`draft-source-${field}`} className="process-editor-source" rows={7} spellCheck={false}
-              value={value ?? ''} disabled={!contentEditable || value === null}
-              onChange={event => changeContent(source => ({...source, [field]: event.target.value}))} />
-          </section>
-        })}
+        {designTab === 'visual' && (
+          <ProcessVisualDesigner
+            definitionKey={currentDraft.definitionKey}
+            title={draftBuffer.title}
+            content={draftBuffer.content}
+            editable={contentEditable}
+            onChangeContent={nextContent => changeContent(() => nextContent)}
+            onSwitchToSource={() => setDesignTab('source')}
+          />
+        )}
+
+        {designTab === 'dmn' && (
+          <Space orientation="vertical" size="middle" className="full-width">
+            {(draftBuffer.content.models ?? []).filter(m => m.type === 'DMN').length === 0 && (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="当前草稿尚未包含 DMN 决策表。点击右上方“新建 DMN 决策表”即可通过可视化表格配置业务规则。"
+              />
+            )}
+            {(draftBuffer.content.models ?? []).map((model, index) => {
+              if (model.type !== 'DMN') return null
+              return (
+                <div key={`dmn-${index}`}>
+                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+                    <Typography.Text strong>DMN 决策表 #{index + 1}</Typography.Text>
+                    {contentEditable && (
+                      <Button
+                        size="small"
+                        danger
+                        onClick={() => changeContent(source => ({
+                          ...source,
+                          models: (source.models ?? []).filter((_, row) => row !== index),
+                        }))}
+                      >
+                        移除此决策表
+                      </Button>
+                    )}
+                  </div>
+                  <DmnDecisionTableEditor
+                    definitionKey={model.definitionKey}
+                    xml={model.xml}
+                    editable={contentEditable}
+                    onChange={(nextKey, nextXml) => changeContent(source => ({
+                      ...source,
+                      models: (source.models ?? []).map((row, pos) =>
+                        pos === index ? {type: 'DMN', definitionKey: nextKey, xml: nextXml} : row),
+                    }))}
+                  />
+                </div>
+              )
+            })}
+          </Space>
+        )}
+
+        {designTab === 'source' && <>
+          {draftBuffer.content.models === null && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="模型内容尚未设置。选择 BPMN 或 DMN 可创建模型草稿。" />}
+          {draftBuffer.content.models?.map((model, index) => <section key={`${index}-${model.type}`} className="surface-card">
+            <div className="page-heading">
+              <Typography.Title level={4}>{model.type} 模型 {index + 1}</Typography.Title>
+              {contentEditable && <Button danger onClick={() => changeContent(source => ({...source,
+                models: (source.models ?? []).filter((_, row) => row !== index)}))}>移除模型 {index + 1}</Button>}
+            </div>
+            <label htmlFor={`model-type-${index}`}>模型类型</label>
+            <Select id={`model-type-${index}`} aria-label={`模型类型 ${index + 1}`} value={model.type}
+              disabled={!contentEditable} options={[{value: 'BPMN', label: 'BPMN'}, {value: 'DMN', label: 'DMN'}]}
+              onChange={type => changeContent(source => ({...source,
+                models: (source.models ?? []).map((row, position) => position === index ? {...row, type} : row)}))} />
+            <label htmlFor={`model-key-${index}`}>模型定义键 {index + 1}</label>
+            <Input id={`model-key-${index}`} aria-label={`模型定义键 ${index + 1}`} value={model.definitionKey} maxLength={128}
+              disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
+                models: (source.models ?? []).map((row, position) => position === index
+                  ? {...row, definitionKey: event.target.value} : row)}))} />
+            <label htmlFor={`model-source-${index}`}>{model.type} 模型 {index + 1} XML</label>
+            <Input.TextArea id={`model-source-${index}`} aria-label={`${model.type} 模型 ${index + 1} XML`}
+              className="process-editor-source" rows={14} spellCheck={false} value={model.xml}
+              disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
+                models: (source.models ?? []).map((row, position) => position === index
+                  ? {...row, xml: event.target.value} : row)}))} />
+          </section>)}
+
+          <Divider />
+          <Typography.Title level={3}>输入、输出与节点配置</Typography.Title>
+          <Typography.Text type="secondary">
+            暂存草稿时可保留未设置状态；执行“校验已保存修订”与“发布已保存修订”前，四项均需填写有效 JSON（无额外字段时可点击上方“初始化最小可发布画布”）。
+          </Typography.Text>
+          {contentFields.map(([field, label]) => {
+            const value = draftBuffer.content[field]
+            return <section key={field} className="page-stack">
+              <label htmlFor={`draft-source-${field}`}>{label}</label>
+              <Checkbox checked={value === null} disabled={!contentEditable}
+                onChange={event => {
+                  const checked = event.target.checked
+                  changeContent(source => ({...source, [field]: checked ? null : ''}))
+                }}>不设置{label}</Checkbox>
+              <Input.TextArea id={`draft-source-${field}`} className="process-editor-source" rows={7} spellCheck={false}
+                value={value ?? ''} disabled={!contentEditable || value === null}
+                onChange={event => changeContent(source => ({...source, [field]: event.target.value}))} />
+            </section>
+          })}
+        </>}
       </section>
 
       {validation && <section className="page-stack" aria-labelledby="draft-validation-title">
@@ -1034,6 +1197,25 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       onCancel={() => blocker.reset?.()} onOk={() => blocker.proceed?.()}>
       <Typography.Paragraph>此草稿存在未暂存修改或结果待确认。离开后，未暂存正文不会保存在浏览器中。</Typography.Paragraph>
     </Modal>
+
+    {(groupModal !== null || typeModal !== null || bindModal !== null) && (
+      <ProcessTaxonomyModals
+        tenant={tenantId}
+        canManage={allows(SAVE_ACTION)}
+        groups={availableGroups}
+        groupModal={groupModal}
+        onCloseGroupModal={() => setGroupModal(null)}
+        onGroupSaved={reloadTaxonomy}
+        typeModal={typeModal}
+        onCloseTypeModal={() => setTypeModal(null)}
+        onTypeSaved={reloadTaxonomy}
+        bindModal={bindModal}
+        onCloseBindModal={() => setBindModal(null)}
+        onClassificationBound={reloadTaxonomy}
+        onOpenQuickGroup={() => setGroupModal({mode: 'create'})}
+        onOpenQuickType={group => setTypeModal({mode: 'create', group})}
+      />
+    )}
   </section>
 }
 

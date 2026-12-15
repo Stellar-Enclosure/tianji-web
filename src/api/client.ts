@@ -29,7 +29,7 @@ const agentRoutes = new Set([
 const processRoutes = new Set([
   'v1/cases', 'v1/process-instances', 'v1/process-instance-correlations', 'v1/process-start-receipts',
   'v1/process-releases', 'v2/process-instances', 'v2/process-definitions', 'v2/process-drafts',
-  'v2/process-model-validations', 'v2/process-releases', 'v2/process-event-receipts',
+  'v2/process-groups', 'v2/process-model-validations', 'v2/process-releases', 'v2/process-event-receipts',
 ])
 
 function apiResource(path: string): TianjiResource {

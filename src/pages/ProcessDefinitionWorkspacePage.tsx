@@ -1,4 +1,4 @@
-import {PlusOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
+import {EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
 import {Alert, Button, Input, Select, Space, Tag, Typography} from 'antd'
 import {
   ApiError,
@@ -17,6 +17,21 @@ import {isProcessReleaseVersion} from '../api/processReleases'
 import {processAutomationApi, parseStartOverridesJson, parseStartVariablesJson,
   type AutomationInstanceDTO, type AutomationStartCommand} from '../api/processAutomation'
 import {processStartReceiptsApi} from '../api/processStartReceipts'
+import {
+  DEFAULT_GROUP_CODE,
+  DEFAULT_TYPE_CODE,
+  processTaxonomyApi,
+  resolveDefinitionClassification,
+  type ProcessGroupDTO,
+  type ProcessTaxonomyTreeDTO,
+  type ProcessTypeDTO,
+} from '../api/processTaxonomy'
+import {
+  buildFallbackGroups,
+  ProcessTaxonomyModals,
+  ProcessTaxonomySidebar,
+  type SelectedTaxonomyFilter,
+} from '../components/process/ProcessTaxonomyPanel'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
 
@@ -100,6 +115,17 @@ function decodeCopyFrom(value: unknown): CopyFromRelease | null {
   return {definitionKey: value.definitionKey, releaseVersion: value.releaseVersion}
 }
 
+function decodeInitialTaxonomy(value: unknown): SelectedTaxonomyFilter {
+  if (!isRecord(value)) return {}
+  const groupCode = typeof value.groupCode === 'string' && /^pg-[A-Za-z0-9_.-]{1,125}$/.test(value.groupCode)
+    ? value.groupCode
+    : undefined
+  const typeCode = groupCode && typeof value.typeCode === 'string' && /^pt-[A-Za-z0-9_.-]{1,125}$/.test(value.typeCode)
+    ? value.typeCode
+    : undefined
+  return {groupCode, typeCode}
+}
+
 function isDefiniteStartRejection(failure: unknown): failure is ApiError {
   return failure instanceof ApiError && START_REJECTIONS[failure.status]?.includes(failure.code) === true
 }
@@ -155,6 +181,8 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const isWorkspace = location.pathname === '/process-definitions' || isNew
   const copyFrom = canCopy && isNew && isRecord(location.state)
     ? decodeCopyFrom(location.state.copyFrom) : null
+  const initialTaxonomy = isNew && isRecord(location.state)
+    ? decodeInitialTaxonomy(location.state.selectedTaxonomy) : {}
   const [fingerprint, setFingerprint] = useState<string>()
   const [storageReady, setStorageReady] = useState(false)
   const [storageError, setStorageError] = useState(false)
@@ -179,7 +207,16 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const [startFormError, setStartFormError] = useState<string>()
   const copyStateCaptured = useRef(false)
   const [formError, setFormError] = useState<string>()
-  const [filters, setFilters] = useState<{definitionKey?: string; state: DraftState}>({state: 'EDITING'})
+  const [filters, setFilters] = useState<{definitionKey?: string; groupCode?: string; typeCode?: string; state: DraftState}>({state: 'EDITING'})
+  const [taxonomyTree, setTaxonomyTree] = useState<ProcessTaxonomyTreeDTO>()
+  const [taxonomyLoaded, setTaxonomyLoaded] = useState(false)
+  const [selectedTaxonomy, setSelectedTaxonomy] = useState<SelectedTaxonomyFilter>(() => initialTaxonomy)
+  const [newGroupCode, setNewGroupCode] = useState(() => initialTaxonomy.groupCode ?? DEFAULT_GROUP_CODE)
+  const [newTypeCode, setNewTypeCode] = useState(() => initialTaxonomy.typeCode ?? DEFAULT_TYPE_CODE)
+  const [userTouchedClassification, setUserTouchedClassification] = useState(false)
+  const [groupModal, setGroupModal] = useState<Readonly<{mode: 'create'} | {mode: 'edit'; group: ProcessGroupDTO}> | null>(null)
+  const [typeModal, setTypeModal] = useState<Readonly<{mode: 'create'; group: ProcessGroupDTO} | {mode: 'edit'; group: ProcessGroupDTO; item: ProcessTypeDTO}> | null>(null)
+  const [bindModal, setBindModal] = useState<Readonly<{definitionKey: string; groupCode: string; typeCode: string}> | null>(null)
   const [filterError, setFilterError] = useState<string>()
   const [filterDefinition, setFilterDefinition] = useState('')
   const [filterState, setFilterState] = useState<DraftState>('EDITING')
@@ -190,6 +227,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const [loading, setLoading] = useState(true)
   const alive = useRef(false)
   const listController = useRef<AbortController | null>(null)
+  const taxonomyController = useRef<AbortController | null>(null)
   const recoveryController = useRef<AbortController | null>(null)
   const createController = useRef<AbortController | null>(null)
   const startController = useRef<AbortController | null>(null)
@@ -205,6 +243,62 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     copyStateCaptured.current = true
     navigate(location.pathname, {replace: true, state: null})
   }, [copyFrom, location.pathname, navigate])
+
+  const reloadTaxonomy = useCallback(() => {
+    if (!canView) return
+    const controller = new AbortController()
+    taxonomyController.current?.abort()
+    taxonomyController.current = controller
+    void processTaxonomyApi.tree(tenant, controller.signal).then(result => {
+      if (isCurrent() && !controller.signal.aborted) {
+        setTaxonomyTree(result)
+        setTaxonomyLoaded(true)
+      }
+    }).catch(() => {
+      // Keep built-in fallback group/type selectable when taxonomy service is unreachable or unmocked.
+    }).finally(() => {
+      if (taxonomyController.current === controller) taxonomyController.current = null
+    })
+  }, [canView, isCurrent, tenant])
+
+  useEffect(() => {
+    reloadTaxonomy()
+    return () => {
+      taxonomyController.current?.abort()
+      taxonomyController.current = null
+    }
+  }, [reloadTaxonomy])
+
+  const availableGroups = useMemo(() => buildFallbackGroups(taxonomyTree), [taxonomyTree])
+  const effectiveNewGroupCode = useMemo(() => {
+    if (!userTouchedClassification) {
+      const existing = definitionInput && taxonomyTree?.definitions.find(item => item.definitionKey === definitionInput)
+      if (existing) return existing.groupCode
+      if (selectedTaxonomy.groupCode && availableGroups.some(g => g.groupCode === selectedTaxonomy.groupCode)) {
+        return selectedTaxonomy.groupCode
+      }
+    }
+    return newGroupCode
+  }, [availableGroups, definitionInput, newGroupCode, selectedTaxonomy.groupCode, taxonomyTree, userTouchedClassification])
+
+  const selectedNewGroup = useMemo(
+    () => availableGroups.find(item => item.groupCode === effectiveNewGroupCode),
+    [availableGroups, effectiveNewGroupCode],
+  )
+
+  const effectiveNewTypeCode = useMemo(() => {
+    if (!userTouchedClassification) {
+      const existing = definitionInput && taxonomyTree?.definitions.find(item => item.definitionKey === definitionInput)
+      if (existing) return existing.typeCode
+      if (selectedTaxonomy.groupCode && selectedNewGroup?.groupCode === selectedTaxonomy.groupCode) {
+        const preferredType = selectedTaxonomy.typeCode
+          ? selectedNewGroup.types.find(item => item.typeCode === selectedTaxonomy.typeCode)
+          : (selectedNewGroup.types.find(item => item.enabled) ?? selectedNewGroup.types[0])
+        return preferredType?.typeCode ?? ''
+      }
+    }
+    return newTypeCode
+  }, [definitionInput, newTypeCode, selectedNewGroup, selectedTaxonomy.groupCode, selectedTaxonomy.typeCode, taxonomyTree, userTouchedClassification])
   const canStart = canView && startEnabled
   const {embedded, activeTabKey} = useEmbeddedWorkbench()
   useWorkbenchLeaveGuard(activeTabKey ?? 'tianji:process-definitions', {
@@ -222,10 +316,12 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       alive.current = false
       sequence.current += 1
       listController.current?.abort()
+      taxonomyController.current?.abort()
       recoveryController.current?.abort()
       createController.current?.abort()
       startController.current?.abort()
       listController.current = null
+      taxonomyController.current = null
       recoveryController.current = null
       createController.current = null
       startController.current = null
@@ -514,6 +610,8 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     listController.current = request
     const query: ListProcessDraftsQuery = {
       ...(filters.definitionKey ? {definitionKey: filters.definitionKey} : {}),
+      ...(filters.groupCode ? {groupCode: filters.groupCode} : {}),
+      ...(filters.typeCode ? {typeCode: filters.typeCode} : {}),
       state: filters.state,
       limit: 20,
       ...(pageCursor ? {cursor: pageCursor} : {}),
@@ -557,10 +655,29 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       setFormError('请填写有效的流程定义标识、草稿标题和精确发布版本。')
       return
     }
+    if (!effectiveNewGroupCode || !effectiveNewTypeCode) {
+      setFormError('请选择有效的所属分组和流程类型。')
+      return
+    }
     setFormError(undefined)
+    const commandUuid = globalThis.crypto.randomUUID()
+    if (taxonomyLoaded) {
+      try {
+        await processTaxonomyApi.bindClassification(tenant, definitionKey, {
+          groupCode: effectiveNewGroupCode,
+          typeCode: effectiveNewTypeCode,
+          commandId: `bind-${commandUuid}`,
+        })
+        if (!isCurrent()) return
+      } catch {
+        if (!isCurrent()) return
+        setFormError('绑定流程分组与类型失败，请确认所选分组和类型处于启用状态后重试。')
+        return
+      }
+    }
     const intent: CreateIntent = {
       version: 1, operation: 'CREATE', actorFingerprint: fingerprint, tenantId: tenant, definitionKey, title: capturedTitle,
-      baseReleaseVersion: copy ? sourceVersion : null, commandId: globalThis.crypto.randomUUID(),
+      baseReleaseVersion: copy ? sourceVersion : null, commandId: commandUuid,
     }
     try {
       sessionStorage.setItem(RECOVERY_KEY, JSON.stringify(intent))
@@ -610,7 +727,12 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       return
     }
     setFilterError(undefined)
-    setFilters({definitionKey: filterDefinition || undefined, state: filterState})
+    setFilters({
+      definitionKey: filterDefinition || undefined,
+      groupCode: selectedTaxonomy.groupCode,
+      typeCode: selectedTaxonomy.typeCode,
+      state: filterState,
+    })
     setPreviousCursors([])
     setPageCursor(undefined)
     setDraftPage(undefined)
@@ -622,6 +744,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     setFilterError(undefined)
     setFilterDefinition('')
     setFilterState('EDITING')
+    setSelectedTaxonomy({})
     setFilters({state: 'EDITING'})
     setPreviousCursors([])
     setPageCursor(undefined)
@@ -630,7 +753,23 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     setListFailure(false)
   }
 
+  const selectTaxonomyNode = (next: SelectedTaxonomyFilter) => {
+    setSelectedTaxonomy(next)
+    setFilters(current => ({
+      definitionKey: current.definitionKey,
+      groupCode: next.groupCode,
+      typeCode: next.typeCode,
+      state: current.state,
+    }))
+    setPreviousCursors([])
+    setPageCursor(undefined)
+    setDraftPage(undefined)
+    setLoading(true)
+    setListFailure(false)
+  }
+
   const refreshDrafts = () => {
+    reloadTaxonomy()
     setDraftPage(undefined)
     setPageCursor(undefined)
     setPreviousCursors([])
@@ -669,7 +808,27 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>{draft.title}</Link>
       ),
     },
-    {title: '定义标识', dataIndex: 'definitionKey', fieldType: 'text', code: true, width: 180},
+    {title: '定义标识', dataIndex: 'definitionKey', fieldType: 'text', code: true, width: 170},
+    {
+      title: '所属分组',
+      key: 'groupName',
+      fieldType: 'text',
+      width: 130,
+      render: (_, draft) => {
+        const resolved = resolveDefinitionClassification(draft.definitionKey, taxonomyTree)
+        return <Tag color={resolved.builtInFallback ? 'default' : 'blue'} style={{margin: 0}}>{resolved.groupName}</Tag>
+      },
+    },
+    {
+      title: '流程类型',
+      key: 'typeName',
+      fieldType: 'text',
+      width: 140,
+      render: (_, draft) => {
+        const resolved = resolveDefinitionClassification(draft.definitionKey, taxonomyTree)
+        return <Tag color={resolved.builtInFallback ? 'default' : 'geekblue'} style={{margin: 0}}>{resolved.typeName}</Tag>
+      },
+    },
     {
       title: '状态',
       dataIndex: 'state',
@@ -701,12 +860,33 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       title: '操作',
       key: 'actions',
       isAction: true,
-      width: 90,
-      render: (_, draft) => (
-        <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>打开</Link>
-      ),
+      width: 140,
+      render: (_, draft) => {
+        const resolved = resolveDefinitionClassification(draft.definitionKey, taxonomyTree)
+        return (
+          <Space size="small">
+            <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>打开</Link>
+            {canCreate && (
+              <Button
+                type="link"
+                size="small"
+                style={{padding: 0}}
+                icon={<EditOutlined aria-hidden="true" />}
+                aria-label={`调整 ${draft.definitionKey} 分类`}
+                onClick={() => setBindModal({
+                  definitionKey: draft.definitionKey,
+                  groupCode: resolved.groupCode,
+                  typeCode: resolved.typeCode,
+                })}
+              >
+                分类
+              </Button>
+            )}
+          </Space>
+        )
+      },
     },
-  ], [])
+  ], [canCreate, taxonomyTree])
 
   if (!canView) return <Alert type="warning" showIcon message="当前身份不能访问草稿工作区。" />
   if (!isWorkspace) return null
@@ -828,7 +1008,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               type="primary"
               icon={<PlusOutlined aria-hidden="true" />}
               aria-label="新建草稿"
-              onClick={() => navigate('/process-definitions/new')}
+              onClick={() => navigate(
+                '/process-definitions/new',
+                selectedTaxonomy.groupCode ? {state: {selectedTaxonomy}} : undefined,
+              )}
             >
               新建草稿
             </Button>
@@ -909,8 +1092,67 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
       {isNew ? recovery ? null : <section aria-labelledby="new-draft-heading">
         <Typography.Title level={3} id="new-draft-heading">新建草稿</Typography.Title>
-        <div className="surface-card">
+        <div className="surface-card" style={{padding: 20, background: '#fff', borderRadius: 8, border: '1px solid #e3e8f1'}}>
           <Space orientation="vertical" size="middle" className="full-width">
+            <div className="taxonomy-select-grid">
+              <div>
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+                  <label htmlFor="draft-group-select">所属分组（必选）</label>
+                  {canCreate && (
+                    <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setGroupModal({mode: 'create'})}>
+                      新建分组
+                    </Button>
+                  )}
+                </div>
+                <Select
+                  id="draft-group-select"
+                  aria-label="所属分组"
+                  className="full-width"
+                  disabled={!!recovery || !canCreate}
+                  value={effectiveNewGroupCode || undefined}
+                  options={availableGroups
+                    .filter(group => group.enabled || group.groupCode === effectiveNewGroupCode)
+                    .map(group => ({value: group.groupCode, label: group.name}))}
+                  onChange={(value: string) => {
+                    setUserTouchedClassification(true)
+                    setNewGroupCode(value)
+                    const nextGroup = availableGroups.find(item => item.groupCode === value)
+                    const firstType = nextGroup?.types.find(item => item.enabled) ?? nextGroup?.types[0]
+                    setNewTypeCode(firstType?.typeCode ?? '')
+                  }}
+                />
+              </div>
+              <div>
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+                  <label htmlFor="draft-type-select">流程类型（必选）</label>
+                  {canCreate && selectedNewGroup && (
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<PlusOutlined />}
+                      onClick={() => setTypeModal({mode: 'create', group: selectedNewGroup})}
+                    >
+                      新建类型
+                    </Button>
+                  )}
+                </div>
+                <Select
+                  id="draft-type-select"
+                  aria-label="流程类型"
+                  className="full-width"
+                  disabled={!!recovery || !canCreate}
+                  value={effectiveNewTypeCode || undefined}
+                  placeholder={selectedNewGroup?.types.length ? '请选择流程类型' : '该分组下暂无类型，请点击右上方新建类型'}
+                  options={(selectedNewGroup?.types ?? [])
+                    .filter(item => item.enabled || item.typeCode === effectiveNewTypeCode)
+                    .map(item => ({value: item.typeCode, label: item.name}))}
+                  onChange={(value: string) => {
+                    setUserTouchedClassification(true)
+                    setNewTypeCode(value)
+                  }}
+                />
+              </div>
+            </div>
             <label htmlFor="draft-definition-key">流程定义标识</label>
             <Input id="draft-definition-key" autoComplete="off" maxLength={128} value={definitionInput}
               onChange={event => setDefinitionInput(event.target.value)} disabled={!!recovery || !canCreate} />
@@ -938,14 +1180,60 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       </section> : (
         <>
           {filterError && <Alert type="error" showIcon style={{flex: '0 0 auto'}} message={filterError} />}
-          {technicalStartPanel ? (
-            <div className="workspace-split-body">
-              <div className="workspace-split-main">{draftListView}</div>
-              <div className="workspace-split-aside">{technicalStartPanel}</div>
-            </div>
-          ) : draftListView}
+          <div className="workspace-split-body">
+            <ProcessTaxonomySidebar
+              tree={taxonomyTree}
+              selected={selectedTaxonomy}
+              canManage={canCreate}
+              onSelect={selectTaxonomyNode}
+              onCreateGroup={() => setGroupModal({mode: 'create'})}
+              onEditGroup={group => setGroupModal({mode: 'edit', group})}
+              onCreateType={group => setTypeModal({mode: 'create', group})}
+              onEditType={(group, item) => setTypeModal({mode: 'edit', group, item})}
+            />
+            <div className="workspace-split-main">{draftListView}</div>
+            {technicalStartPanel && <div className="workspace-split-aside">{technicalStartPanel}</div>}
+          </div>
         </>
       )}
+
+      <ProcessTaxonomyModals
+        tenant={tenant}
+        canManage={canCreate}
+        groups={availableGroups}
+        groupModal={groupModal}
+        onCloseGroupModal={() => setGroupModal(null)}
+        onGroupSaved={savedGroup => {
+          setTaxonomyLoaded(true)
+          reloadTaxonomy()
+          if (isNew) {
+            setUserTouchedClassification(true)
+            setNewGroupCode(savedGroup.groupCode)
+            const firstType = savedGroup.types.find(item => item.enabled) ?? savedGroup.types[0]
+            setNewTypeCode(firstType?.typeCode ?? '')
+          }
+        }}
+        typeModal={typeModal}
+        onCloseTypeModal={() => setTypeModal(null)}
+        onTypeSaved={savedType => {
+          setTaxonomyLoaded(true)
+          reloadTaxonomy()
+          if (isNew) {
+            setUserTouchedClassification(true)
+            setNewGroupCode(savedType.groupCode)
+            setNewTypeCode(savedType.typeCode)
+          }
+        }}
+        bindModal={bindModal}
+        onCloseBindModal={() => setBindModal(null)}
+        onClassificationBound={() => {
+          setTaxonomyLoaded(true)
+          reloadTaxonomy()
+          refreshDrafts()
+        }}
+        onOpenQuickGroup={() => setGroupModal({mode: 'create'})}
+        onOpenQuickType={group => setTypeModal({mode: 'create', group})}
+      />
     </section>
   )
 }

@@ -1,0 +1,1489 @@
+import {CalculatorOutlined, DeleteOutlined, PlusOutlined} from '@ant-design/icons'
+import {
+  Button,
+  Checkbox,
+  Collapse,
+  Divider,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  Typography,
+} from 'antd'
+import type {DraftModelSourceVO} from '../../../api/processDrafts'
+import {
+  computeSchemaSha256,
+  defaultSimpleCondition,
+  EMPTY_OBJECT_SCHEMA,
+  fieldRowsToSchema,
+  schemaToFieldRows,
+  sha256HexUtf8,
+  type ConditionOperator,
+  type ConditionWire,
+  type DesignerEdgeModel,
+  type DesignerNodeModel,
+  type EventRouteWire,
+  type LoopControlWire,
+  type MappingRow,
+  type MergeWire,
+  type MultiInstanceControlWire,
+  type NodeBindingWire,
+  type PolicyActionType,
+  type ProcessSchemaWire,
+  type SchemaFieldRow,
+  type SchemaFieldType,
+  type SubprocessControlWire,
+  type VisualNodeKind,
+  type VisualProcessDocument,
+} from './bpmnCodec'
+
+export const NODE_KIND_LABELS: Record<VisualNodeKind, {label: string; color: string}> = {
+  START: {label: '开始事件', color: 'green'},
+  END: {label: '结束事件', color: 'volcano'},
+  HUMAN: {label: '人工审批任务', color: 'blue'},
+  SERVICE: {label: '服务调用任务', color: 'cyan'},
+  AGENT: {label: 'Agent 智能任务', color: 'purple'},
+  RULE: {label: 'DMN 规则决策', color: 'geekblue'},
+  XOR_GATEWAY: {label: '排他网关 (XOR)', color: 'orange'},
+  AND_SPLIT: {label: '并行分支 (AND)', color: 'gold'},
+  AND_JOIN: {label: '并行汇合 (JOIN)', color: 'gold'},
+  TIMER: {label: '定时等待事件', color: 'lime'},
+  EVENT_WAIT: {label: '消息等待事件', color: 'magenta'},
+  SUBPROCESS: {label: '调用子流程', color: 'default'},
+  LOOP: {label: '循环子流程', color: 'processing'},
+  MULTI_INSTANCE: {label: '多实例子流程', color: 'processing'},
+}
+
+function SchemaFieldsEditor({
+  label,
+  schema,
+  editable,
+  scalarOnly = false,
+  onChange,
+}: {
+  label: string
+  schema: ProcessSchemaWire
+  editable: boolean
+  scalarOnly?: boolean
+  onChange: (next: ProcessSchemaWire) => void
+}) {
+  const rows = schemaToFieldRows(schema)
+  const typeOptions: {value: SchemaFieldType; label: string}[] = scalarOnly
+    ? [
+      {value: 'string', label: 'string'},
+      {value: 'integer', label: 'integer'},
+      {value: 'boolean', label: 'boolean'},
+    ]
+    : [
+      {value: 'string', label: 'string'},
+      {value: 'integer', label: 'integer'},
+      {value: 'boolean', label: 'boolean'},
+      {value: 'array', label: 'array'},
+      {value: 'object', label: 'object'},
+    ]
+
+  const commitRows = (nextRows: SchemaFieldRow[]) => {
+    onChange(fieldRowsToSchema(nextRows, scalarOnly))
+  }
+
+  return (
+    <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+        <Typography.Text strong style={{fontSize: 12}}>{label}</Typography.Text>
+        {editable && (
+          <Button
+            size="small"
+            type="link"
+            icon={<PlusOutlined />}
+            onClick={() => commitRows([
+              ...rows,
+              {name: `field_${rows.length + 1}`, type: 'string', required: true},
+            ])}
+          >
+            添加字段
+          </Button>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <Typography.Text type="secondary" style={{fontSize: 12}}>当前无字段（空对象 Schema）</Typography.Text>
+      ) : (
+        <Space orientation="vertical" size={6} className="full-width">
+          {rows.map((row, idx) => (
+            <div key={idx} style={{display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap'}}>
+              <Input
+                size="small"
+                style={{width: 112}}
+                disabled={!editable}
+                placeholder="字段名"
+                value={row.name}
+                onChange={e => commitRows(rows.map((item, i) => i === idx ? {...item, name: e.target.value} : item))}
+              />
+              <Select
+                size="small"
+                style={{width: 88}}
+                disabled={!editable}
+                value={row.type}
+                options={typeOptions}
+                onChange={(type: SchemaFieldType) => commitRows(rows.map((item, i) => i === idx ? {...item, type} : item))}
+              />
+              <Checkbox
+                disabled={!editable}
+                checked={row.required}
+                onChange={e => commitRows(rows.map((item, i) => i === idx ? {...item, required: e.target.checked} : item))}
+              >
+                <span style={{fontSize: 12}}>必填</span>
+              </Checkbox>
+              {editable && (
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => commitRows(rows.filter((_, i) => i !== idx))}
+                />
+              )}
+            </div>
+          ))}
+        </Space>
+      )}
+    </div>
+  )
+}
+
+function MappingListEditor({
+  label,
+  mappings,
+  editable,
+  sourcePlaceholder = '如 input.amount 或 nodes.step1.output.val',
+  targetPlaceholder = '目标字段',
+  onChange,
+}: {
+  label: string
+  mappings: readonly MappingRow[]
+  editable: boolean
+  sourcePlaceholder?: string
+  targetPlaceholder?: string
+  onChange: (next: MappingRow[]) => void
+}) {
+  return (
+    <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+        <Typography.Text strong style={{fontSize: 12}}>{label}</Typography.Text>
+        {editable && (
+          <Button
+            size="small"
+            type="link"
+            icon={<PlusOutlined />}
+            onClick={() => onChange([...mappings, {target: `field_${mappings.length + 1}`, source: 'input.field'}])}
+          >
+            添加映射
+          </Button>
+        )}
+      </div>
+      {mappings.length === 0 ? (
+        <Typography.Text type="secondary" style={{fontSize: 12}}>暂无字段映射</Typography.Text>
+      ) : (
+        <Space orientation="vertical" size={6} className="full-width">
+          {mappings.map((row, idx) => (
+            <div key={idx} style={{display: 'flex', gap: 4, alignItems: 'center'}}>
+              <Input
+                size="small"
+                style={{width: 105}}
+                disabled={!editable}
+                placeholder={targetPlaceholder}
+                value={row.target}
+                onChange={e => onChange(mappings.map((m, i) => i === idx ? {...m, target: e.target.value} : m))}
+              />
+              <span style={{fontSize: 12, color: '#94a3b8'}}>←</span>
+              <Input
+                size="small"
+                style={{flex: 1}}
+                disabled={!editable}
+                placeholder={sourcePlaceholder}
+                value={row.source}
+                onChange={e => onChange(mappings.map((m, i) => i === idx ? {...m, source: e.target.value} : m))}
+              />
+              {editable && (
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => onChange(mappings.filter((_, i) => i !== idx))}
+                />
+              )}
+            </div>
+          ))}
+        </Space>
+      )}
+    </div>
+  )
+}
+
+type FlatClause = Readonly<{
+  path: string
+  op: ConditionOperator
+  literalType: 'boolean' | 'integer' | 'string'
+  literalText: string
+}>
+
+function parseConditionToClauses(condition: ConditionWire | undefined): {combinator: 'SINGLE' | 'AND' | 'OR'; clauses: FlatClause[]} {
+  const decodeLeaf = (item: ConditionWire | undefined): FlatClause => {
+    if (item && 'op' in item && ['EQ', 'NE', 'GT', 'GE', 'LT', 'LE'].includes(item.op) && item.args.length === 2) {
+      const left = item.args[0]
+      const right = item.args[1]
+      const path = left && 'path' in left ? left.path : 'approved'
+      const rawLit = right && 'literal' in right ? right.literal : true
+      if (typeof rawLit === 'boolean') {
+        return {path, op: item.op as ConditionOperator, literalType: 'boolean', literalText: String(rawLit)}
+      }
+      if (typeof rawLit === 'number') {
+        return {path, op: item.op as ConditionOperator, literalType: 'integer', literalText: String(rawLit)}
+      }
+      return {path, op: item.op as ConditionOperator, literalType: 'string', literalText: String(rawLit ?? '')}
+    }
+    return {path: 'approved', op: 'EQ', literalType: 'boolean', literalText: 'true'}
+  }
+
+  if (condition && 'op' in condition && (condition.op === 'AND' || condition.op === 'OR') && condition.args.length >= 2) {
+    return {
+      combinator: condition.op,
+      clauses: condition.args.map(decodeLeaf),
+    }
+  }
+  return {combinator: 'SINGLE', clauses: [decodeLeaf(condition)]}
+}
+
+function clausesToCondition(combinator: 'SINGLE' | 'AND' | 'OR', clauses: readonly FlatClause[]): ConditionWire {
+  const toLeaf = (clause: FlatClause): ConditionWire => {
+    const literal: unknown = clause.literalType === 'boolean'
+      ? clause.literalText === 'true'
+      : clause.literalType === 'integer'
+        ? (Number.isFinite(Number(clause.literalText)) ? Math.trunc(Number(clause.literalText)) : 0)
+        : clause.literalText
+    return {
+      op: clause.op,
+      args: [{path: clause.path.trim() || 'field'}, {literal}],
+    }
+  }
+  if (combinator === 'SINGLE' || clauses.length < 2) {
+    return toLeaf(clauses[0] ?? {path: 'approved', op: 'EQ', literalType: 'boolean', literalText: 'true'})
+  }
+  return {
+    op: combinator,
+    args: clauses.map(toLeaf),
+  }
+}
+
+function ConditionBuilder({
+  label,
+  condition,
+  editable,
+  onChange,
+}: {
+  label: string
+  condition: ConditionWire | undefined
+  editable: boolean
+  onChange: (next: ConditionWire) => void
+}) {
+  const parsed = parseConditionToClauses(condition ?? defaultSimpleCondition())
+  const opOptions: {value: ConditionOperator; label: string}[] = [
+    {value: 'EQ', label: '等于 (EQ)'},
+    {value: 'NE', label: '不等于 (NE)'},
+    {value: 'GT', label: '大于 (GT)'},
+    {value: 'GE', label: '大于等于 (GE)'},
+    {value: 'LT', label: '小于 (LT)'},
+    {value: 'LE', label: '小于等于 (LE)'},
+  ]
+
+  return (
+    <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+        <Typography.Text strong style={{fontSize: 12}}>{label}</Typography.Text>
+        <Select
+          size="small"
+          disabled={!editable}
+          style={{width: 128}}
+          value={parsed.combinator}
+          options={[
+            {value: 'SINGLE', label: '单条件'},
+            {value: 'AND', label: '全部满足 (AND)'},
+            {value: 'OR', label: '任一满足 (OR)'},
+          ]}
+          onChange={(nextComb: 'SINGLE' | 'AND' | 'OR') => {
+            const ensured = nextComb !== 'SINGLE' && parsed.clauses.length < 2
+              ? [...parsed.clauses, {path: 'amount', op: 'GE' as const, literalType: 'integer' as const, literalText: '1000'}]
+              : parsed.clauses.slice(0, nextComb === 'SINGLE' ? 1 : parsed.clauses.length)
+            onChange(clausesToCondition(nextComb, ensured))
+          }}
+        />
+      </div>
+      <Space orientation="vertical" size={6} className="full-width">
+        {parsed.clauses.map((clause, idx) => (
+          <div key={idx} style={{display: 'flex', flexDirection: 'column', gap: 4, padding: 6, background: '#fff', borderRadius: 4, border: '1px solid #e2e8f0'}}>
+            <div style={{display: 'flex', gap: 4}}>
+              <Input
+                size="small"
+                disabled={!editable}
+                placeholder="字段路径，如 approved"
+                value={clause.path}
+                onChange={e => {
+                  const next = parsed.clauses.map((c, i) => i === idx ? {...c, path: e.target.value} : c)
+                  onChange(clausesToCondition(parsed.combinator, next))
+                }}
+              />
+              <Select
+                size="small"
+                disabled={!editable}
+                style={{width: 124}}
+                value={clause.op}
+                options={opOptions}
+                onChange={(op: ConditionOperator) => {
+                  const next = parsed.clauses.map((c, i) => i === idx ? {...c, op} : c)
+                  onChange(clausesToCondition(parsed.combinator, next))
+                }}
+              />
+            </div>
+            <div style={{display: 'flex', gap: 4, alignItems: 'center'}}>
+              <Select
+                size="small"
+                disabled={!editable}
+                style={{width: 92}}
+                value={clause.literalType}
+                options={[
+                  {value: 'boolean', label: '布尔'},
+                  {value: 'integer', label: '整数'},
+                  {value: 'string', label: '字符串'},
+                ]}
+                onChange={(literalType: 'boolean' | 'integer' | 'string') => {
+                  const literalText = literalType === 'boolean' ? 'true' : literalType === 'integer' ? '0' : ''
+                  const next = parsed.clauses.map((c, i) => i === idx ? {...c, literalType, literalText} : c)
+                  onChange(clausesToCondition(parsed.combinator, next))
+                }}
+              />
+              {clause.literalType === 'boolean' ? (
+                <Select
+                  size="small"
+                  disabled={!editable}
+                  style={{flex: 1}}
+                  value={clause.literalText === 'false' ? 'false' : 'true'}
+                  options={[{value: 'true', label: 'true'}, {value: 'false', label: 'false'}]}
+                  onChange={(literalText: string) => {
+                    const next = parsed.clauses.map((c, i) => i === idx ? {...c, literalText} : c)
+                    onChange(clausesToCondition(parsed.combinator, next))
+                  }}
+                />
+              ) : (
+                <Input
+                  size="small"
+                  disabled={!editable}
+                  style={{flex: 1}}
+                  placeholder="比较值"
+                  value={clause.literalText}
+                  onChange={e => {
+                    const next = parsed.clauses.map((c, i) => i === idx ? {...c, literalText: e.target.value} : c)
+                    onChange(clausesToCondition(parsed.combinator, next))
+                  }}
+                />
+              )}
+              {editable && parsed.combinator !== 'SINGLE' && parsed.clauses.length > 2 && (
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() => onChange(clausesToCondition(parsed.combinator, parsed.clauses.filter((_, i) => i !== idx)))}
+                />
+              )}
+            </div>
+          </div>
+        ))}
+        {editable && parsed.combinator !== 'SINGLE' && (
+          <Button
+            size="small"
+            type="dashed"
+            icon={<PlusOutlined />}
+            onClick={() => onChange(clausesToCondition(parsed.combinator, [
+              ...parsed.clauses,
+              {path: 'field', op: 'EQ', literalType: 'string', literalText: 'OK'},
+            ]))}
+          >
+            添加子条件
+          </Button>
+        )}
+      </Space>
+    </div>
+  )
+}
+
+function MergeRulesEditor({
+  merges,
+  editable,
+  onChange,
+}: {
+  merges: readonly MergeWire[]
+  editable: boolean
+  onChange: (next: MergeWire[]) => void
+}) {
+  return (
+    <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+        <Typography.Text strong style={{fontSize: 12}}>分支结果归并规则 (Merge)</Typography.Text>
+        {editable && (
+          <Button
+            size="small"
+            type="link"
+            icon={<PlusOutlined />}
+            onClick={() => onChange([...merges, {target: `merged_${merges.length + 1}`, sourceNodeIds: ['node_1'], reducer: 'ALL'}])}
+          >
+            添加归并项
+          </Button>
+        )}
+      </div>
+      <Space orientation="vertical" size={6} className="full-width">
+        {merges.map((m, idx) => (
+          <div key={idx} style={{padding: 6, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 4}}>
+            <Space orientation="vertical" size={4} className="full-width">
+              <div style={{display: 'flex', gap: 4}}>
+                <Input
+                  size="small"
+                  disabled={!editable}
+                  placeholder="输出字段 target"
+                  value={m.target}
+                  onChange={e => onChange(merges.map((item, i) => i === idx ? {...item, target: e.target.value} : item))}
+                />
+                <Select
+                  size="small"
+                  disabled={!editable}
+                  style={{width: 136}}
+                  value={m.reducer}
+                  options={[
+                    {value: 'EXCLUSIVE', label: 'EXCLUSIVE'},
+                    {value: 'COLLECT_INDEXED', label: 'COLLECT_INDEXED'},
+                    {value: 'ALL', label: 'ALL (全真)'},
+                    {value: 'ANY', label: 'ANY (任真)'},
+                    {value: 'SUM', label: 'SUM (求和)'},
+                  ]}
+                  onChange={(reducer: MergeWire['reducer']) =>
+                    onChange(merges.map((item, i) => i === idx ? {...item, reducer} : item))}
+                />
+                {editable && merges.length > 1 && (
+                  <Button
+                    size="small"
+                    type="text"
+                    danger
+                    icon={<DeleteOutlined />}
+                    onClick={() => onChange(merges.filter((_, i) => i !== idx))}
+                  />
+                )}
+              </div>
+              <Input
+                size="small"
+                disabled={!editable}
+                placeholder="来源节点 ID（多个用逗号分隔）"
+                value={m.sourceNodeIds.join(',')}
+                onChange={e => {
+                  const ids = e.target.value.split(',').map(s => s.trim()).filter(Boolean)
+                  onChange(merges.map((item, i) => i === idx ? {...item, sourceNodeIds: ids.length ? ids : ['node_1']} : item))
+                }}
+              />
+            </Space>
+          </div>
+        ))}
+      </Space>
+    </div>
+  )
+}
+
+export function ProcessInspectorPanel({
+  document,
+  allModels,
+  selectedNodeId,
+  selectedEdgeId,
+  editable,
+  onChangeDocument,
+  onDeleteNode,
+  onRenameNode,
+  onDeleteEdge,
+}: {
+  document: VisualProcessDocument
+  allModels: readonly DraftModelSourceVO[]
+  selectedNodeId?: string
+  selectedEdgeId?: string
+  editable: boolean
+  onChangeDocument: (next: VisualProcessDocument) => void
+  onDeleteNode: (nodeId: string) => void
+  onRenameNode: (oldId: string, newId: string) => void
+  onDeleteEdge: (edgeId: string) => void
+}) {
+  const selectedNode = selectedNodeId ? document.nodes.find(n => n.id === selectedNodeId) : undefined
+  const selectedEdge = !selectedNode && selectedEdgeId ? document.edges.find(e => e.id === selectedEdgeId) : undefined
+  const dmnModels = allModels.filter(m => m.type === 'DMN' && m.definitionKey.trim())
+  const childBpmnModels = allModels.filter(m => m.type === 'BPMN' && m.definitionKey.trim() && m.definitionKey !== document.definitionKey)
+
+  const updateNode = (nodeId: string, updater: (node: DesignerNodeModel) => DesignerNodeModel) => {
+    onChangeDocument({
+      ...document,
+      nodes: document.nodes.map(n => (n.id === nodeId ? updater(n) : n)),
+    })
+  }
+
+  const updateNodeBinding = (nodeId: string, updater: (binding: NodeBindingWire) => NodeBindingWire) => {
+    updateNode(nodeId, node => (node.binding ? {...node, binding: updater(node.binding)} : node))
+  }
+
+  const updateEdge = (edgeId: string, updater: (edge: DesignerEdgeModel) => DesignerEdgeModel) => {
+    onChangeDocument({
+      ...document,
+      edges: document.edges.map(e => (e.id === edgeId ? updater(e) : e)),
+    })
+  }
+
+  if (selectedNode) {
+    const meta = NODE_KIND_LABELS[selectedNode.kind]
+    const outgoingEdges = document.edges.filter(e => e.source === selectedNode.id)
+    const binding = selectedNode.binding
+
+    return (
+      <div className="visual-designer-inspector" aria-label="节点属性面板">
+        <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7', display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+          <Space size={6}>
+            <Typography.Text strong>节点属性</Typography.Text>
+            <Tag color={meta.color} style={{margin: 0}}>{meta.label}</Tag>
+          </Space>
+          {editable && selectedNode.kind !== 'START' && selectedNode.kind !== 'END' && (
+            <Button
+              size="small"
+              danger
+              type="text"
+              icon={<DeleteOutlined />}
+              aria-label={`删除节点 ${selectedNode.id}`}
+              onClick={() => onDeleteNode(selectedNode.id)}
+            >
+              删除
+            </Button>
+          )}
+        </div>
+
+        <div className="visual-designer-inspector__body">
+          <Space orientation="vertical" size="small" className="full-width">
+            <div>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>节点标识 (ID)</Typography.Text>
+              <Input
+                size="small"
+                aria-label="选中节点标识"
+                disabled={!editable}
+                value={selectedNode.id}
+                onChange={e => onRenameNode(selectedNode.id, e.target.value)}
+              />
+            </div>
+            <div>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>节点显示名称</Typography.Text>
+              <Input
+                size="small"
+                aria-label="选中节点名称"
+                disabled={!editable}
+                value={selectedNode.name}
+                onChange={e => updateNode(selectedNode.id, n => ({...n, name: e.target.value}))}
+              />
+            </div>
+
+            {selectedNode.kind === 'XOR_GATEWAY' && outgoingEdges.length > 1 && (
+              <div>
+                <Typography.Text type="secondary" style={{fontSize: 12}}>默认分支连线 (Default Flow)</Typography.Text>
+                <Select
+                  size="small"
+                  className="full-width"
+                  disabled={!editable}
+                  value={selectedNode.defaultEdgeId ?? outgoingEdges[outgoingEdges.length - 1].id}
+                  options={outgoingEdges.map(e => ({
+                    value: e.id,
+                    label: `${e.name || e.id} → ${e.target}`,
+                  }))}
+                  onChange={(defaultEdgeId: string) =>
+                    updateNode(selectedNode.id, n => ({...n, defaultEdgeId}))}
+                />
+                <Typography.Text type="secondary" style={{fontSize: 11}}>
+                  点击画布上的非默认分支连线可可视化配置分支条件。
+                </Typography.Text>
+              </div>
+            )}
+
+            {selectedNode.kind === 'TIMER' && (
+              <div>
+                <Typography.Text type="secondary" style={{fontSize: 12}}>等待时长 (ISO-8601 Duration，最长 30 天)</Typography.Text>
+                <Space.Compact className="full-width">
+                  <Input
+                    size="small"
+                    aria-label="定时等待时长"
+                    disabled={!editable}
+                    value={selectedNode.timerDuration ?? 'PT30S'}
+                    onChange={e => updateNode(selectedNode.id, n => ({...n, timerDuration: e.target.value}))}
+                  />
+                  <Select
+                    size="small"
+                    disabled={!editable}
+                    style={{width: 110}}
+                    value={selectedNode.timerDuration ?? 'PT30S'}
+                    options={[
+                      {value: 'PT10S', label: '10 秒'},
+                      {value: 'PT30S', label: '30 秒'},
+                      {value: 'PT1M', label: '1 分钟'},
+                      {value: 'PT5M', label: '5 分钟'},
+                      {value: 'PT1H', label: '1 小时'},
+                      {value: 'P1D', label: '1 天'},
+                    ]}
+                    onChange={(dur: string) => updateNode(selectedNode.id, n => ({...n, timerDuration: dur}))}
+                  />
+                </Space.Compact>
+              </div>
+            )}
+
+            {selectedNode.kind === 'EVENT_WAIT' && (
+              <>
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>消息定义标识 (messageRef)</Typography.Text>
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    value={selectedNode.messageRef ?? `msg_${selectedNode.id}`}
+                    onChange={e => updateNode(selectedNode.id, n => ({...n, messageRef: e.target.value}))}
+                  />
+                </div>
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>消息信号名称 (messageName)</Typography.Text>
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    value={selectedNode.messageName ?? `signal_${selectedNode.id}`}
+                    onChange={e => updateNode(selectedNode.id, n => ({...n, messageName: e.target.value}))}
+                  />
+                </div>
+              </>
+            )}
+
+            {selectedNode.kind === 'HUMAN' && binding?.human && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>候选处理人绑定引用 (candidateBindingRef)</Typography.Text>
+                  <Input
+                    size="small"
+                    aria-label="候选处理人绑定引用"
+                    disabled={!editable}
+                    value={binding.human.candidateBindingRef}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      human: {...b.human!, candidateBindingRef: e.target.value},
+                    }))}
+                  />
+                </div>
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>任务到期时长 (dueAfter，需 ≤ 节点总超时)</Typography.Text>
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    value={binding.human.dueAfter}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      human: {...b.human!, dueAfter: e.target.value},
+                    }))}
+                  />
+                </div>
+                <SchemaFieldsEditor
+                  label="人工审批提交表单结构 (仅支持标量)"
+                  schema={binding.human.resultSchema}
+                  editable={editable}
+                  scalarOnly
+                  onChange={resultSchema => updateNodeBinding(selectedNode.id, b => ({
+                    ...b,
+                    outputSchema: resultSchema,
+                    human: {...b.human!, resultSchema},
+                  }))}
+                />
+              </>
+            )}
+
+            {selectedNode.kind === 'SERVICE' && binding?.service && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>Worker 服务能力标识 (capabilityKey)</Typography.Text>
+                  <Input
+                    size="small"
+                    aria-label="服务能力标识"
+                    disabled={!editable}
+                    value={binding.service.capabilityKey}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      service: {...b.service!, capabilityKey: e.target.value},
+                    }))}
+                  />
+                </div>
+                <div style={{display: 'flex', gap: 8}}>
+                  <div style={{width: 96}}>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>能力版本</Typography.Text>
+                    <InputNumber
+                      size="small"
+                      min={1}
+                      className="full-width"
+                      disabled={!editable}
+                      value={binding.service.version}
+                      onChange={v => updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        service: {...b.service!, version: Number(v) || 1},
+                      }))}
+                    />
+                  </div>
+                  <div style={{flex: 1}}>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>副作用安全级别</Typography.Text>
+                    <Select
+                      size="small"
+                      className="full-width"
+                      disabled={!editable}
+                      value={binding.service.effectMode}
+                      options={[
+                        {value: 'READ_ONLY', label: '只读 (READ_ONLY)'},
+                        {value: 'IDEMPOTENT_WRITE', label: '幂等写 (IDEMPOTENT)'},
+                        {value: 'NON_IDEMPOTENT_WRITE', label: '非幂等写'},
+                      ]}
+                      onChange={effectMode => updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        service: {...b.service!, effectMode},
+                      }))}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>输入/输出结构 SHA-256</Typography.Text>
+                    {editable && (
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<CalculatorOutlined />}
+                        onClick={() => {
+                          void Promise.all([
+                            computeSchemaSha256(binding.inputSchema),
+                            computeSchemaSha256(binding.outputSchema),
+                          ]).then(([inSha, outSha]) => {
+                            updateNodeBinding(selectedNode.id, b => ({
+                              ...b,
+                              service: {...b.service!, inputSchemaSha256: inSha, outputSchemaSha256: outSha},
+                            }))
+                          })
+                        }}
+                      >
+                        按当前结构计算
+                      </Button>
+                    )}
+                  </div>
+                  <Input
+                    size="small"
+                    style={{marginBottom: 4}}
+                    disabled={!editable}
+                    placeholder="inputSchemaSha256"
+                    value={binding.service.inputSchemaSha256}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      service: {...b.service!, inputSchemaSha256: e.target.value},
+                    }))}
+                  />
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    placeholder="outputSchemaSha256"
+                    value={binding.service.outputSchemaSha256}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      service: {...b.service!, outputSchemaSha256: e.target.value},
+                    }))}
+                  />
+                </div>
+              </>
+            )}
+
+            {selectedNode.kind === 'AGENT' && binding?.agent && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>Agent 模板标识 (defaultTemplate.key)</Typography.Text>
+                  <Input
+                    size="small"
+                    aria-label="Agent 模板标识"
+                    disabled={!editable}
+                    value={binding.agent.defaultTemplate.key}
+                    onChange={e => {
+                      const nextTpl = {...binding.agent!.defaultTemplate, key: e.target.value}
+                      updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        agent: {...b.agent!, defaultTemplate: nextTpl, allowedTemplates: [nextTpl]},
+                      }))
+                    }}
+                  />
+                </div>
+                <div style={{display: 'flex', gap: 8}}>
+                  <div style={{width: 90}}>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>模板版本</Typography.Text>
+                    <InputNumber
+                      size="small"
+                      min={1}
+                      className="full-width"
+                      disabled={!editable}
+                      value={binding.agent.defaultTemplate.version}
+                      onChange={v => {
+                        const nextTpl = {...binding.agent!.defaultTemplate, version: Number(v) || 1}
+                        updateNodeBinding(selectedNode.id, b => ({
+                          ...b,
+                          agent: {...b.agent!, defaultTemplate: nextTpl, allowedTemplates: [nextTpl]},
+                        }))
+                      }}
+                    />
+                  </div>
+                  <div style={{flex: 1}}>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>模板内容摘要 (SHA-256)</Typography.Text>
+                    <Input
+                      size="small"
+                      disabled={!editable}
+                      value={binding.agent.defaultTemplate.contentSha256}
+                      onChange={e => {
+                        const nextTpl = {...binding.agent!.defaultTemplate, contentSha256: e.target.value}
+                        updateNodeBinding(selectedNode.id, b => ({
+                          ...b,
+                          agent: {...b.agent!, defaultTemplate: nextTpl, allowedTemplates: [nextTpl]},
+                        }))
+                      }}
+                    />
+                  </div>
+                </div>
+                <SchemaFieldsEditor
+                  label="Agent 参数结构 (parameterSchema)"
+                  schema={binding.agent.parameterSchema}
+                  editable={editable}
+                  scalarOnly
+                  onChange={parameterSchema => updateNodeBinding(selectedNode.id, b => ({
+                    ...b,
+                    agent: {...b.agent!, parameterSchema, parameterDefaults: {}, overridableParameters: []},
+                  }))}
+                />
+              </>
+            )}
+
+            {selectedNode.kind === 'RULE' && binding?.rule && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>关联草稿内 DMN 决策表</Typography.Text>
+                  {dmnModels.length > 0 ? (
+                    <Select
+                      size="small"
+                      className="full-width"
+                      disabled={!editable}
+                      value={binding.rule.definitionKey}
+                      options={dmnModels.map(m => ({value: m.definitionKey, label: `DMN: ${m.definitionKey}`}))}
+                      onChange={(dmnKey: string) => {
+                        const targetDmn = dmnModels.find(m => m.definitionKey === dmnKey)
+                        if (targetDmn) {
+                          void sha256HexUtf8(targetDmn.xml).then(digest => {
+                            updateNodeBinding(selectedNode.id, b => ({
+                              ...b,
+                              rule: {...b.rule!, definitionKey: dmnKey, modelSha256: digest},
+                            }))
+                          })
+                        }
+                      }}
+                    />
+                  ) : (
+                    <Input
+                      size="small"
+                      disabled={!editable}
+                      placeholder="请先在顶部切换到 DMN 决策表页签新建 DMN 模型"
+                      value={binding.rule.definitionKey}
+                      onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        rule: {...b.rule!, definitionKey: e.target.value},
+                      }))}
+                    />
+                  )}
+                </div>
+                <div>
+                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>DMN 模型摘要 (modelSha256)</Typography.Text>
+                    {editable && dmnModels.some(m => m.definitionKey === binding.rule!.definitionKey) && (
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<CalculatorOutlined />}
+                        onClick={() => {
+                          const targetDmn = dmnModels.find(m => m.definitionKey === binding.rule!.definitionKey)
+                          if (targetDmn) {
+                            void sha256HexUtf8(targetDmn.xml).then(digest => {
+                              updateNodeBinding(selectedNode.id, b => ({
+                                ...b,
+                                rule: {...b.rule!, modelSha256: digest},
+                              }))
+                            })
+                          }
+                        }}
+                      >
+                        同步最新 DMN 摘要
+                      </Button>
+                    )}
+                  </div>
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    value={binding.rule.modelSha256}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      rule: {...b.rule!, modelSha256: e.target.value},
+                    }))}
+                  />
+                </div>
+                <MappingListEditor
+                  label="DMN 规则入参映射 (DMN 输入变量 ← input.xxx)"
+                  mappings={binding.rule.inputMapping}
+                  editable={editable}
+                  targetPlaceholder="DMN 变量"
+                  sourcePlaceholder="input.字段名"
+                  onChange={inputMapping => updateNodeBinding(selectedNode.id, b => ({
+                    ...b,
+                    rule: {...b.rule!, inputMapping},
+                  }))}
+                />
+                <MappingListEditor
+                  label="DMN 规则出参映射 (节点输出字段 ← scope.DMN输出)"
+                  mappings={binding.rule.outputMapping}
+                  editable={editable}
+                  targetPlaceholder="节点输出字段"
+                  sourcePlaceholder="scope.DMN输出名"
+                  onChange={outputMapping => updateNodeBinding(selectedNode.id, b => ({
+                    ...b,
+                    rule: {...b.rule!, outputMapping},
+                  }))}
+                />
+              </>
+            )}
+
+            {selectedNode.kind === 'SUBPROCESS' && binding?.control && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>调用子流程定义标识 (calledElement)</Typography.Text>
+                  {childBpmnModels.length > 0 ? (
+                    <Select
+                      size="small"
+                      className="full-width"
+                      disabled={!editable}
+                      value={(binding.control as SubprocessControlWire).definitionKey}
+                      options={childBpmnModels.map(m => ({value: m.definitionKey, label: m.definitionKey}))}
+                      onChange={(subKey: string) => {
+                        const target = childBpmnModels.find(m => m.definitionKey === subKey)
+                        if (target) {
+                          void sha256HexUtf8(target.xml).then(digest => {
+                            updateNode(selectedNode.id, n => ({
+                              ...n,
+                              calledElement: subKey,
+                              binding: {...n.binding!, control: {definitionKey: subKey, modelSha256: digest}},
+                            }))
+                          })
+                        }
+                      }}
+                    />
+                  ) : (
+                    <Input
+                      size="small"
+                      disabled={!editable}
+                      value={(binding.control as SubprocessControlWire).definitionKey}
+                      onChange={e => updateNode(selectedNode.id, n => ({
+                        ...n,
+                        calledElement: e.target.value,
+                        binding: {
+                          ...n.binding!,
+                          control: {...(n.binding!.control as SubprocessControlWire), definitionKey: e.target.value},
+                        },
+                      }))}
+                    />
+                  )}
+                </div>
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>子流程 XML SHA-256</Typography.Text>
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    value={(binding.control as SubprocessControlWire).modelSha256}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      control: {...(b.control as SubprocessControlWire), modelSha256: e.target.value},
+                    }))}
+                  />
+                </div>
+              </>
+            )}
+
+            {selectedNode.kind === 'AND_JOIN' && binding?.merge && (
+              <MergeRulesEditor
+                merges={binding.merge}
+                editable={editable}
+                onChange={merge => updateNodeBinding(selectedNode.id, b => ({...b, merge}))}
+              />
+            )}
+
+            {selectedNode.kind === 'LOOP' && binding?.control && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>最大循环次数 (1 ~ 1000)</Typography.Text>
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={1000}
+                    className="full-width"
+                    disabled={!editable}
+                    value={(binding.control as LoopControlWire).maxIterations}
+                    onChange={v => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      control: {...(b.control as LoopControlWire), maxIterations: Number(v) || 1},
+                    }))}
+                  />
+                </div>
+                <ConditionBuilder
+                  label="继续循环条件"
+                  condition={(binding.control as LoopControlWire).condition}
+                  editable={editable}
+                  onChange={condition => updateNodeBinding(selectedNode.id, b => ({
+                    ...b,
+                    control: {...(b.control as LoopControlWire), condition},
+                  }))}
+                />
+              </>
+            )}
+
+            {selectedNode.kind === 'MULTI_INSTANCE' && binding?.control && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>集合数据来源路径 (itemsSource)</Typography.Text>
+                  <Input
+                    size="small"
+                    disabled={!editable}
+                    value={(binding.control as MultiInstanceControlWire).itemsSource}
+                    onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                      ...b,
+                      control: {...(b.control as MultiInstanceControlWire), itemsSource: e.target.value},
+                    }))}
+                  />
+                </div>
+                <div style={{display: 'flex', gap: 12, alignItems: 'center'}}>
+                  <div>
+                    <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>最大实例数</Typography.Text>
+                    <InputNumber
+                      size="small"
+                      min={1}
+                      max={256}
+                      disabled={!editable}
+                      value={(binding.control as MultiInstanceControlWire).maxItems}
+                      onChange={v => updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        control: {...(b.control as MultiInstanceControlWire), maxItems: Number(v) || 10},
+                      }))}
+                    />
+                  </div>
+                  <div>
+                    <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>顺序逐个执行</Typography.Text>
+                    <Switch
+                      size="small"
+                      disabled={!editable}
+                      checked={(binding.control as MultiInstanceControlWire).sequential}
+                      onChange={sequential => updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        control: {...(b.control as MultiInstanceControlWire), sequential},
+                      }))}
+                    />
+                  </div>
+                </div>
+                {binding.merge && (
+                  <MergeRulesEditor
+                    merges={binding.merge}
+                    editable={editable}
+                    onChange={merge => updateNodeBinding(selectedNode.id, b => ({...b, merge}))}
+                  />
+                )}
+              </>
+            )}
+
+            {binding && (
+              <Collapse
+                size="small"
+                items={[
+                  {
+                    key: 'io',
+                    label: '节点输入/输出结构与字段映射',
+                    children: (
+                      <Space orientation="vertical" size="small" className="full-width">
+                        <SchemaFieldsEditor
+                          label="节点输入结构 (inputSchema)"
+                          schema={binding.inputSchema}
+                          editable={editable}
+                          onChange={inputSchema => updateNodeBinding(selectedNode.id, b => ({...b, inputSchema}))}
+                        />
+                        {selectedNode.kind !== 'HUMAN' && (
+                          <SchemaFieldsEditor
+                            label="节点输出结构 (outputSchema)"
+                            schema={binding.outputSchema}
+                            editable={editable}
+                            onChange={outputSchema => updateNodeBinding(selectedNode.id, b => ({...b, outputSchema}))}
+                          />
+                        )}
+                        <MappingListEditor
+                          label="节点入参映射 (inputMapping)"
+                          mappings={binding.inputMapping}
+                          editable={editable}
+                          onChange={inputMapping => updateNodeBinding(selectedNode.id, b => ({...b, inputMapping}))}
+                        />
+                        <MappingListEditor
+                          label="写回流程输出映射 (outputMapping)"
+                          mappings={binding.outputMapping}
+                          editable={editable}
+                          sourcePlaceholder={`nodes.${selectedNode.id}.output.字段`}
+                          onChange={outputMapping => updateNodeBinding(selectedNode.id, b => ({...b, outputMapping}))}
+                        />
+                      </Space>
+                    ),
+                  },
+                  {
+                    key: 'policy',
+                    label: '超时与失败重试策略 (NodePolicy)',
+                    children: (
+                      <Space orientation="vertical" size="small" className="full-width">
+                        <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6}}>
+                          <div>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>节点总超时</Typography.Text>
+                            <Input
+                              size="small"
+                              disabled={!editable}
+                              value={binding.policy.nodeTimeout}
+                              onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                                ...b,
+                                policy: {...b.policy, nodeTimeout: e.target.value},
+                              }))}
+                            />
+                          </div>
+                          <div>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>单次超时</Typography.Text>
+                            <Input
+                              size="small"
+                              disabled={!editable}
+                              value={binding.policy.attemptTimeout}
+                              onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                                ...b,
+                                policy: {...b.policy, attemptTimeout: e.target.value},
+                              }))}
+                            />
+                          </div>
+                          <div>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>派发超时</Typography.Text>
+                            <Input
+                              size="small"
+                              disabled={!editable}
+                              value={binding.policy.dispatchTimeout}
+                              onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                                ...b,
+                                policy: {...b.policy, dispatchTimeout: e.target.value},
+                              }))}
+                            />
+                          </div>
+                        </div>
+                        <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6}}>
+                          <div>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>最大尝试次数 (1~10)</Typography.Text>
+                            <InputNumber
+                              size="small"
+                              min={1}
+                              max={10}
+                              className="full-width"
+                              disabled={!editable}
+                              value={binding.policy.retry.maxAttempts}
+                              onChange={v => updateNodeBinding(selectedNode.id, b => ({
+                                ...b,
+                                policy: {...b.policy, retry: {...b.policy.retry, maxAttempts: Number(v) || 1}},
+                              }))}
+                            />
+                          </div>
+                          <div>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>退避间隔 (backoff)</Typography.Text>
+                            <Input
+                              size="small"
+                              disabled={!editable}
+                              value={binding.policy.retry.backoff}
+                              onChange={e => updateNodeBinding(selectedNode.id, b => ({
+                                ...b,
+                                policy: {...b.policy, retry: {...b.policy.retry, backoff: e.target.value}},
+                              }))}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <Typography.Text type="secondary" style={{fontSize: 11}}>失败处置动作 (onFailure)</Typography.Text>
+                          <Select
+                            size="small"
+                            className="full-width"
+                            disabled={!editable}
+                            value={binding.policy.onFailure.action}
+                            options={[
+                              {value: 'END', label: '终止流程 (END)'},
+                              {value: 'RETRY', label: '自动重试 (RETRY)'},
+                              {value: 'WAIT_RECOVERY', label: '挂起等待人工恢复'},
+                            ]}
+                            onChange={(action: PolicyActionType) => updateNodeBinding(selectedNode.id, b => ({
+                              ...b,
+                              policy: {...b.policy, onFailure: {action, branchTarget: null}},
+                            }))}
+                          />
+                        </div>
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          </Space>
+        </div>
+      </div>
+    )
+  }
+
+  if (selectedEdge) {
+    const sourceNode = document.nodes.find(n => n.id === selectedEdge.source)
+    const siblingOutgoing = document.edges.filter(e => e.source === selectedEdge.source)
+    const isXorSplit = sourceNode?.kind === 'XOR_GATEWAY' && siblingOutgoing.length > 1
+    const effectiveDefaultId = isXorSplit
+      ? (siblingOutgoing.find(e => e.id === sourceNode.defaultEdgeId)?.id ?? siblingOutgoing[siblingOutgoing.length - 1].id)
+      : undefined
+    const isDefaultBranch = isXorSplit && effectiveDefaultId === selectedEdge.id
+
+    return (
+      <div className="visual-designer-inspector" aria-label="连线属性面板">
+        <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7', display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+          <Typography.Text strong>顺序流连线属性</Typography.Text>
+          {editable && (
+            <Button
+              size="small"
+              danger
+              type="text"
+              icon={<DeleteOutlined />}
+              aria-label={`删除连线 ${selectedEdge.id}`}
+              onClick={() => onDeleteEdge(selectedEdge.id)}
+            >
+              删除连线
+            </Button>
+          )}
+        </div>
+        <div className="visual-designer-inspector__body">
+          <Space orientation="vertical" size="small" className="full-width">
+            <div>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>连线路径</Typography.Text>
+              <div>
+                <Tag>{selectedEdge.source}</Tag>
+                <span>→</span>
+                <Tag style={{marginInlineStart: 6}}>{selectedEdge.target}</Tag>
+              </div>
+            </div>
+            <div>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>连线显示名称（可选）</Typography.Text>
+              <Input
+                size="small"
+                aria-label="选中连线名称"
+                disabled={!editable}
+                placeholder="例如：审批通过、金额 ≥ 5000"
+                value={selectedEdge.name}
+                onChange={e => updateEdge(selectedEdge.id, edge => ({...edge, name: e.target.value}))}
+              />
+            </div>
+
+            {isXorSplit && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+                  <Typography.Text style={{fontSize: 12}}>设为排他网关默认分支</Typography.Text>
+                  <Switch
+                    size="small"
+                    disabled={!editable || isDefaultBranch}
+                    checked={isDefaultBranch}
+                    onChange={checked => {
+                      if (checked && sourceNode) {
+                        updateNode(sourceNode.id, n => ({...n, defaultEdgeId: selectedEdge.id}))
+                      }
+                    }}
+                  />
+                </div>
+                {isDefaultBranch ? (
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>
+                    当前连线为默认兜底分支（无需配置条件表达式）。
+                  </Typography.Text>
+                ) : (
+                  <ConditionBuilder
+                    label="排他分支命中条件"
+                    condition={selectedEdge.condition}
+                    editable={editable}
+                    onChange={condition => updateEdge(selectedEdge.id, edge => ({...edge, condition}))}
+                  />
+                )}
+              </>
+            )}
+          </Space>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="visual-designer-inspector" aria-label="流程全局属性面板">
+      <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7'}}>
+        <Typography.Text strong>流程全局输入/输出与事件触发</Typography.Text>
+      </div>
+      <div className="visual-designer-inspector__body">
+        <Space orientation="vertical" size="middle" className="full-width">
+          <div>
+            <Typography.Text type="secondary" style={{fontSize: 12}}>主流程定义标识</Typography.Text>
+            <Input size="small" value={document.definitionKey} disabled />
+          </div>
+          <div>
+            <Typography.Text type="secondary" style={{fontSize: 12}}>流程显示名称</Typography.Text>
+            <Input
+              size="small"
+              disabled={!editable}
+              value={document.processName}
+              onChange={e => onChangeDocument({...document, processName: e.target.value})}
+            />
+          </div>
+
+          <SchemaFieldsEditor
+            label="流程全局输入结构 (inputSchema)"
+            schema={document.inputSchema}
+            editable={editable}
+            onChange={inputSchema => onChangeDocument({...document, inputSchema})}
+          />
+
+          <SchemaFieldsEditor
+            label="流程全局输出结构 (outputSchema)"
+            schema={document.outputSchema}
+            editable={editable}
+            onChange={outputSchema => onChangeDocument({...document, outputSchema})}
+          />
+
+          <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
+              <Typography.Text strong style={{fontSize: 12}}>事件触发路由 (eventRoutes)</Typography.Text>
+              {editable && (
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<PlusOutlined />}
+                  onClick={() => {
+                    const nextIdx = document.eventRoutes.length + 1
+                    const route: EventRouteWire = {
+                      routeKey: `route_${nextIdx}`,
+                      version: 1,
+                      type: 'order.created',
+                      mode: 'START',
+                      sourceRef: 'default_event_bus',
+                      payloadSchema: {...EMPTY_OBJECT_SCHEMA},
+                      mapping: [],
+                      ttl: 'PT10M',
+                      targetDefinitionKey: document.definitionKey,
+                    }
+                    onChangeDocument({...document, eventRoutes: [...document.eventRoutes, route]})
+                  }}
+                >
+                  添加事件路由
+                </Button>
+              )}
+            </div>
+            {document.eventRoutes.length === 0 ? (
+              <Typography.Text type="secondary" style={{fontSize: 12}}>
+                未配置事件自动触发路由（仅通过 API / 手动触发）。
+              </Typography.Text>
+            ) : (
+              <Space orientation="vertical" size={8} className="full-width">
+                {document.eventRoutes.map((route, idx) => (
+                  <div key={idx} style={{padding: 8, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 6}}>
+                    <Space orientation="vertical" size={4} className="full-width">
+                      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+                        <Input
+                          size="small"
+                          style={{width: 140}}
+                          disabled={!editable}
+                          placeholder="routeKey"
+                          value={route.routeKey}
+                          onChange={e => onChangeDocument({
+                            ...document,
+                            eventRoutes: document.eventRoutes.map((r, i) => i === idx ? {...r, routeKey: e.target.value} : r),
+                          })}
+                        />
+                        <Select
+                          size="small"
+                          style={{width: 112}}
+                          disabled={!editable}
+                          value={route.mode}
+                          options={[
+                            {value: 'START', label: '启动流程'},
+                            {value: 'SIGNAL', label: '唤醒等待节点'},
+                          ]}
+                          onChange={(mode: 'START' | 'SIGNAL') => onChangeDocument({
+                            ...document,
+                            eventRoutes: document.eventRoutes.map((r, i) => i === idx
+                              ? (mode === 'START'
+                                ? {...r, mode, targetDefinitionKey: document.definitionKey, targetNodeId: undefined}
+                                : {...r, mode, targetDefinitionKey: undefined, targetNodeId: 'wait_node', schedule: undefined})
+                              : r),
+                          })}
+                        />
+                        {editable && (
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<DeleteOutlined />}
+                            onClick={() => onChangeDocument({
+                              ...document,
+                              eventRoutes: document.eventRoutes.filter((_, i) => i !== idx),
+                            })}
+                          />
+                        )}
+                      </div>
+                      <Input
+                        size="small"
+                        disabled={!editable}
+                        placeholder="事件类型 type（如 expense.submitted）"
+                        value={route.type}
+                        onChange={e => onChangeDocument({
+                          ...document,
+                          eventRoutes: document.eventRoutes.map((r, i) => i === idx ? {...r, type: e.target.value} : r),
+                        })}
+                      />
+                      {route.mode === 'SIGNAL' && (
+                        <Input
+                          size="small"
+                          disabled={!editable}
+                          placeholder="目标 EVENT_WAIT 节点 ID"
+                          value={route.targetNodeId ?? ''}
+                          onChange={e => onChangeDocument({
+                            ...document,
+                            eventRoutes: document.eventRoutes.map((r, i) => i === idx ? {...r, targetNodeId: e.target.value} : r),
+                          })}
+                        />
+                      )}
+                    </Space>
+                  </div>
+                ))}
+              </Space>
+            )}
+          </div>
+        </Space>
+      </div>
+    </div>
+  )
+}

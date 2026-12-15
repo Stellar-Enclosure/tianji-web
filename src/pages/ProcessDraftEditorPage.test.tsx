@@ -450,6 +450,7 @@ describe('Process draft editor', () => {
 
     const fillButton = await screen.findByRole('button', {name: '填充最小可发布模板'})
     fireEvent.click(fillButton)
+    fireEvent.click(screen.getByText('源码视图 (高级)'))
 
     expect(screen.getByLabelText('模型定义键 1')).toHaveValue('orders')
     expect((screen.getByLabelText('BPMN 模型 1 XML') as HTMLTextAreaElement).value).toContain('<process id="orders"')
