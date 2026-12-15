@@ -1,5 +1,6 @@
 import {CalculatorOutlined, DeleteOutlined, PlusOutlined} from '@ant-design/icons'
 import {
+  AutoComplete,
   Button,
   Checkbox,
   Collapse,
@@ -157,8 +158,10 @@ function MappingListEditor({
   label,
   mappings,
   editable,
-  sourcePlaceholder = '如 input.amount 或 nodes.step1.output.val',
+  sourcePlaceholder = '选择或输入上游变量路径',
   targetPlaceholder = '目标字段',
+  sourceOptions = [],
+  targetOptions = [],
   onChange,
 }: {
   label: string
@@ -166,6 +169,8 @@ function MappingListEditor({
   editable: boolean
   sourcePlaceholder?: string
   targetPlaceholder?: string
+  sourceOptions?: ReadonlyArray<{value: string; label: string}>
+  targetOptions?: ReadonlyArray<{value: string; label: string}>
   onChange: (next: MappingRow[]) => void
 }) {
   return (
@@ -177,7 +182,12 @@ function MappingListEditor({
             size="small"
             type="link"
             icon={<PlusOutlined />}
-            onClick={() => onChange([...mappings, {target: `field_${mappings.length + 1}`, source: 'input.field'}])}
+            onClick={() => {
+              const nextTarget = targetOptions.find(opt => !mappings.some(m => m.target === opt.value))?.value
+                ?? `field_${mappings.length + 1}`
+              const nextSource = sourceOptions[0]?.value ?? 'input.field'
+              onChange([...mappings, {target: nextTarget, source: nextSource}])
+            }}
           >
             添加映射
           </Button>
@@ -189,22 +199,24 @@ function MappingListEditor({
         <Space orientation="vertical" size={6} className="full-width">
           {mappings.map((row, idx) => (
             <div key={idx} style={{display: 'flex', gap: 4, alignItems: 'center'}}>
-              <Input
+              <AutoComplete
                 size="small"
-                style={{width: 105}}
+                style={{width: 112}}
                 disabled={!editable}
                 placeholder={targetPlaceholder}
                 value={row.target}
-                onChange={e => onChange(mappings.map((m, i) => i === idx ? {...m, target: e.target.value} : m))}
+                options={[...targetOptions]}
+                onChange={val => onChange(mappings.map((m, i) => i === idx ? {...m, target: val} : m))}
               />
               <span style={{fontSize: 12, color: '#94a3b8'}}>←</span>
-              <Input
+              <AutoComplete
                 size="small"
-                style={{flex: 1}}
+                style={{flex: 1, minWidth: 0}}
                 disabled={!editable}
                 placeholder={sourcePlaceholder}
                 value={row.source}
-                onChange={e => onChange(mappings.map((m, i) => i === idx ? {...m, source: e.target.value} : m))}
+                options={[...sourceOptions]}
+                onChange={val => onChange(mappings.map((m, i) => i === idx ? {...m, source: val} : m))}
               />
               {editable && (
                 <Button
@@ -278,16 +290,28 @@ function clausesToCondition(combinator: 'SINGLE' | 'AND' | 'OR', clauses: readon
   }
 }
 
+export type ConditionVariableOption = Readonly<{
+  value: string
+  fieldName: string
+  label: string
+  fieldType: SchemaFieldType
+  promoteFromNodeId?: string
+}>
+
 function ConditionBuilder({
   label,
   condition,
   editable,
+  variableOptions = [],
   onChange,
+  onSelectVariable,
 }: {
   label: string
   condition: ConditionWire | undefined
   editable: boolean
+  variableOptions?: readonly ConditionVariableOption[]
   onChange: (next: ConditionWire) => void
+  onSelectVariable?: (option: ConditionVariableOption, nextCondition: ConditionWire) => void
 }) {
   const parsed = parseConditionToClauses(condition ?? defaultSimpleCondition())
   const opOptions: {value: ConditionOperator; label: string}[] = [
@@ -325,13 +349,32 @@ function ConditionBuilder({
         {parsed.clauses.map((clause, idx) => (
           <div key={idx} style={{display: 'flex', flexDirection: 'column', gap: 4, padding: 6, background: '#fff', borderRadius: 4, border: '1px solid #e2e8f0'}}>
             <div style={{display: 'flex', gap: 4}}>
-              <Input
+              <AutoComplete
                 size="small"
+                style={{flex: 1, minWidth: 0}}
                 disabled={!editable}
-                placeholder="字段路径，如 approved"
+                placeholder="选择上游变量或输入字段名"
                 value={clause.path}
-                onChange={e => {
-                  const next = parsed.clauses.map((c, i) => i === idx ? {...c, path: e.target.value} : c)
+                options={variableOptions.map(opt => ({value: opt.value, label: opt.label}))}
+                onSelect={(selectedVal: string) => {
+                  const matched = variableOptions.find(opt => opt.value === selectedVal)
+                  if (!matched) return
+                  const inferredType: 'boolean' | 'integer' | 'string' =
+                    matched.fieldType === 'boolean' || matched.fieldType === 'integer' ? matched.fieldType : 'string'
+                  const literalText = inferredType === 'boolean' ? 'true' : inferredType === 'integer' ? '0' : ''
+                  const next = parsed.clauses.map((c, i) => i === idx
+                    ? {...c, path: matched.fieldName, literalType: inferredType, literalText}
+                    : c)
+                  const nextCond = clausesToCondition(parsed.combinator, next)
+                  if (onSelectVariable) {
+                    onSelectVariable(matched, nextCond)
+                  } else {
+                    onChange(nextCond)
+                  }
+                }}
+                onChange={(rawVal: string) => {
+                  if (variableOptions.some(opt => opt.value === rawVal && opt.value !== opt.fieldName)) return
+                  const next = parsed.clauses.map((c, i) => i === idx ? {...c, path: rawVal} : c)
                   onChange(clausesToCondition(parsed.combinator, next))
                 }}
               />
@@ -524,6 +567,96 @@ export function ProcessInspectorPanel({
   const dmnModels = allModels.filter(m => m.type === 'DMN' && m.definitionKey.trim())
   const childBpmnModels = allModels.filter(m => m.type === 'BPMN' && m.definitionKey.trim() && m.definitionKey !== document.definitionKey)
 
+  const globalInputFields = schemaToFieldRows(document.inputSchema)
+  const globalOutputFields = schemaToFieldRows(document.outputSchema)
+
+  const upstreamNodesOf = (targetId: string): DesignerNodeModel[] => {
+    const visited = new Set<string>()
+    const queue = [targetId]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const e of document.edges) {
+        if (e.target === cur && !visited.has(e.source) && e.source !== targetId) {
+          visited.add(e.source)
+          queue.push(e.source)
+        }
+      }
+    }
+    return document.nodes.filter(n => visited.has(n.id) && n.binding)
+  }
+
+  const buildInputMappingSourceOptions = (nodeId: string) => {
+    const opts: {value: string; label: string}[] = []
+    for (const f of globalInputFields) {
+      opts.push({value: `input.${f.name}`, label: `input.${f.name} (全局输入 · ${f.type})`})
+    }
+    for (const up of upstreamNodesOf(nodeId)) {
+      const outFields = schemaToFieldRows(up.binding!.outputSchema)
+      for (const f of outFields) {
+        opts.push({
+          value: `nodes.${up.id}.output.${f.name}`,
+          label: `nodes.${up.id}.output.${f.name} (${up.name} · ${f.type})`,
+        })
+      }
+    }
+    return opts
+  }
+
+  const buildOutputMappingSourceOptions = (node: DesignerNodeModel) => {
+    const opts: {value: string; label: string}[] = []
+    if (node.binding) {
+      for (const f of schemaToFieldRows(node.binding.outputSchema)) {
+        opts.push({
+          value: `nodes.${node.id}.output.${f.name}`,
+          label: `nodes.${node.id}.output.${f.name} (本节点输出 · ${f.type})`,
+        })
+      }
+    }
+    for (const f of globalInputFields) {
+      opts.push({value: `input.${f.name}`, label: `input.${f.name} (全局输入 · ${f.type})`})
+    }
+    return opts
+  }
+
+  const buildConditionVariableOptions = (gatewayNodeId: string): ConditionVariableOption[] => {
+    const opts: ConditionVariableOption[] = []
+    const seenBare = new Set<string>()
+    for (const f of globalInputFields) {
+      seenBare.add(f.name)
+      opts.push({
+        value: f.name,
+        fieldName: f.name,
+        fieldType: f.type,
+        label: `${f.name} (全局输入 · ${f.type})`,
+      })
+    }
+    for (const f of globalOutputFields) {
+      if (seenBare.has(f.name)) continue
+      seenBare.add(f.name)
+      opts.push({
+        value: f.name,
+        fieldName: f.name,
+        fieldType: f.type,
+        label: `${f.name} (流程作用域 · ${f.type})`,
+      })
+    }
+    for (const up of upstreamNodesOf(gatewayNodeId)) {
+      for (const f of schemaToFieldRows(up.binding!.outputSchema)) {
+        const alreadyMapped = up.binding!.outputMapping.some(m => m.target === f.name)
+          && globalOutputFields.some(gf => gf.name === f.name)
+        if (alreadyMapped) continue
+        opts.push({
+          value: `${up.id}::${f.name}`,
+          fieldName: f.name,
+          fieldType: f.type,
+          promoteFromNodeId: up.id,
+          label: `${f.name} (来自“${up.name}”输出 · 选中自动写回作用域)`,
+        })
+      }
+    }
+    return opts
+  }
+
   const updateNode = (nodeId: string, updater: (node: DesignerNodeModel) => DesignerNodeModel) => {
     onChangeDocument({
       ...document,
@@ -590,6 +723,21 @@ export function ProcessInspectorPanel({
                 onChange={e => updateNode(selectedNode.id, n => ({...n, name: e.target.value}))}
               />
             </div>
+
+            {selectedNode.kind === 'START' && (
+              <>
+                <Divider style={{margin: '6px 0'}} />
+                <SchemaFieldsEditor
+                  label="流程启动输入字段 (全局 inputSchema)"
+                  schema={document.inputSchema}
+                  editable={editable}
+                  onChange={inputSchema => onChangeDocument({...document, inputSchema})}
+                />
+                <Typography.Text type="secondary" style={{fontSize: 11}}>
+                  此处定义的输入字段可在任意下游节点与网关条件中直接下拉引用。点击画布空白处可继续配置全局输出与事件路由。
+                </Typography.Text>
+              </>
+            )}
 
             {selectedNode.kind === 'XOR_GATEWAY' && outgoingEdges.length > 1 && (
               <div>
@@ -1142,6 +1290,11 @@ export function ProcessInspectorPanel({
                           label="节点入参映射 (inputMapping)"
                           mappings={binding.inputMapping}
                           editable={editable}
+                          targetOptions={schemaToFieldRows(binding.inputSchema).map(f => ({
+                            value: f.name,
+                            label: `${f.name} (${f.type})`,
+                          }))}
+                          sourceOptions={buildInputMappingSourceOptions(selectedNode.id)}
                           onChange={inputMapping => updateNodeBinding(selectedNode.id, b => ({...b, inputMapping}))}
                         />
                         <MappingListEditor
@@ -1149,6 +1302,11 @@ export function ProcessInspectorPanel({
                           mappings={binding.outputMapping}
                           editable={editable}
                           sourcePlaceholder={`nodes.${selectedNode.id}.output.字段`}
+                          targetOptions={globalOutputFields.map(f => ({
+                            value: f.name,
+                            label: `${f.name} (全局输出 · ${f.type})`,
+                          }))}
+                          sourceOptions={buildOutputMappingSourceOptions(selectedNode)}
                           onChange={outputMapping => updateNodeBinding(selectedNode.id, b => ({...b, outputMapping}))}
                         />
                       </Space>
@@ -1329,7 +1487,42 @@ export function ProcessInspectorPanel({
                     label="排他分支命中条件"
                     condition={selectedEdge.condition}
                     editable={editable}
+                    variableOptions={buildConditionVariableOptions(selectedEdge.source)}
                     onChange={condition => updateEdge(selectedEdge.id, edge => ({...edge, condition}))}
+                    onSelectVariable={(option, nextCondition) => {
+                      let nextOutputSchema = document.outputSchema
+                      let nextNodes = document.nodes
+                      if (option.promoteFromNodeId) {
+                        const existingOutRows = schemaToFieldRows(document.outputSchema)
+                        if (!existingOutRows.some(r => r.name === option.fieldName)) {
+                          nextOutputSchema = fieldRowsToSchema([
+                            ...existingOutRows,
+                            {name: option.fieldName, type: option.fieldType, required: true},
+                          ])
+                        }
+                        const expectedSource = `nodes.${option.promoteFromNodeId}.output.${option.fieldName}`
+                        nextNodes = document.nodes.map(n => {
+                          if (n.id !== option.promoteFromNodeId || !n.binding) return n
+                          if (n.binding.outputMapping.some(m => m.target === option.fieldName)) return n
+                          return {
+                            ...n,
+                            binding: {
+                              ...n.binding,
+                              outputMapping: [
+                                ...n.binding.outputMapping,
+                                {target: option.fieldName, source: expectedSource},
+                              ],
+                            },
+                          }
+                        })
+                      }
+                      onChangeDocument({
+                        ...document,
+                        outputSchema: nextOutputSchema,
+                        nodes: nextNodes,
+                        edges: document.edges.map(e => (e.id === selectedEdge.id ? {...e, condition: nextCondition} : e)),
+                      })
+                    }}
                   />
                 )}
               </>

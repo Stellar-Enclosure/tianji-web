@@ -758,20 +758,281 @@ function parseJsonOrFallback<T>(raw: string | null | undefined, fallback: T): T 
   return parsed
 }
 
+export type ScenarioPresetKind = 'minimal' | 'oa_approval' | 'ops_alert'
+
+export function validateEdgeConnection(
+  doc: VisualProcessDocument,
+  source: string,
+  target: string,
+): string | null {
+  if (!source || !target) return '请选择有效的起点和终点节点。'
+  if (source === target) {
+    return '节点不能直接连接到自身；如需循环执行，请使用“循环子流程”。'
+  }
+  if (doc.edges.some(e => e.source === source && e.target === target)) {
+    return '该起点到终点之间已存在连线。'
+  }
+  const sourceNode = doc.nodes.find(n => n.id === source)
+  const targetNode = doc.nodes.find(n => n.id === target)
+  if (!sourceNode || !targetNode) return '未找到连线起点或终点节点。'
+  if (sourceNode.kind === 'END') return '“结束”节点不能继续拉出后续连线。'
+  if (targetNode.kind === 'START') return '“开始”节点不能接收进入连线。'
+
+  const existingOut = doc.edges.filter(e => e.source === source)
+  const existingInOnSource = doc.edges.filter(e => e.target === source)
+  const existingIn = doc.edges.filter(e => e.target === target)
+  const existingOutOnTarget = doc.edges.filter(e => e.source === target)
+
+  const singleOutKinds = new Set<VisualNodeKind>([
+    'START', 'AND_JOIN', 'HUMAN', 'SERVICE', 'AGENT', 'RULE', 'TIMER', 'EVENT_WAIT', 'SUBPROCESS', 'LOOP', 'MULTI_INSTANCE',
+  ])
+  if (singleOutKinds.has(sourceNode.kind) && existingOut.length >= 1) {
+    return `“${sourceNode.name} (${sourceNode.id})”只能拉出 1 条连线。如需按条件分流，请先连接“排他网关 (XOR)”；如需并发执行多条路径，请先连接“并行分支 (Split)”。`
+  }
+
+  const singleInKinds = new Set<VisualNodeKind>([
+    'AND_SPLIT', 'HUMAN', 'SERVICE', 'AGENT', 'RULE', 'TIMER', 'EVENT_WAIT', 'SUBPROCESS', 'LOOP', 'MULTI_INSTANCE',
+  ])
+  if (singleInKinds.has(targetNode.kind) && existingIn.length >= 1) {
+    return `“${targetNode.name} (${targetNode.id})”只能接收 1 条常规进入连线。多条分支汇合时，请先连入“排他网关 (XOR)”（任一分支到达）、“并行汇合 (Join)”（等待全部分支）或直接连入“结束”。`
+  }
+
+  if (sourceNode.kind === 'XOR_GATEWAY' && existingInOnSource.length > 1 && existingOut.length >= 1) {
+    return `排他网关“${sourceNode.name}”已汇合多条进入连线，不能同时分流多条出去的连线；请再串联一个排他网关用于分流。`
+  }
+  if (targetNode.kind === 'XOR_GATEWAY' && existingOutOnTarget.length > 1 && existingIn.length >= 1) {
+    return `排他网关“${targetNode.name}”已分流多条连线，不能同时接收多条进入连线；请在前置位置使用独立的排他网关汇合。`
+  }
+
+  return null
+}
+
+export function inspectTopologyIssues(doc: VisualProcessDocument): string[] {
+  const issues: string[] = []
+  for (const node of doc.nodes) {
+    const inCount = doc.edges.filter(e => e.target === node.id).length
+    const outCount = doc.edges.filter(e => e.source === node.id).length
+    switch (node.kind) {
+      case 'START':
+        if (inCount !== 0 || outCount !== 1) {
+          issues.push(`开始节点 (${node.id}) 需且仅需 1 条出线（当前出线 ${outCount}）。如需分支请先连入网关。`)
+        }
+        break
+      case 'END':
+        if (inCount < 1 || outCount !== 0) {
+          issues.push(`结束节点 (${node.id}) 至少需要 1 条入线且不能有出线（当前入线 ${inCount}）。`)
+        }
+        break
+      case 'AND_SPLIT':
+        if (inCount !== 1 || outCount < 2) {
+          issues.push(`并行分支 (${node.id}) 需 1 条入线和至少 2 条出线（当前入 ${inCount} / 出 ${outCount}）。`)
+        }
+        break
+      case 'AND_JOIN':
+        if (inCount < 2 || outCount !== 1) {
+          issues.push(`并行汇合 (${node.id}) 需至少 2 条入线和 1 条出线（当前入 ${inCount} / 出 ${outCount}）。`)
+        }
+        break
+      case 'XOR_GATEWAY':
+        if (inCount < 1 || outCount < 1 || (inCount > 1 && outCount > 1)) {
+          issues.push(`排他网关 (${node.id}) 不能同时多进多出（当前入 ${inCount} / 出 ${outCount}）。`)
+        }
+        break
+      default:
+        if (inCount !== 1 || outCount !== 1) {
+          issues.push(`任务/事件节点“${node.name} (${node.id})”需 1 进 1 出（当前入 ${inCount} / 出 ${outCount}）。`)
+        }
+        break
+    }
+  }
+  return issues
+}
+
 export function createMinimalVisualDocument(definitionKey: string, title: string): VisualProcessDocument {
   const safeKey = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(definitionKey) ? definitionKey : 'process_main'
   return {
     definitionKey: safeKey,
     processName: title.trim() || safeKey,
     nodes: [
-      {id: 'start', name: '开始', kind: 'START', position: {x: 80, y: 160}},
-      {id: 'end', name: '结束', kind: 'END', position: {x: 360, y: 160}},
+      {id: 'start', name: '开始', kind: 'START', position: {x: 80, y: 180}},
+      {id: 'end', name: '结束', kind: 'END', position: {x: 380, y: 180}},
     ],
     edges: [
       {id: 'flow_start_end', name: '', source: 'start', target: 'end'},
     ],
     inputSchema: {...EMPTY_OBJECT_SCHEMA},
     outputSchema: {...EMPTY_OBJECT_SCHEMA},
+    eventRoutes: [],
+    extraBindings: [],
+  }
+}
+
+export function createScenarioPresetDocument(
+  preset: ScenarioPresetKind,
+  definitionKey: string,
+  title: string,
+): VisualProcessDocument {
+  if (preset === 'minimal') return createMinimalVisualDocument(definitionKey, title)
+  const safeKey = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(definitionKey) ? definitionKey : 'process_main'
+  const processName = title.trim() || safeKey
+
+  if (preset === 'oa_approval') {
+    const humanBase = createDefaultNodeModel('HUMAN', 'manager_approval', '部门主管审批', {x: 290, y: 180})
+    const xorNode: DesignerNodeModel = {
+      ...createDefaultNodeModel('XOR_GATEWAY', 'xor_approval', '审批结果判断', {x: 540, y: 180}),
+      defaultEdgeId: 'flow_reject_end',
+    }
+    const archiveNode = createDefaultNodeModel('SERVICE', 'archive_notice', '归档与结果通知', {x: 790, y: 100})
+    const approvedResultSchema = fieldRowsToSchema([{name: 'approved', type: 'boolean', required: true}], true)
+    return {
+      definitionKey: safeKey,
+      processName,
+      inputSchema: fieldRowsToSchema([
+        {name: 'applicant', type: 'string', required: true, maxLength: 64},
+        {name: 'amount', type: 'integer', required: true, minimum: 1},
+        {name: 'reason', type: 'string', required: true, maxLength: 256},
+      ]),
+      outputSchema: fieldRowsToSchema([{name: 'approved', type: 'boolean', required: true}]),
+      nodes: [
+        {id: 'start', name: '提交申请', kind: 'START', position: {x: 70, y: 180}},
+        {
+          ...humanBase,
+          binding: {
+            ...humanBase.binding!,
+            outputSchema: approvedResultSchema,
+            outputMapping: [{target: 'approved', source: 'nodes.manager_approval.output.approved'}],
+            human: {
+              candidateBindingRef: 'dept_manager_role',
+              resultSchema: approvedResultSchema,
+              dueAfter: 'PT4M',
+            },
+          },
+        },
+        xorNode,
+        {
+          ...archiveNode,
+          binding: {
+            ...archiveNode.binding!,
+            service: {
+              ...archiveNode.binding!.service!,
+              capabilityKey: 'oa_approval_archive_v1',
+              effectMode: 'EXTERNAL_IDEMPOTENT',
+            },
+          },
+        },
+        {id: 'end', name: '流程结束', kind: 'END', position: {x: 1040, y: 180}},
+      ],
+      edges: [
+        {id: 'flow_start_approve', name: '', source: 'start', target: 'manager_approval'},
+        {id: 'flow_approve_xor', name: '', source: 'manager_approval', target: 'xor_approval'},
+        {
+          id: 'flow_pass_archive',
+          name: '审批通过',
+          source: 'xor_approval',
+          target: 'archive_notice',
+          condition: {op: 'EQ', args: [{path: 'approved'}, {literal: true}]},
+        },
+        {id: 'flow_archive_end', name: '', source: 'archive_notice', target: 'end'},
+        {id: 'flow_reject_end', name: '驳回(默认)', source: 'xor_approval', target: 'end'},
+      ],
+      eventRoutes: [],
+      extraBindings: [],
+    }
+  }
+
+  // ops_alert preset
+  const agentBase = createDefaultNodeModel('AGENT', 'agent_diagnose', '告警根因分析 Agent', {x: 290, y: 180})
+  const agentInSchema = fieldRowsToSchema([
+    {name: 'alertname', type: 'string', required: true, maxLength: 128},
+    {name: 'severity', type: 'string', required: true, maxLength: 32},
+    {name: 'summary', type: 'string', required: true, maxLength: 512},
+  ])
+  const agentOutSchema = fieldRowsToSchema([
+    {name: 'autoRecover', type: 'boolean', required: true},
+    {name: 'diagnosis', type: 'string', required: true, maxLength: 512},
+  ])
+  const xorNode: DesignerNodeModel = {
+    ...createDefaultNodeModel('XOR_GATEWAY', 'xor_remediate', '自愈策略判断', {x: 550, y: 180}),
+    defaultEdgeId: 'flow_to_oncall',
+  }
+  const healService = createDefaultNodeModel('SERVICE', 'auto_heal_task', '执行自动恢复任务', {x: 810, y: 95})
+  const oncallHuman = createDefaultNodeModel('HUMAN', 'oncall_confirm', '值班工程师人工确认', {x: 810, y: 265})
+
+  return {
+    definitionKey: safeKey,
+    processName,
+    inputSchema: fieldRowsToSchema([
+      {name: 'alertname', type: 'string', required: true, maxLength: 128},
+      {name: 'severity', type: 'string', required: true, maxLength: 32},
+      {name: 'service', type: 'string', required: true, maxLength: 128},
+      {name: 'summary', type: 'string', required: true, maxLength: 512},
+    ]),
+    outputSchema: fieldRowsToSchema([
+      {name: 'autoRecover', type: 'boolean', required: true},
+      {name: 'diagnosis', type: 'string', required: false, maxLength: 512},
+    ]),
+    nodes: [
+      {id: 'start', name: '接收生产告警', kind: 'START', position: {x: 70, y: 180}},
+      {
+        ...agentBase,
+        binding: {
+          ...agentBase.binding!,
+          inputSchema: agentInSchema,
+          outputSchema: agentOutSchema,
+          inputMapping: [
+            {target: 'alertname', source: 'input.alertname'},
+            {target: 'severity', source: 'input.severity'},
+            {target: 'summary', source: 'input.summary'},
+          ],
+          outputMapping: [
+            {target: 'autoRecover', source: 'nodes.agent_diagnose.output.autoRecover'},
+            {target: 'diagnosis', source: 'nodes.agent_diagnose.output.diagnosis'},
+          ],
+          agent: {
+            ...agentBase.binding!.agent!,
+            defaultTemplate: {key: 'sre_alert_diagnoser', version: 1, contentSha256: '0'.repeat(64)},
+            allowedTemplates: [{key: 'sre_alert_diagnoser', version: 1, contentSha256: '0'.repeat(64)}],
+          },
+        },
+      },
+      xorNode,
+      {
+        ...healService,
+        binding: {
+          ...healService.binding!,
+          service: {
+            ...healService.binding!.service!,
+            capabilityKey: 'sre_auto_remediation_v1',
+            effectMode: 'EXTERNAL_IDEMPOTENT',
+          },
+        },
+      },
+      {
+        ...oncallHuman,
+        binding: {
+          ...oncallHuman.binding!,
+          human: {
+            ...oncallHuman.binding!.human!,
+            candidateBindingRef: 'sre_oncall_role',
+          },
+        },
+      },
+      {id: 'end', name: '处置完成', kind: 'END', position: {x: 1080, y: 180}},
+    ],
+    edges: [
+      {id: 'flow_start_agent', name: '', source: 'start', target: 'agent_diagnose'},
+      {id: 'flow_agent_xor', name: '', source: 'agent_diagnose', target: 'xor_remediate'},
+      {
+        id: 'flow_auto_heal',
+        name: '可自动自愈',
+        source: 'xor_remediate',
+        target: 'auto_heal_task',
+        condition: {op: 'EQ', args: [{path: 'autoRecover'}, {literal: true}]},
+      },
+      {id: 'flow_heal_end', name: '', source: 'auto_heal_task', target: 'end'},
+      {id: 'flow_to_oncall', name: '转人工确认(默认)', source: 'xor_remediate', target: 'oncall_confirm'},
+      {id: 'flow_oncall_end', name: '', source: 'oncall_confirm', target: 'end'},
+    ],
     eventRoutes: [],
     extraBindings: [],
   }

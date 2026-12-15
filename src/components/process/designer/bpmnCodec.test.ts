@@ -4,10 +4,13 @@ import {
   BPMNDI_NS,
   createDefaultNodeModel,
   createMinimalVisualDocument,
+  createScenarioPresetDocument,
   fieldRowsToSchema,
+  inspectTopologyIssues,
   parseDraftToVisualDocument,
   schemaToFieldRows,
   serializeVisualDocumentToDraftContent,
+  validateEdgeConnection,
 } from './bpmnCodec'
 
 describe('bpmnCodec', () => {
@@ -108,5 +111,25 @@ describe('bpmnCodec', () => {
     }
     const parsed = parseDraftToVisualDocument(legacyContent, 0, 'svc_flow', '服务调用流程')
     expect(parsed.nodes.find(n => n.id === 'svc_1')?.binding?.service?.effectMode).toBe('EXTERNAL_IDEMPOTENT')
+  })
+
+  it('guards BPMN connection degrees and builds valid OA/Ops scenario presets', () => {
+    const oaDoc = createScenarioPresetDocument('oa_approval', 'oa_leave', '请假审批')
+    expect(inspectTopologyIssues(oaDoc)).toEqual([])
+    // Start already has 1 outgoing edge, so adding a 2nd outgoing edge directly from start must be rejected:
+    expect(validateEdgeConnection(oaDoc, 'start', 'end')).toContain('只能拉出 1 条连线')
+    // Task node already has 1 incoming edge, so connecting another branch directly into it without gateway must be rejected:
+    expect(validateEdgeConnection(oaDoc, 'xor_approval', 'manager_approval')).toContain('只能接收 1 条常规进入连线')
+
+    const opsDoc = createScenarioPresetDocument('ops_alert', 'sre_pod_alert', '生产告警自愈')
+    expect(inspectTopologyIssues(opsDoc)).toEqual([])
+    const serializedOps = serializeVisualDocumentToDraftContent(
+      opsDoc,
+      {models: null, inputSchemaSource: null, outputSchemaSource: null, nodeBindingsSource: null, eventRoutesSource: null},
+      0,
+    )
+    const reparsedOps = parseDraftToVisualDocument(serializedOps, 0, 'sre_pod_alert', '生产告警自愈')
+    expect(inspectTopologyIssues(reparsedOps)).toEqual([])
+    expect(reparsedOps.nodes.map(n => n.kind)).toEqual(['START', 'AGENT', 'XOR_GATEWAY', 'SERVICE', 'HUMAN', 'END'])
   })
 })

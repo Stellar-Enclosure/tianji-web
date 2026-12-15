@@ -39,6 +39,7 @@ import {useAuth} from '../auth/AuthContext'
 const PAGE = 'tianji.page.processDefinitions'
 const CREATE = 'tianji.button.processDefinitions.create'
 const COPY = 'tianji.button.processDefinitions.copy'
+const SAVE_DRAFT = 'tianji.button.processDraftEditor.save'
 const RECOVERY_KEY = 'tianji.process-draft-create.v1'
 const START_RECOVERY_KEY = 'tianji.process-start.v2'
 const CREATE_REJECTIONS: Readonly<Partial<Record<number, string>>> = {
@@ -166,7 +167,7 @@ function isExactRecovery(summary: DraftSummaryDTO, intent: CreateIntent): boolea
     && summary.baseReleaseVersion === intent.baseReleaseVersion
 }
 
-function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate, canCopy, startEnabled}: {
+function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate, canCopy, canSaveDraft, startEnabled}: {
   tenant: string
   issuer: string
   subject: string
@@ -174,6 +175,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   canView: boolean
   canCreate: boolean
   canCopy: boolean
+  canSaveDraft: boolean
   startEnabled: boolean
 }) {
   const location = useLocation()
@@ -218,6 +220,15 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const [groupModal, setGroupModal] = useState<Readonly<{mode: 'create'} | {mode: 'edit'; group: ProcessGroupDTO}> | null>(null)
   const [typeModal, setTypeModal] = useState<Readonly<{mode: 'create'; group: ProcessGroupDTO} | {mode: 'edit'; group: ProcessGroupDTO; item: ProcessTypeDTO}> | null>(null)
   const [bindModal, setBindModal] = useState<Readonly<{definitionKey: string; groupCode: string; typeCode: string}> | null>(null)
+  const [basicInfoModal, setBasicInfoModal] = useState<Readonly<{
+    draft: DraftSummaryDTO
+    initialGroupCode: string
+    initialTypeCode: string
+  }> | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editGroupCode, setEditGroupCode] = useState('')
+  const [editTypeCode, setEditTypeCode] = useState('')
+  const [basicInfoSaving, setBasicInfoSaving] = useState(false)
   const [startModalOpen, setStartModalOpen] = useState(false)
   const [dismissedStartCommandId, setDismissedStartCommandId] = useState<string>()
   const [notify, notifyHolder] = useTianjiNotify()
@@ -864,33 +875,98 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       title: '操作',
       key: 'actions',
       isAction: true,
-      width: 140,
+      width: 156,
       render: (_, draft) => {
         const resolved = resolveDefinitionClassification(draft.definitionKey, taxonomyTree)
+        const canEditMeta = canCreate || canSaveDraft
         return (
           <Space size="small">
-            <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>打开</Link>
-            {canCreate && (
+            <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>设计</Link>
+            {canEditMeta && (
               <Button
                 type="link"
                 size="small"
                 style={{padding: 0}}
                 icon={<EditOutlined aria-hidden="true" />}
-                aria-label={`调整 ${draft.definitionKey} 分类`}
-                onClick={() => setBindModal({
-                  definitionKey: draft.definitionKey,
-                  groupCode: resolved.groupCode,
-                  typeCode: resolved.typeCode,
-                })}
+                aria-label={`编辑 ${draft.definitionKey} 基本信息`}
+                onClick={() => {
+                  setEditTitle(draft.title)
+                  setEditGroupCode(resolved.groupCode)
+                  setEditTypeCode(resolved.typeCode)
+                  setBasicInfoModal({
+                    draft,
+                    initialGroupCode: resolved.groupCode,
+                    initialTypeCode: resolved.typeCode,
+                  })
+                }}
               >
-                分类
+                编辑信息
               </Button>
             )}
           </Space>
         )
       },
     },
-  ], [canCreate, taxonomyTree])
+  ], [canCreate, canSaveDraft, taxonomyTree])
+
+  const openEditGroup = useMemo(
+    () => availableGroups.find(item => item.groupCode === editGroupCode),
+    [availableGroups, editGroupCode],
+  )
+
+  const submitBasicInfo = async () => {
+    if (!basicInfoModal || basicInfoSaving) return
+    const {draft, initialGroupCode, initialTypeCode} = basicInfoModal
+    const canEditTitle = draft.state === 'EDITING' && canSaveDraft && draft.availableActions.includes('SAVE')
+    const trimmedTitle = editTitle.trim()
+    const titleChanged = canEditTitle && trimmedTitle !== draft.title
+    const classificationChanged = canCreate && (editGroupCode !== initialGroupCode || editTypeCode !== initialTypeCode)
+
+    if (canEditTitle && !isTitle(trimmedTitle)) {
+      notify.warning('请输入有效的流程名称（1–128 字符，不含控制字符）。')
+      return
+    }
+    if (canCreate && (!editGroupCode || !editTypeCode)) {
+      notify.warning('请选择所属分组和流程类型。')
+      return
+    }
+    if (!titleChanged && !classificationChanged) {
+      setBasicInfoModal(null)
+      return
+    }
+
+    setBasicInfoSaving(true)
+    try {
+      if (titleChanged) {
+        const latest = await processDraftsApi.get(tenant, draft.draftId)
+        await processDraftsApi.save(tenant, draft.draftId, {
+          commandId: 'meta-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now())),
+          expectedRevision: latest.revision,
+          title: trimmedTitle,
+          content: latest.content,
+        })
+      }
+      if (classificationChanged) {
+        await processTaxonomyApi.bindClassification(tenant, draft.definitionKey, {
+          groupCode: editGroupCode,
+          typeCode: editTypeCode,
+          commandId: 'pd-bind-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now())),
+        })
+      }
+      notify.success({
+        title: '流程基本信息已保存',
+        description: `已更新“${canEditTitle ? trimmedTitle : draft.title}”的基本信息。`,
+      })
+      setBasicInfoModal(null)
+      refreshDrafts()
+    } catch (failure) {
+      notify.error(failure instanceof ApiError && failure.status === 409
+        ? '草稿修订已变化，请刷新列表后重新编辑。'
+        : '保存流程基本信息失败，请稍后重试。')
+    } finally {
+      setBasicInfoSaving(false)
+    }
+  }
 
   const selectedTaxonomyLabel = useMemo(() => {
     if (!selectedTaxonomy.groupCode) return undefined
@@ -1402,6 +1478,94 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         </Modal>
       )}
 
+      {basicInfoModal !== null && (
+        <Modal
+          title="编辑流程基本信息"
+          open
+          okText="保存基本信息"
+          cancelText="取消"
+          confirmLoading={basicInfoSaving}
+          onCancel={() => { if (!basicInfoSaving) setBasicInfoModal(null) }}
+          onOk={() => void submitBasicInfo()}
+          destroyOnHidden
+        >
+          <Space orientation="vertical" size="middle" className="full-width">
+            <div>
+              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block', marginBottom: 4}}>
+                流程定义标识（创建后固定）
+              </Typography.Text>
+              <Typography.Text code>{basicInfoModal.draft.definitionKey}</Typography.Text>
+            </div>
+            <div>
+              <label htmlFor="edit-draft-title" style={{display: 'block', marginBottom: 4}}>流程名称</label>
+              <Input
+                id="edit-draft-title"
+                aria-label="流程名称"
+                autoComplete="off"
+                maxLength={256}
+                value={editTitle}
+                disabled={basicInfoSaving || basicInfoModal.draft.state !== 'EDITING' || !canSaveDraft || !basicInfoModal.draft.availableActions.includes('SAVE')}
+                onChange={event => setEditTitle(event.target.value)}
+              />
+              {basicInfoModal.draft.state !== 'EDITING' && (
+                <Typography.Text type="secondary" style={{fontSize: 12}}>
+                  当前草稿已封存，仅可调整所属分组与流程类型。
+                </Typography.Text>
+              )}
+            </div>
+            {canCreate && (
+              <div className="taxonomy-select-grid">
+                <div>
+                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4}}>
+                    <label htmlFor="edit-draft-group">所属分组</label>
+                    <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setGroupModal({mode: 'create'})}>
+                      新建分组
+                    </Button>
+                  </div>
+                  <Select
+                    id="edit-draft-group"
+                    aria-label="编辑所属分组"
+                    className="full-width"
+                    disabled={basicInfoSaving}
+                    value={editGroupCode || undefined}
+                    options={availableGroups
+                      .filter(g => g.enabled || g.groupCode === editGroupCode)
+                      .map(g => ({value: g.groupCode, label: g.name}))}
+                    onChange={(val: string) => {
+                      setEditGroupCode(val)
+                      const nextGroup = availableGroups.find(item => item.groupCode === val)
+                      const firstType = nextGroup?.types.find(item => item.enabled) ?? nextGroup?.types[0]
+                      setEditTypeCode(firstType?.typeCode ?? '')
+                    }}
+                  />
+                </div>
+                <div>
+                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4}}>
+                    <label htmlFor="edit-draft-type">流程类型</label>
+                    {openEditGroup && (
+                      <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setTypeModal({mode: 'create', group: openEditGroup})}>
+                        新建类型
+                      </Button>
+                    )}
+                  </div>
+                  <Select
+                    id="edit-draft-type"
+                    aria-label="编辑流程类型"
+                    className="full-width"
+                    disabled={basicInfoSaving}
+                    value={editTypeCode || undefined}
+                    options={(openEditGroup?.types ?? [])
+                      .filter(t => t.enabled || t.typeCode === editTypeCode)
+                      .map(t => ({value: t.typeCode, label: t.name}))}
+                    onChange={(val: string) => setEditTypeCode(val)}
+                  />
+                </div>
+              </div>
+            )}
+          </Space>
+        </Modal>
+      )}
+
       {(groupModal !== null || typeModal !== null || bindModal !== null) && (
         <ProcessTaxonomyModals
           tenant={tenant}
@@ -1412,6 +1576,11 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           onGroupSaved={savedGroup => {
             setTaxonomyLoaded(true)
             reloadTaxonomy()
+            if (basicInfoModal) {
+              setEditGroupCode(savedGroup.groupCode)
+              const firstType = savedGroup.types.find(item => item.enabled) ?? savedGroup.types[0]
+              setEditTypeCode(firstType?.typeCode ?? '')
+            }
             if (isNew) {
               setUserTouchedClassification(true)
               setNewGroupCode(savedGroup.groupCode)
@@ -1424,6 +1593,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           onTypeSaved={savedType => {
             setTaxonomyLoaded(true)
             reloadTaxonomy()
+            if (basicInfoModal) {
+              setEditGroupCode(savedType.groupCode)
+              setEditTypeCode(savedType.typeCode)
+            }
             if (isNew) {
               setUserTouchedClassification(true)
               setNewGroupCode(savedType.groupCode)
@@ -1455,10 +1628,11 @@ export default function ProcessDefinitionWorkspacePage() {
   const canView = status === 'ready' && allows(PAGE)
   const canCreate = canView && allows(CREATE)
   const canCopy = canView && allows(COPY)
+  const canSaveDraft = canView && allows(SAVE_DRAFT)
   const canStart = canView && allows(START_ACTION)
     && current.snapshot.permissionCodes.includes(PROCESS_READ_CODE)
     && current.snapshot.permissionCodes.includes(PROCESS_START_CODE)
   const key = JSON.stringify([identity.issuer, identity.subject, identity.tenantId, binding.requestEpoch, canView, location.pathname])
   return <OwnerDraftWorkspace key={key} tenant={identity.tenantId} issuer={identity.issuer} subject={identity.subject}
-    epoch={binding.requestEpoch} canView={canView} canCreate={canCreate} canCopy={canCopy} startEnabled={canStart} />
+    epoch={binding.requestEpoch} canView={canView} canCreate={canCreate} canCopy={canCopy} canSaveDraft={canSaveDraft} startEnabled={canStart} />
 }

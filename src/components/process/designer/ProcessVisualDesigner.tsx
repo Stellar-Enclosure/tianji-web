@@ -1,4 +1,4 @@
-import {ApartmentOutlined, PlusOutlined} from '@ant-design/icons'
+import {ApartmentOutlined, LayoutOutlined, PlusOutlined, WarningOutlined} from '@ant-design/icons'
 import {
   Background,
   Controls,
@@ -14,15 +14,18 @@ import {
   type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import {Alert, Button, Select, Space, Tag, Typography} from 'antd'
+import {Alert, Button, Popover, Select, Space, Tag, Typography} from 'antd'
 import {useCallback, useMemo, useState} from 'react'
 import type {DraftContentVO, DraftModelSourceVO} from '../../../api/processDrafts'
+import {useTianjiNotify} from '../../GlobalNotify'
 import {
   computeAutoLayout,
   createDefaultNodeModel,
   defaultSimpleCondition,
+  inspectTopologyIssues,
   parseDraftToVisualDocument,
   serializeVisualDocumentToDraftContent,
+  validateEdgeConnection,
   type DesignerEdgeModel,
   type DesignerNodeModel,
   type VisualNodeKind,
@@ -152,6 +155,8 @@ export function ProcessVisualDesigner({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>()
   const [quickSource, setQuickSource] = useState<string>()
   const [quickTarget, setQuickTarget] = useState<string>()
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false)
+  const [notify, notifyHolder] = useTianjiNotify()
 
   const parsed = useMemo(() => {
     try {
@@ -245,8 +250,15 @@ export function ProcessVisualDesigner({
   }
 
   const connectNodes = (source: string, target: string) => {
-    if (!editable || !source || !target || source === target) return
-    if (doc.edges.some(e => e.source === source && e.target === target)) return
+    if (!editable || !source || !target) return
+    const violation = validateEdgeConnection(doc, source, target)
+    if (violation) {
+      notify.warning({
+        title: '连线规则提示',
+        description: violation,
+      })
+      return
+    }
     let idx = doc.edges.length + 1
     let edgeId = `flow_${source}_${target}`
     if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,120}$/.test(edgeId) || doc.edges.some(e => e.id === edgeId)) {
@@ -375,10 +387,13 @@ export function ProcessVisualDesigner({
     if (selectedEdgeId === edgeId) setSelectedEdgeId(undefined)
   }
 
+  const topologyIssues = inspectTopologyIssues(doc)
+
   return (
-    <div style={{display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0}}>
-      <div className="surface-card" style={{padding: '10px 14px', background: '#fff', borderRadius: 8, border: '1px solid #e3e8f1', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10}}>
-        <Space wrap>
+    <div className="tj-visual-designer-root">
+      {notifyHolder}
+      <div className="tj-visual-designer-toolbar">
+        <Space wrap size={6}>
           {bpmnModels.length > 1 && (
             <>
               <Typography.Text type="secondary" style={{fontSize: 12}}>切换 BPMN 模型：</Typography.Text>
@@ -411,59 +426,87 @@ export function ProcessVisualDesigner({
             onClick={() => {
               setSelectedNodeId(undefined)
               setSelectedEdgeId(undefined)
+              setInspectorCollapsed(false)
             }}
           >
             全局输入/输出与事件设置
           </Button>
+          {topologyIssues.length > 0 && (
+            <Popover
+              title="画布连线结构待调整"
+              trigger={['hover', 'click']}
+              content={(
+                <ul style={{margin: 0, paddingInlineStart: 16, maxWidth: 380, fontSize: 12}}>
+                  {topologyIssues.map((msg, i) => <li key={i} style={{marginBottom: 4}}>{msg}</li>)}
+                </ul>
+              )}
+            >
+              <Tag color="warning" icon={<WarningOutlined />} style={{margin: 0, cursor: 'pointer'}}>
+                {topologyIssues.length} 项连线提示
+              </Tag>
+            </Popover>
+          )}
         </Space>
 
-        {editable && (
-          <Space wrap size={6}>
-            <Typography.Text type="secondary" style={{fontSize: 12}}>快捷连线：</Typography.Text>
-            <Select
-              size="small"
-              aria-label="连线起点节点"
-              placeholder="起点节点"
-              style={{width: 140}}
-              value={quickSource}
-              options={doc.nodes.filter(n => n.kind !== 'END').map(n => ({value: n.id, label: `${n.name} (${n.id})`}))}
-              onChange={(val: string) => setQuickSource(val)}
-            />
-            <span>→</span>
-            <Select
-              size="small"
-              aria-label="连线终点节点"
-              placeholder="终点节点"
-              style={{width: 140}}
-              value={quickTarget}
-              options={doc.nodes.filter(n => n.kind !== 'START').map(n => ({value: n.id, label: `${n.name} (${n.id})`}))}
-              onChange={(val: string) => setQuickTarget(val)}
-            />
-            <Button
-              size="small"
-              disabled={!quickSource || !quickTarget || quickSource === quickTarget}
-              onClick={() => {
-                if (quickSource && quickTarget) connectNodes(quickSource, quickTarget)
-              }}
-            >
-              添加连线
-            </Button>
-          </Space>
-        )}
+        <Space wrap size={6}>
+          {editable && (
+            <>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>快捷连线：</Typography.Text>
+              <Select
+                size="small"
+                aria-label="连线起点节点"
+                placeholder="起点节点"
+                style={{width: 136}}
+                value={quickSource}
+                options={doc.nodes.filter(n => n.kind !== 'END').map(n => ({value: n.id, label: `${n.name} (${n.id})`}))}
+                onChange={(val: string) => setQuickSource(val)}
+              />
+              <span>→</span>
+              <Select
+                size="small"
+                aria-label="连线终点节点"
+                placeholder="终点节点"
+                style={{width: 136}}
+                value={quickTarget}
+                options={doc.nodes.filter(n => n.kind !== 'START').map(n => ({value: n.id, label: `${n.name} (${n.id})`}))}
+                onChange={(val: string) => setQuickTarget(val)}
+              />
+              <Button
+                size="small"
+                disabled={!quickSource || !quickTarget || quickSource === quickTarget}
+                onClick={() => {
+                  if (quickSource && quickTarget) connectNodes(quickSource, quickTarget)
+                }}
+              >
+                添加连线
+              </Button>
+            </>
+          )}
+          <Button
+            size="small"
+            icon={<LayoutOutlined />}
+            onClick={() => setInspectorCollapsed(prev => !prev)}
+          >
+            {inspectorCollapsed ? '展开属性栏' : '收起属性栏'}
+          </Button>
+        </Space>
       </div>
 
-      <div className="visual-designer-shell" aria-label="图形化流程编排画布">
+      <div
+        className={`visual-designer-shell${inspectorCollapsed ? ' visual-designer-shell--no-inspector' : ''}`}
+        aria-label="图形化流程编排画布"
+      >
         <div className="visual-designer-palette" aria-label="流程节点组件库">
-          <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7'}}>
+          <div style={{padding: '8px 12px', borderBottom: '1px solid #eef2f7'}}>
             <Typography.Text strong>组件库</Typography.Text>
             <Typography.Text type="secondary" style={{display: 'block', fontSize: 11}}>
-              点击节点添加到画布，拖拽节点右侧圆点可连线
+              点击节点添加，拖拽右侧蓝点连线
             </Typography.Text>
           </div>
           <div className="visual-designer-palette__body">
             {PALETTE_GROUPS.map(group => (
-              <div key={group.groupLabel} style={{marginBottom: 12}}>
-                <Typography.Text type="secondary" style={{fontSize: 11, display: 'block', marginBottom: 6}}>
+              <div key={group.groupLabel} style={{marginBottom: 10}}>
+                <Typography.Text type="secondary" style={{fontSize: 11, display: 'block', marginBottom: 5}}>
                   {group.groupLabel}
                 </Typography.Text>
                 {group.items.map(item => (
@@ -497,10 +540,12 @@ export function ProcessVisualDesigner({
             onNodeClick={(_event, node) => {
               setSelectedEdgeId(undefined)
               setSelectedNodeId(node.id)
+              setInspectorCollapsed(false)
             }}
             onEdgeClick={(_event, edge) => {
               setSelectedNodeId(undefined)
               setSelectedEdgeId(edge.id)
+              setInspectorCollapsed(false)
             }}
             onPaneClick={() => {
               setSelectedNodeId(undefined)
@@ -509,21 +554,23 @@ export function ProcessVisualDesigner({
           >
             <Background gap={18} size={1} color="#e2e8f0" />
             <Controls showInteractive={false} />
-            <MiniMap pannable zoomable style={{height: 90, width: 130}} />
+            <MiniMap pannable zoomable style={{height: 84, width: 124}} />
           </ReactFlow>
         </div>
 
-        <ProcessInspectorPanel
-          document={doc}
-          allModels={allModels}
-          selectedNodeId={selectedNodeId}
-          selectedEdgeId={selectedEdgeId}
-          editable={editable}
-          onChangeDocument={commitDocument}
-          onDeleteNode={handleDeleteNode}
-          onRenameNode={handleRenameNode}
-          onDeleteEdge={handleDeleteEdge}
-        />
+        {!inspectorCollapsed && (
+          <ProcessInspectorPanel
+            document={doc}
+            allModels={allModels}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            editable={editable}
+            onChangeDocument={commitDocument}
+            onDeleteNode={handleDeleteNode}
+            onRenameNode={handleRenameNode}
+            onDeleteEdge={handleDeleteEdge}
+          />
+        )}
       </div>
     </div>
   )

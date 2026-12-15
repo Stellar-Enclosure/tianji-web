@@ -15,7 +15,7 @@ import ProcessDefinitionWorkspacePage from './ProcessDefinitionWorkspacePage'
 vi.mock('../auth/AuthContext', () => ({useAuth: vi.fn()}))
 vi.mock('../api/processDrafts', async original => {
   const actual = await original<typeof import('../api/processDrafts')>()
-  return {...actual, processDraftsApi: {list: vi.fn(), create: vi.fn()}}
+  return {...actual, processDraftsApi: {list: vi.fn(), create: vi.fn(), get: vi.fn(), save: vi.fn()}}
 })
 vi.mock('../api/processTaxonomy', async original => {
   const actual = await original<typeof import('../api/processTaxonomy')>()
@@ -238,5 +238,75 @@ describe('ProcessDefinitionWorkspacePage taxonomy integration', () => {
       commandId: expect.stringMatching(/^bind-/),
     }))
     expect(await screen.findByText('进入编辑器')).toBeInTheDocument()
+  })
+
+  it('edits process basic info (title and classification) from the outer list modal', async () => {
+    const emptyContent = {
+      models: null,
+      inputSchemaSource: null,
+      outputSchemaSource: null,
+      nodeBindingsSource: null,
+      eventRoutesSource: null,
+    }
+    vi.mocked(processDraftsApi.get).mockResolvedValue({
+      draftId: 'pd-expense-1',
+      definitionKey: 'expense_flow',
+      title: '差旅报销主流程',
+      baseReleaseVersion: null,
+      state: 'EDITING',
+      revision: 3,
+      contentSha256: 'a'.repeat(64),
+      publishedReleaseVersion: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      availableActions: ['SAVE', 'VALIDATE', 'PUBLISH', 'DISCARD'],
+      baseSourceManifestSha256: null,
+      content: emptyContent,
+      lastCommandId: 'save-3',
+      publication: null,
+      commandReceipt: null,
+    })
+    vi.mocked(processDraftsApi.save).mockResolvedValue({
+      draftId: 'pd-expense-1',
+      state: 'EDITING',
+      revision: 4,
+      contentSha256: 'c'.repeat(64),
+      updatedAt: NOW,
+      commandId: 'meta-1',
+    })
+    vi.mocked(processTaxonomyApi.bindClassification).mockResolvedValue({
+      definitionKey: 'expense_flow',
+      groupCode: DEFAULT_GROUP_CODE,
+      groupName: '默认分组',
+      typeCode: DEFAULT_TYPE_CODE,
+      typeName: '未分类',
+      builtInFallback: false,
+      updatedAt: NOW,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/process-definitions']}>
+        <Routes>
+          <Route path="/process-definitions/*" element={<ProcessDefinitionWorkspacePage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('差旅报销主流程')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', {name: '编辑 expense_flow 基本信息'}))
+
+    expect(await screen.findByRole('dialog', {name: '编辑流程基本信息'})).toBeInTheDocument()
+    const titleInput = screen.getByLabelText('流程名称')
+    expect(titleInput).toHaveValue('差旅报销主流程')
+    fireEvent.change(titleInput, {target: {value: '差旅与招待报销流程'}})
+    fireEvent.click(screen.getByRole('button', {name: '保存基本信息'}))
+
+    await waitFor(() => expect(processDraftsApi.save).toHaveBeenCalledWith('20', 'pd-expense-1', {
+      commandId: expect.stringMatching(/^meta-/),
+      expectedRevision: 3,
+      title: '差旅与招待报销流程',
+      content: emptyContent,
+    }))
+    expect(await screen.findByText('流程基本信息已保存')).toBeInTheDocument()
   })
 })

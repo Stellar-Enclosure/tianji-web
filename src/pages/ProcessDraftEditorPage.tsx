@@ -3,8 +3,8 @@ import {
   useEmbeddedWorkbench,
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {EditOutlined, PlusOutlined} from '@ant-design/icons'
-import {Alert, Button, Card, Checkbox, Descriptions, Divider, Empty, Input, Modal, Segmented, Select, Space, Spin, Tag, Tooltip, Typography} from 'antd'
+import {ArrowLeftOutlined, CloseOutlined, DownOutlined, InfoCircleOutlined, PlusOutlined} from '@ant-design/icons'
+import {Alert, Button, Checkbox, Divider, Dropdown, Empty, Input, Modal, Popover, Segmented, Select, Space, Spin, Tag, Tooltip, Typography} from 'antd'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useBlocker, useBeforeUnload, useNavigate, useParams} from 'react-router-dom'
 import {prepareDraftSave, processDraftsApi, type DraftCommandReceiptDTO, type DraftContentVO,
@@ -23,6 +23,11 @@ import {ProcessGraph} from '../components/process/ProcessGraph'
 import {ProcessGraphList} from '../components/process/ProcessGraphList'
 import {buildFallbackGroups, ProcessTaxonomyModals} from '../components/process/ProcessTaxonomyPanel'
 import {DmnDecisionTableEditor} from '../components/process/designer/DmnDecisionTableEditor'
+import {
+  createScenarioPresetDocument,
+  serializeVisualDocumentToDraftContent,
+  type ScenarioPresetKind,
+} from '../components/process/designer/bpmnCodec'
 import {createDefaultDmnModel, serializeDmnXml} from '../components/process/designer/dmnCodec'
 import {canParseDraftVisually, ProcessVisualDesigner} from '../components/process/designer/ProcessVisualDesigner'
 import {useSyncNotify, useTianjiNotify, type NotifyLevel} from '../components/GlobalNotify'
@@ -234,6 +239,8 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
   const [groupModal, setGroupModal] = useState<Readonly<{mode: 'create'} | {mode: 'edit'; group: ProcessGroupDTO}> | null>(null)
   const [typeModal, setTypeModal] = useState<Readonly<{mode: 'create'; group: ProcessGroupDTO} | {mode: 'edit'; group: ProcessGroupDTO; item: ProcessTypeDTO}> | null>(null)
   const [bindModal, setBindModal] = useState<Readonly<{definitionKey: string; groupCode: string; typeCode: string}> | null>(null)
+  const [validationDrawerOpen, setValidationDrawerOpen] = useState(false)
+  const [publicationDrawerOpen, setPublicationDrawerOpen] = useState(false)
   const [notify, notifyHolder] = useTianjiNotify()
   const preparing = useRef(false)
 
@@ -596,6 +603,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       setValidation(result)
       setSelectedNodeId(undefined)
       setMessage(undefined)
+      setValidationDrawerOpen(true)
     } catch (failure) {
       if (!isCurrent(controller, serial)) return
       setFormError(failure instanceof ApiError && failure.status === 409
@@ -641,6 +649,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
       clearPointer(pointer)
       setMutationState('idle')
       setMessage(`已发布修订 ${outcome.publishedRevision}，发布版本 ${outcome.releaseVersion}。`)
+      setPublicationDrawerOpen(true)
     } catch (failure) {
       if (!isCurrent(controller)) return
       const definiteError = definiteMutationError(failure)
@@ -898,6 +907,21 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
     void sendDiscard({pointer, discard: command})
   }
 
+  const applyScenarioPreset = (preset: ScenarioPresetKind) => {
+    if (!currentDraft || !draftBuffer || !contentEditable) return
+    if (preset === 'minimal') {
+      fillMinimalTemplate()
+      return
+    }
+    const presetDoc = createScenarioPresetDocument(preset, currentDraft.definitionKey, draftBuffer.title)
+    changeContent(source => serializeVisualDocumentToDraftContent(presetDoc, source, 0))
+    setDesignTab('visual')
+    notify.success({
+      title: preset === 'oa_approval' ? '已载入 OA 审批分流模板' : '已载入生产告警诊断与处置模板',
+      description: '已自动生成全局输入/输出结构、节点字段映射与排他网关条件，可直接暂存并校验。',
+    })
+  }
+
   const validationIssues = useMemo(() => validation && !validation.valid ? validation.issues : [], [validation])
 
   const publishDisabledReason = useMemo(() => {
@@ -1019,85 +1043,93 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
   </section>
 
   const stateLabel = currentDraft?.state === 'PUBLISHED' ? '已发布封存' : currentDraft?.state === 'DISCARDED' ? '已放弃' : '编辑中'
-  return <section className="page-stack process-draft-editor" aria-labelledby={embedded ? undefined : 'process-draft-editor-title'} aria-label={embedded ? '编辑流程草稿' : undefined}>
+  const resolvedClassification = currentDraft ? resolveDefinitionClassification(currentDraft.definitionKey, taxonomyTree) : undefined
+
+  return <section className="tj-draft-ide process-draft-editor" aria-labelledby={embedded ? undefined : 'process-draft-editor-title'} aria-label={embedded ? '编辑流程草稿' : undefined}>
     {notifyHolder}
-    <header className="page-heading">
-      {!embedded && (
-        <div>
-          <Typography.Title id="process-draft-editor-title" level={2}>编辑流程草稿</Typography.Title>
-          <Typography.Text type="secondary">{currentDraft?.definitionKey} · 服务端草稿修订独立递增。</Typography.Text>
-        </div>
-      )}
-      <Space wrap>
-        <Tag color={currentDraft?.state === 'EDITING' ? 'processing' : 'default'}>{stateLabel}</Tag>
-        {currentDraft?.state === 'EDITING' && dirty && <Tag color="warning">尚有未暂存修改</Tag>}
-        <Button onClick={() => void queryCurrent()} aria-label="重新读取服务器稿" aria-busy={mutationState === 'reading'}
-          loading={mutationState === 'reading'}
-          disabled={mutationState !== 'idle' || dirty && !requiresReload || !!pending || !!serverRevision}>重新读取服务器稿</Button>
+    <header className="tj-ide-topbar">
+      <Space wrap size={6} align="center">
+        <Button
+          size="small"
+          type="text"
+          icon={<ArrowLeftOutlined />}
+          onClick={() => navigate('/process-definitions')}
+        >
+          返回列表
+        </Button>
+        <Tooltip title="流程名称与分类可在外部流程定义列表点击“编辑信息”调整">
+          <span
+            id={embedded ? undefined : 'process-draft-editor-title'}
+            className="tj-ide-topbar__title"
+            data-testid="draft-header-title"
+          >
+            {draftBuffer?.title || currentDraft?.title || '未命名流程'}
+          </span>
+        </Tooltip>
+        {currentDraft && <Typography.Text code style={{fontSize: 12}}>{currentDraft.definitionKey}</Typography.Text>}
+        {resolvedClassification && (
+          <Tag color={resolvedClassification.builtInFallback ? 'default' : 'geekblue'} style={{margin: 0}}>
+            {resolvedClassification.groupName} / {resolvedClassification.typeName}
+          </Tag>
+        )}
+        <Tag color={currentDraft?.state === 'EDITING' ? 'processing' : 'default'} style={{margin: 0}}>{stateLabel}</Tag>
+        {currentDraft && (
+          <Tag style={{margin: 0}}>
+            <span>当前为已保存修订</span>{' '}<strong>{currentDraft.revision}</strong>
+          </Tag>
+        )}
+        {currentDraft?.state === 'EDITING' && dirty && <Tag color="warning" style={{margin: 0}}>尚有未暂存修改</Tag>}
+        {currentDraft && (
+          <Popover
+            title="草稿技术元数据"
+            trigger={['hover', 'click']}
+            content={(
+              <Space orientation="vertical" size={4} style={{fontSize: 12, maxWidth: 420}}>
+                <div>定义标识：<Typography.Text code>{currentDraft.definitionKey}</Typography.Text></div>
+                <div>来源发布版本：{currentDraft.baseReleaseVersion ?? '新建草稿'}</div>
+                <div>内容摘要：<Typography.Text code copyable>{currentDraft.contentSha256}</Typography.Text></div>
+              </Space>
+            )}
+          >
+            <Button size="small" type="text" icon={<InfoCircleOutlined />} aria-label="草稿元数据" />
+          </Popover>
+        )}
       </Space>
-    </header>
 
-    {currentDraft && <Descriptions size="small" bordered column={{xs: 1, sm: 2, lg: 3}}>
-      <Descriptions.Item label="定义键">{currentDraft.definitionKey}</Descriptions.Item>
-      <Descriptions.Item label="所属分类">
-        {(() => {
-          const resolved = resolveDefinitionClassification(currentDraft.definitionKey, taxonomyTree)
-          return (
-            <Space size={4} wrap>
-              <Tag color={resolved.builtInFallback ? 'default' : 'blue'} style={{margin: 0}}>{resolved.groupName}</Tag>
-              <span>/</span>
-              <Tag color={resolved.builtInFallback ? 'default' : 'geekblue'} style={{margin: 0}}>{resolved.typeName}</Tag>
-              {allows(SAVE_ACTION) && (
-                <Button
-                  type="link"
-                  size="small"
-                  style={{padding: 0}}
-                  icon={<EditOutlined />}
-                  onClick={() => setBindModal({
-                    definitionKey: currentDraft.definitionKey,
-                    groupCode: resolved.groupCode,
-                    typeCode: resolved.typeCode,
-                  })}
-                >
-                  修改
-                </Button>
-              )}
-            </Space>
-          )
-        })()}
-      </Descriptions.Item>
-      <Descriptions.Item label="当前为已保存修订">{currentDraft.revision}</Descriptions.Item>
-      <Descriptions.Item label="内容摘要"><Typography.Text code copyable>{currentDraft.contentSha256}</Typography.Text></Descriptions.Item>
-      <Descriptions.Item label="来源发布版本">{currentDraft.baseReleaseVersion ?? '新建草稿'}</Descriptions.Item>
-      {currentDraft.publication && <Descriptions.Item label="发布版本">{currentDraft.publication.releaseVersion}</Descriptions.Item>}
-    </Descriptions>}
+      {currentDraft && draftBuffer && (
+        <Segmented
+          size="small"
+          aria-label="设计器视图切换"
+          value={designTab}
+          options={[
+            {value: 'visual', label: '图形化编排'},
+            {value: 'dmn', label: `DMN 决策表 (${(draftBuffer.content.models ?? []).filter(m => m.type === 'DMN').length})`},
+            {value: 'source', label: '源码视图 (高级)'},
+          ]}
+          onChange={val => setDesignTab(val as 'visual' | 'dmn' | 'source')}
+        />
+      )}
 
-    {currentDraft && draftBuffer && <>
-      <section style={{display: 'grid', gap: 16, minWidth: 0}} aria-label="草稿正文">
-        <Typography.Title level={3}>基本信息</Typography.Title>
-        <label htmlFor="draft-title">草稿标题</label>
-        <Input id="draft-title" value={draftBuffer.title} maxLength={256} disabled={!contentEditable}
-          onChange={event => updateBuffer(current => ({...current, title: event.target.value}))} />
-
-        <Divider />
-        <div className="page-heading" style={{alignItems: 'center'}}>
-          <Space wrap align="center">
-            <Typography.Title level={3} style={{marginBottom: 0}}>流程设计器</Typography.Title>
-            <Segmented
-              aria-label="设计器视图切换"
-              value={designTab}
-              options={[
-                {value: 'visual', label: '图形化编排'},
-                {value: 'dmn', label: `DMN 决策表 (${(draftBuffer.content.models ?? []).filter(m => m.type === 'DMN').length})`},
-                {value: 'source', label: '源码视图 (高级)'},
-              ]}
-              onChange={val => setDesignTab(val as 'visual' | 'dmn' | 'source')}
-            />
-          </Space>
-          {contentEditable && <Space wrap>
-            <Button onClick={fillMinimalTemplate}>填充最小可发布模板</Button>
+      <Space wrap size={6} align="center">
+        {currentDraft && draftBuffer && contentEditable && (
+          <>
+            <Space.Compact size="small">
+              <Button size="small" onClick={fillMinimalTemplate}>填充最小可发布模板</Button>
+              <Dropdown
+                menu={{
+                  items: [
+                    {key: 'oa_approval', label: 'OA 审批分流示例模板'},
+                    {key: 'ops_alert', label: '生产告警诊断与处置模板'},
+                  ],
+                  onClick: ({key}) => applyScenarioPreset(key as ScenarioPresetKind),
+                }}
+              >
+                <Button size="small" icon={<DownOutlined />} aria-label="更多场景模板" />
+              </Dropdown>
+            </Space.Compact>
             {designTab === 'dmn' && (
               <Button
+                size="small"
                 type="primary"
                 icon={<PlusOutlined />}
                 onClick={() => changeContent(source => {
@@ -1120,17 +1152,92 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
                 新建 DMN 决策表
               </Button>
             )}
-            {designTab === 'source' && <>
-              <Button onClick={() => changeContent(source => ({...source, models: [
-                ...(source.models ?? []), {type: 'BPMN', definitionKey: (source.models?.length ?? 0) === 0 ? currentDraft.definitionKey : '', xml: ''},
-              ]}))}>添加 BPMN 模型</Button>
-              <Button onClick={() => changeContent(source => ({...source, models: [
-                ...(source.models ?? []), {type: 'DMN', definitionKey: '', xml: ''},
-              ]}))}>添加 DMN 模型</Button>
-            </>}
-          </Space>}
-        </div>
+            {designTab === 'source' && (
+              <>
+                <Button size="small" onClick={() => changeContent(source => ({...source, models: [
+                  ...(source.models ?? []), {type: 'BPMN', definitionKey: (source.models?.length ?? 0) === 0 ? currentDraft.definitionKey : '', xml: ''},
+                ]}))}>添加 BPMN 模型</Button>
+                <Button size="small" onClick={() => changeContent(source => ({...source, models: [
+                  ...(source.models ?? []), {type: 'DMN', definitionKey: '', xml: ''},
+                ]}))}>添加 DMN 模型</Button>
+              </>
+            )}
+          </>
+        )}
 
+        {currentDraft?.state === 'EDITING' && (
+          <>
+            <Button size="small" type="primary" onClick={saveBuffer} disabled={!canSave}>
+              {mutationState === 'saving' ? '正在暂存' : `暂存修订 ${currentDraft.revision}`}
+            </Button>
+            <Button size="small" onClick={() => void startValidation()} disabled={!canValidate}>
+              {mutationState === 'validating' ? '正在校验' : '校验已保存修订'}
+            </Button>
+            <Space.Compact size="small">
+              <Input
+                size="small"
+                id="draft-release-version"
+                aria-label="发布版本号"
+                placeholder="发布版本号 (如 v1.0.0)"
+                style={{width: 152}}
+                value={releaseVersion}
+                maxLength={128}
+                disabled={pending?.operation === 'PUBLISH' || pending?.operation === 'DISCARD'}
+                onChange={event => setReleaseVersion(event.target.value)}
+              />
+              <Tooltip title={publishDisabledReason}>
+                <span>
+                  <Button size="small" onClick={openPublishConfirmation} disabled={!canPublish}>发布已保存修订</Button>
+                </span>
+              </Tooltip>
+            </Space.Compact>
+          </>
+        )}
+
+        {validation && (
+          <Button
+            size="small"
+            onClick={() => setValidationDrawerOpen(true)}
+          >
+            {validation.valid ? '校验结果: 通过' : `校验问题 (${validationIssues.length})`}
+          </Button>
+        )}
+
+        {currentDraft?.publication && (
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            onClick={() => setPublicationDrawerOpen(true)}
+          >
+            已发布 {currentDraft.publication.releaseVersion} · 生效管理
+          </Button>
+        )}
+
+        <Button
+          size="small"
+          onClick={() => void queryCurrent()}
+          aria-label="重新读取服务器稿"
+          aria-busy={mutationState === 'reading'}
+          loading={mutationState === 'reading'}
+          disabled={mutationState !== 'idle' || dirty && !requiresReload || !!pending || !!serverRevision}
+        >
+          重新读取服务器稿
+        </Button>
+
+        {currentDraft?.state === 'EDITING' && (
+          <Button size="small" danger onClick={openDiscardConfirmation} disabled={!canDiscard}>
+            放弃草稿
+          </Button>
+        )}
+        {currentDraft && currentDraft.state !== 'EDITING' && (
+          <Typography.Text type="secondary" style={{fontSize: 12}}>此草稿已封存</Typography.Text>
+        )}
+      </Space>
+    </header>
+
+    {currentDraft && draftBuffer && (
+      <div className="tj-ide-stage" aria-label="草稿正文">
         {designTab === 'visual' && (
           <ProcessVisualDesigner
             definitionKey={currentDraft.definitionKey}
@@ -1143,7 +1250,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
         )}
 
         {designTab === 'dmn' && (
-          <Space orientation="vertical" size="middle" className="full-width">
+          <div className="tj-ide-scroll-pane">
             {(draftBuffer.content.models ?? []).filter(m => m.type === 'DMN').length === 0 && (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -1182,151 +1289,141 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
                 </div>
               )
             })}
+          </div>
+        )}
+
+        {designTab === 'source' && (
+          <div className="tj-ide-scroll-pane">
+            {draftBuffer.content.models === null && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="模型内容尚未设置。选择 BPMN 或 DMN 可创建模型草稿。" />}
+            {draftBuffer.content.models?.map((model, index) => <section key={`${index}-${model.type}`} className="surface-card" style={{padding: 12, border: '1px solid #eef2f7', borderRadius: 8}}>
+              <div className="page-heading">
+                <Typography.Title level={4} style={{marginBottom: 8}}>{model.type} 模型 {index + 1}</Typography.Title>
+                {contentEditable && <Button size="small" danger onClick={() => changeContent(source => ({...source,
+                  models: (source.models ?? []).filter((_, row) => row !== index)}))}>移除模型 {index + 1}</Button>}
+              </div>
+              <div style={{display: 'grid', gridTemplateColumns: '180px minmax(0, 1fr)', gap: 10, marginBottom: 8}}>
+                <div>
+                  <label htmlFor={`model-type-${index}`}>模型类型</label>
+                  <Select id={`model-type-${index}`} aria-label={`模型类型 ${index + 1}`} className="full-width" value={model.type}
+                    disabled={!contentEditable} options={[{value: 'BPMN', label: 'BPMN'}, {value: 'DMN', label: 'DMN'}]}
+                    onChange={type => changeContent(source => ({...source,
+                      models: (source.models ?? []).map((row, position) => position === index ? {...row, type} : row)}))} />
+                </div>
+                <div>
+                  <label htmlFor={`model-key-${index}`}>模型定义键 {index + 1}</label>
+                  <Input id={`model-key-${index}`} aria-label={`模型定义键 ${index + 1}`} value={model.definitionKey} maxLength={128}
+                    disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
+                      models: (source.models ?? []).map((row, position) => position === index
+                        ? {...row, definitionKey: event.target.value} : row)}))} />
+                </div>
+              </div>
+              <label htmlFor={`model-source-${index}`}>{model.type} 模型 {index + 1} XML</label>
+              <Input.TextArea id={`model-source-${index}`} aria-label={`${model.type} 模型 ${index + 1} XML`}
+                className="process-editor-source" rows={12} spellCheck={false} value={model.xml}
+                disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
+                  models: (source.models ?? []).map((row, position) => position === index
+                    ? {...row, xml: event.target.value} : row)}))} />
+            </section>)}
+
+            <Divider style={{margin: '4px 0'}} />
+            <Typography.Title level={4} style={{margin: 0}}>输入、输出与节点配置 JSON</Typography.Title>
+            {contentFields.map(([field, label]) => {
+              const value = draftBuffer.content[field]
+              return <section key={field} style={{display: 'grid', gap: 6}}>
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+                  <label htmlFor={`draft-source-${field}`}>{label}</label>
+                  <Checkbox checked={value === null} disabled={!contentEditable}
+                    onChange={event => {
+                      const checked = event.target.checked
+                      changeContent(source => ({...source, [field]: checked ? null : ''}))
+                    }}>不设置{label}</Checkbox>
+                </div>
+                <Input.TextArea id={`draft-source-${field}`} className="process-editor-source" rows={6} spellCheck={false}
+                  value={value ?? ''} disabled={!contentEditable || value === null}
+                  onChange={event => changeContent(source => ({...source, [field]: event.target.value}))} />
+              </section>
+            })}
+          </div>
+        )}
+      </div>
+    )}
+
+    {validation && validationDrawerOpen && (
+      <section className="tj-ide-dock" aria-labelledby="draft-validation-title">
+        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
+          <Space size={8} wrap>
+            <strong id="draft-validation-title" style={{fontSize: 13}}>已保存修订校验</strong>
+            <Tag color={validation.valid ? 'success' : 'warning'} style={{margin: 0}}>
+              {validation.valid ? '校验合法' : `${validationIssues.length} 项待修正`}
+            </Tag>
+            <Typography.Text type="secondary" style={{fontSize: 12}}>
+              修订 {validation.revision} · 编译器 {validation.compilerVersion}
+              {validation.sourceManifestSha256 ? ` · 来源摘要 ${validation.sourceManifestSha256.slice(0, 16)}…` : ''}
+            </Typography.Text>
           </Space>
-        )}
-
-        {designTab === 'source' && <>
-          {draftBuffer.content.models === null && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="模型内容尚未设置。选择 BPMN 或 DMN 可创建模型草稿。" />}
-          {draftBuffer.content.models?.map((model, index) => <section key={`${index}-${model.type}`} className="surface-card">
-            <div className="page-heading">
-              <Typography.Title level={4}>{model.type} 模型 {index + 1}</Typography.Title>
-              {contentEditable && <Button danger onClick={() => changeContent(source => ({...source,
-                models: (source.models ?? []).filter((_, row) => row !== index)}))}>移除模型 {index + 1}</Button>}
-            </div>
-            <label htmlFor={`model-type-${index}`}>模型类型</label>
-            <Select id={`model-type-${index}`} aria-label={`模型类型 ${index + 1}`} value={model.type}
-              disabled={!contentEditable} options={[{value: 'BPMN', label: 'BPMN'}, {value: 'DMN', label: 'DMN'}]}
-              onChange={type => changeContent(source => ({...source,
-                models: (source.models ?? []).map((row, position) => position === index ? {...row, type} : row)}))} />
-            <label htmlFor={`model-key-${index}`}>模型定义键 {index + 1}</label>
-            <Input id={`model-key-${index}`} aria-label={`模型定义键 ${index + 1}`} value={model.definitionKey} maxLength={128}
-              disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
-                models: (source.models ?? []).map((row, position) => position === index
-                  ? {...row, definitionKey: event.target.value} : row)}))} />
-            <label htmlFor={`model-source-${index}`}>{model.type} 模型 {index + 1} XML</label>
-            <Input.TextArea id={`model-source-${index}`} aria-label={`${model.type} 模型 ${index + 1} XML`}
-              className="process-editor-source" rows={14} spellCheck={false} value={model.xml}
-              disabled={!contentEditable} onChange={event => changeContent(source => ({...source,
-                models: (source.models ?? []).map((row, position) => position === index
-                  ? {...row, xml: event.target.value} : row)}))} />
-          </section>)}
-
-          <Divider />
-          <Typography.Title level={3}>输入、输出与节点配置</Typography.Title>
-          <Typography.Text type="secondary">
-            暂存草稿时可保留未设置状态；执行“校验已保存修订”与“发布已保存修订”前，四项均需填写有效 JSON（无额外字段时可点击上方“初始化最小可发布画布”）。
-          </Typography.Text>
-          {contentFields.map(([field, label]) => {
-            const value = draftBuffer.content[field]
-            return <section key={field} className="page-stack">
-              <label htmlFor={`draft-source-${field}`}>{label}</label>
-              <Checkbox checked={value === null} disabled={!contentEditable}
-                onChange={event => {
-                  const checked = event.target.checked
-                  changeContent(source => ({...source, [field]: checked ? null : ''}))
-                }}>不设置{label}</Checkbox>
-              <Input.TextArea id={`draft-source-${field}`} className="process-editor-source" rows={7} spellCheck={false}
-                value={value ?? ''} disabled={!contentEditable || value === null}
-                onChange={event => changeContent(source => ({...source, [field]: event.target.value}))} />
-            </section>
-          })}
-        </>}
-      </section>
-
-      {validation && (
-        <Card
-          size="small"
-          aria-labelledby="draft-validation-title"
-          title={(
-            <Space size={8} wrap>
-              <span id="draft-validation-title">已保存修订校验</span>
-              <Tag color={validation.valid ? 'success' : 'warning'} style={{margin: 0}}>
-                {validation.valid ? '校验合法' : `${validationIssues.length} 项待修正`}
-              </Tag>
-              <Typography.Text type="secondary" style={{fontSize: 12, fontWeight: 400}}>
-                修订 {validation.revision} · 编译器 {validation.compilerVersion}
-                {validation.sourceManifestSha256 ? ` · 来源摘要 ${validation.sourceManifestSha256.slice(0, 16)}…` : ''}
-              </Typography.Text>
+          <Button
+            size="small"
+            type="text"
+            icon={<CloseOutlined />}
+            aria-label="收起校验面板"
+            onClick={() => setValidationDrawerOpen(false)}
+          />
+        </div>
+        {validation.valid ? (
+          validation.graph ? (
+            <Space orientation="vertical" size="small" className="full-width">
+              <ProcessGraph graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
+                onSelectNode={setSelectedNodeId} />
+              <ProcessGraphList graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
+                onSelectNode={setSelectedNodeId} />
             </Space>
-          )}
-        >
-          {validation.valid ? (
-            validation.graph ? (
-              <Space orientation="vertical" size="small" className="full-width">
-                <ProcessGraph graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
-                  onSelectNode={setSelectedNodeId} />
-                <ProcessGraphList graph={validation.graph} executions={[]} selectedNodeId={selectedNodeId}
-                  onSelectNode={setSelectedNodeId} />
-              </Space>
-            ) : (
-              <Typography.Text type="secondary">当前修订已通过编译器校验。</Typography.Text>
-            )
           ) : (
-            <ul style={{margin: 0, paddingInlineStart: 18}}>
-              {validationIssues.map((issue, index) => (
-                <li key={`${issue.path}-${index}`} style={{marginBottom: 4}}>
-                  <Typography.Text code>{issue.path}</Typography.Text>
-                  {issue.nodeId && <> · 节点 {issue.nodeId}</>}
-                  {' · '}{issue.message}{' · '}<Tag color="warning" style={{margin: 0}}>{issue.code}</Tag>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      )}
-
-      {currentDraft.publication && (
-        <section style={{display: 'grid', gap: 12, minWidth: 0}} aria-label="已发布成果">
-          <Descriptions size="small" bordered column={{xs: 1, sm: 3}}>
-            <Descriptions.Item label="已发布修订">{currentDraft.publication.publishedRevision}</Descriptions.Item>
-            <Descriptions.Item label="发布版本"><Tag color="success">{currentDraft.publication.releaseVersion}</Tag></Descriptions.Item>
-            <Descriptions.Item label="来源摘要">
-              <Typography.Text code copyable>{currentDraft.publication.sourceManifestSha256}</Typography.Text>
-            </Descriptions.Item>
-          </Descriptions>
-          <ProcessActivationPanel definitionKey={currentDraft.definitionKey}
-            releaseVersion={currentDraft.publication.releaseVersion} baseReleaseVersion={currentDraft.baseReleaseVersion} />
-        </section>
-      )}
-
-      <Divider style={{margin: '4px 0'}} />
-      <Space orientation="vertical" size={6} className="full-width">
-        <Space wrap align="center">
-          {currentDraft.state === 'EDITING' && <>
-            <Button type="primary" onClick={saveBuffer} disabled={!canSave}>
-              {mutationState === 'saving' ? '正在暂存' : `暂存修订 ${currentDraft.revision}`}
-            </Button>
-            <Button onClick={() => void startValidation()} disabled={!canValidate}>
-              {mutationState === 'validating' ? '正在校验' : '校验已保存修订'}
-            </Button>
-            <label htmlFor="draft-release-version">发布版本号</label>
-            <Input
-              id="draft-release-version"
-              aria-label="发布版本号"
-              placeholder="例如：v1.0.0 或 1"
-              style={{width: 180}}
-              value={releaseVersion}
-              maxLength={128}
-              disabled={pending?.operation === 'PUBLISH' || pending?.operation === 'DISCARD'}
-              onChange={event => setReleaseVersion(event.target.value)}
-            />
-            <Tooltip title={publishDisabledReason}>
-              <span>
-                <Button onClick={openPublishConfirmation} disabled={!canPublish}>发布已保存修订</Button>
-              </span>
-            </Tooltip>
-            <Button danger onClick={openDiscardConfirmation} disabled={!canDiscard}>放弃草稿</Button>
-          </>}
-          {currentDraft.state !== 'EDITING' && <Typography.Text type="secondary">此草稿已封存，正文为只读状态。</Typography.Text>}
-        </Space>
-        {currentDraft.state === 'EDITING' && publishDisabledReason && (
-          <Typography.Text type="secondary" style={{fontSize: 12}}>
-            发布引导：{publishDisabledReason}
-          </Typography.Text>
+            <Typography.Text type="secondary">当前修订已通过编译器校验。</Typography.Text>
+          )
+        ) : (
+          <ul style={{margin: 0, paddingInlineStart: 18}}>
+            {validationIssues.map((issue, index) => (
+              <li key={`${issue.path}-${index}`} style={{marginBottom: 4}}>
+                <Typography.Text code>{issue.path}</Typography.Text>
+                {issue.nodeId && <> · 节点 {issue.nodeId}</>}
+                {' · '}{issue.message}{' · '}<Tag color="warning" style={{margin: 0}}>{issue.code}</Tag>
+              </li>
+            ))}
+          </ul>
         )}
-      </Space>
-    </>}
+      </section>
+    )}
+
+    {currentDraft?.publication && (publicationDrawerOpen || currentDraft.state === 'PUBLISHED') && (
+      <section className="tj-ide-dock tj-ide-dock--Tall" aria-label="已发布成果">
+        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
+          <Space size={8} wrap>
+            <strong style={{fontSize: 13}}>已发布成果与生效状态</strong>
+            <Tag color="success" style={{margin: 0}}>{currentDraft.publication.releaseVersion}</Tag>
+            <Typography.Text type="secondary" style={{fontSize: 12}}>
+              已发布修订 {currentDraft.publication.publishedRevision}
+            </Typography.Text>
+          </Space>
+          {currentDraft.state !== 'PUBLISHED' && (
+            <Button
+              size="small"
+              type="text"
+              icon={<CloseOutlined />}
+              aria-label="收起生效面板"
+              onClick={() => setPublicationDrawerOpen(false)}
+            />
+          )}
+        </div>
+        <div style={{display: 'grid', gap: 10, minWidth: 0}}>
+          <ProcessActivationPanel
+            definitionKey={currentDraft.definitionKey}
+            releaseVersion={currentDraft.publication.releaseVersion}
+            baseReleaseVersion={currentDraft.baseReleaseVersion}
+          />
+        </div>
+      </section>
+    )}
 
     <Modal title="确认发布固定修订" open={publishOpen} okText="确认发布" cancelText="返回编辑"
       onCancel={() => setPublishOpen(false)} onOk={confirmPublish}>
