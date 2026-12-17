@@ -1244,6 +1244,7 @@ function DraftEditor({draftId, tenantId, issuer, subject, epoch}: {
             title={draftBuffer.title}
             content={draftBuffer.content}
             editable={contentEditable}
+            tenant={tenantId}
             onChangeContent={nextContent => changeContent(() => nextContent)}
             onSwitchToSource={() => setDesignTab('source')}
           />

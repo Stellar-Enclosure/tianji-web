@@ -13,6 +13,8 @@ import {
   Tag,
   Typography,
 } from 'antd'
+import {useEffect, useState} from 'react'
+import {agentApi, type SiAgentSummary} from '../../../api/agent'
 import type {DraftModelSourceVO} from '../../../api/processDrafts'
 import {
   computeSchemaSha256,
@@ -547,6 +549,7 @@ export function ProcessInspectorPanel({
   selectedNodeId,
   selectedEdgeId,
   editable,
+  tenant,
   onChangeDocument,
   onDeleteNode,
   onRenameNode,
@@ -557,6 +560,7 @@ export function ProcessInspectorPanel({
   selectedNodeId?: string
   selectedEdgeId?: string
   editable: boolean
+  tenant?: string
   onChangeDocument: (next: VisualProcessDocument) => void
   onDeleteNode: (nodeId: string) => void
   onRenameNode: (oldId: string, newId: string) => void
@@ -566,6 +570,24 @@ export function ProcessInspectorPanel({
   const selectedEdge = !selectedNode && selectedEdgeId ? document.edges.find(e => e.id === selectedEdgeId) : undefined
   const dmnModels = allModels.filter(m => m.type === 'DMN' && m.definitionKey.trim())
   const childBpmnModels = allModels.filter(m => m.type === 'BPMN' && m.definitionKey.trim() && m.definitionKey !== document.definitionKey)
+
+  const [siAgentCache, setSiAgentCache] = useState<{tenant?: string; items: readonly SiAgentSummary[]}>({items: []})
+  const siAgents = siAgentCache.tenant === tenant ? siAgentCache.items : []
+  const siAgentsLoading = Boolean(
+    tenant && selectedNode?.kind === 'AGENT' && typeof agentApi.listSiAgents === 'function' && siAgentCache.tenant !== tenant,
+  )
+
+  useEffect(() => {
+    if (!tenant || selectedNode?.kind !== 'AGENT' || typeof agentApi.listSiAgents !== 'function') return
+    if (siAgentCache.tenant === tenant) return
+    const controller = new AbortController()
+    void agentApi.listSiAgents(tenant, controller.signal).then(items => {
+      if (!controller.signal.aborted) setSiAgentCache({tenant, items})
+    }).catch(() => {
+      if (!controller.signal.aborted) setSiAgentCache({tenant, items: []})
+    })
+    return () => controller.abort()
+  }, [tenant, selectedNode?.kind, siAgentCache.tenant])
 
   const globalInputFields = schemaToFieldRows(document.inputSchema)
   const globalOutputFields = schemaToFieldRows(document.outputSchema)
@@ -957,6 +979,40 @@ export function ProcessInspectorPanel({
             {selectedNode.kind === 'AGENT' && binding?.agent && (
               <>
                 <Divider style={{margin: '6px 0'}} />
+                <div>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>选择天枢已发布 Agent（自动填充版本与摘要）</Typography.Text>
+                  <Select
+                    size="small"
+                    className="full-width"
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    disabled={!editable}
+                    loading={siAgentsLoading}
+                    placeholder={siAgents.length > 0 ? '从天枢 SI 目录选择 Agent' : '暂无可加载的天枢已发布 Agent，可手动输入'}
+                    value={siAgents.some(a => a.resourceKey === binding.agent!.defaultTemplate.key)
+                      ? binding.agent.defaultTemplate.key
+                      : undefined}
+                    options={siAgents.map(a => ({
+                      value: a.resourceKey,
+                      label: `${a.displayName} (${a.resourceKey} · v${a.version} · ${a.modelKey})`,
+                    }))}
+                    onChange={(selectedKey: string | undefined) => {
+                      if (!selectedKey) return
+                      const picked = siAgents.find(a => a.resourceKey === selectedKey)
+                      if (!picked) return
+                      const nextTpl = {
+                        key: picked.resourceKey,
+                        version: picked.version,
+                        contentSha256: picked.contentSha256,
+                      }
+                      updateNodeBinding(selectedNode.id, b => ({
+                        ...b,
+                        agent: {...b.agent!, defaultTemplate: nextTpl, allowedTemplates: [nextTpl]},
+                      }))
+                    }}
+                  />
+                </div>
                 <div>
                   <Typography.Text type="secondary" style={{fontSize: 12}}>Agent 模板标识 (defaultTemplate.key)</Typography.Text>
                   <Input

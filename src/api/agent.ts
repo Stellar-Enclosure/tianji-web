@@ -47,6 +47,83 @@ export type AgentResult = Readonly<{
 export type CancelCommand = Readonly<{runId: string; commandId: string; expectedRevision: number; reason: string}>
 export type CancelResult = Readonly<{runId: string; accepted: boolean; status: RunStatus; revision: number}>
 
+export type SiAgentSummary = Readonly<{
+  resourceId: number
+  resourceKey: string
+  displayName: string
+  description: string
+  envCode: string
+  version: number
+  contentSha256: string
+  modelKey: string
+  systemInstruction: string
+  promptKeys: readonly string[]
+  skillKeys: readonly string[]
+  mcpServerKeys: readonly string[]
+  capabilities: readonly string[]
+  ragEnabled: boolean
+  inputSchema: Readonly<Record<string, unknown>>
+  outputSchema: Readonly<Record<string, unknown>>
+  tags: readonly string[]
+}>
+
+export type YaoguangKnowledgeBase = Readonly<{
+  id: string
+  name: string
+  description: string
+  kbScope: string
+  visibility: string
+  chatModel: string
+  embeddingModel: string
+  documentCount: number
+}>
+
+export type SiAgentToolTrace = Readonly<{
+  toolName: string
+  argumentsJson: string
+  hitCount: number
+  latencyMs: number
+  status: string
+}>
+
+export type YaoguangCitation = Readonly<{
+  kbId: string
+  kbName: string
+  kbScope: string
+  chunkId: string
+  documentId: string
+  title: string
+  fileName: string
+  headingPath: string
+  excerpt: string
+  score: number
+}>
+
+export type SiAgentExecutionResult = Readonly<{
+  runId: string
+  status: string
+  agentKey: string
+  agentDisplayName: string
+  agentVersion: number
+  contentSha256: string
+  modelName: string
+  engine: string
+  answer: string
+  toolCalls: readonly SiAgentToolTrace[]
+  citations: readonly YaoguangCitation[]
+  usage: Readonly<{inputTokens: number; outputTokens: number; totalTokens: number}>
+  durationMs: number
+}>
+
+export type ExecuteSiAgentRequest = Readonly<{
+  agentKey: string
+  version?: number
+  prompt: string
+  kbIds?: readonly string[]
+  enableRag?: boolean
+  topK?: number
+}>
+
 const BASE = '/api/tianji/v1/agent-runs'
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
@@ -182,6 +259,22 @@ export const agentApi = {
       || typeof value.status !== 'string' || !RUN_STATUSES.includes(value.status as RunStatus)
       || !integer(value.revision, 0)) return invalid()
     return {runId: command.runId, accepted: value.accepted, status: value.status as RunStatus, revision: value.revision}
+  },
+  async listSiAgents(tenant: string, signal?: AbortSignal): Promise<readonly SiAgentSummary[]> {
+    const value = await requestJson<unknown>(`${BASE}/catalog/si-agents`, tenant, {signal})
+    if (!record(value) || !Array.isArray(value.items)) return []
+    return value.items as SiAgentSummary[]
+  },
+  async listKnowledgeBases(tenant: string, signal?: AbortSignal): Promise<readonly YaoguangKnowledgeBase[]> {
+    const value = await requestJson<unknown>(`${BASE}/catalog/knowledge-bases`, tenant, {signal})
+    if (!record(value) || !Array.isArray(value.items)) return []
+    return value.items as YaoguangKnowledgeBase[]
+  },
+  async executeSiAgent(tenant: string, request: ExecuteSiAgentRequest, signal?: AbortSignal): Promise<SiAgentExecutionResult> {
+    const value = await requestJson<unknown>(`${BASE}/execute-si`, tenant,
+      {method: 'POST', body: JSON.stringify(request), signal})
+    if (!record(value) || typeof value.runId !== 'string' || typeof value.answer !== 'string') return invalid()
+    return value as SiAgentExecutionResult
   },
 }
 

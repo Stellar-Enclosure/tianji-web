@@ -132,6 +132,7 @@ export function ProcessVisualDesigner({
   title,
   content,
   editable,
+  tenant,
   onChangeContent,
   onSwitchToSource,
 }: {
@@ -139,6 +140,7 @@ export function ProcessVisualDesigner({
   title: string
   content: DraftContentVO
   editable: boolean
+  tenant?: string
   onChangeContent: (next: DraftContentVO) => void
   onSwitchToSource: () => void
 }) {
@@ -565,6 +567,7 @@ export function ProcessVisualDesigner({
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
             editable={editable}
+            tenant={tenant}
             onChangeDocument={commitDocument}
             onDeleteNode={handleDeleteNode}
             onRenameNode={handleRenameNode}
