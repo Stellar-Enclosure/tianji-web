@@ -21,6 +21,7 @@ import {
   type ProcessTaxonomyTreeDTO,
   type ProcessTypeDTO,
 } from '../../api/processTaxonomy'
+import {useTianjiLocale, type TianjiLocale} from '../../i18n/tianshuI18n'
 import {useTianjiNotify} from '../GlobalNotify'
 
 export type SelectedTaxonomyFilter = Readonly<{
@@ -35,13 +36,17 @@ function nextCommandId(prefix: string): string {
   return `${prefix}-${uuid}`
 }
 
-export function buildFallbackGroups(tree: ProcessTaxonomyTreeDTO | undefined): readonly ProcessGroupDTO[] {
+export function buildFallbackGroups(
+  tree: ProcessTaxonomyTreeDTO | undefined,
+  locale: TianjiLocale = 'zh-CN',
+): readonly ProcessGroupDTO[] {
   if (tree && tree.groups.length > 0) return tree.groups
+  const isEn = locale === 'en-US'
   const epoch = '1970-01-01T00:00:00.000000Z'
   return [{
     groupCode: DEFAULT_GROUP_CODE,
-    name: DEFAULT_GROUP_NAME,
-    description: '系统内置默认分组',
+    name: isEn ? 'Default Group' : DEFAULT_GROUP_NAME,
+    description: isEn ? 'Built-in default group' : '系统内置默认分组',
     builtIn: true,
     enabled: true,
     definitionCount: 0,
@@ -50,8 +55,8 @@ export function buildFallbackGroups(tree: ProcessTaxonomyTreeDTO | undefined): r
     types: [{
       typeCode: DEFAULT_TYPE_CODE,
       groupCode: DEFAULT_GROUP_CODE,
-      name: DEFAULT_TYPE_NAME,
-      description: '系统内置未分类类型',
+      name: isEn ? 'Uncategorized' : DEFAULT_TYPE_NAME,
+      description: isEn ? 'Built-in uncategorized type' : '系统内置未分类类型',
       builtIn: true,
       enabled: true,
       definitionCount: 0,
@@ -92,6 +97,7 @@ export function ProcessTaxonomyModals({
   onOpenQuickGroup?: () => void
   onOpenQuickType?: (group: ProcessGroupDTO) => void
 }) {
+  const {isEn} = useTianjiLocale()
   const [notify, notifyHolder] = useTianjiNotify()
   const [groupName, setGroupName] = useState('')
   const [groupDescription, setGroupDescription] = useState('')
@@ -150,7 +156,7 @@ export function ProcessTaxonomyModals({
   const submitGroup = async () => {
     if (!groupModal || !canManage || groupSaving) return
     if (!groupName.trim()) {
-      notify.warning('请填写分组名称。')
+      notify.warning(isEn ? 'Please enter a group name.' : '请填写分组名称。')
       return
     }
     setGroupSaving(true)
@@ -168,14 +174,22 @@ export function ProcessTaxonomyModals({
           commandId: nextCommandId('pg-update'),
         })
       notify.success(groupModal.mode === 'create'
-        ? {title: '流程分组已创建', description: `分组“${saved.name}”创建成功，可在其下继续新建流程类型。`}
-        : {title: '流程分组已保存', description: `分组“${saved.name}”已更新。`})
+        ? {
+          title: isEn ? 'Process group created' : '流程分组已创建',
+          description: isEn
+            ? `Group "${saved.name}" created. You can now add process types under it.`
+            : `分组“${saved.name}”创建成功，可在其下继续新建流程类型。`,
+        }
+        : {
+          title: isEn ? 'Process group saved' : '流程分组已保存',
+          description: isEn ? `Group "${saved.name}" has been updated.` : `分组“${saved.name}”已更新。`,
+        })
       onGroupSaved(saved)
       onCloseGroupModal()
     } catch (failure) {
       notify.error(failure instanceof ApiError && failure.status === 409
-        ? '分组名称已存在，请更换其他名称。'
-        : '保存分组失败，请检查名称后重试。')
+        ? (isEn ? 'A group with this name already exists. Choose another name.' : '分组名称已存在，请更换其他名称。')
+        : (isEn ? 'Failed to save group. Check the name and retry.' : '保存分组失败，请检查名称后重试。'))
     } finally {
       setGroupSaving(false)
     }
@@ -184,7 +198,7 @@ export function ProcessTaxonomyModals({
   const submitType = async () => {
     if (!typeModal || !canManage || typeSaving) return
     if (!typeName.trim()) {
-      notify.warning('请填写流程类型名称。')
+      notify.warning(isEn ? 'Please enter a process type name.' : '请填写流程类型名称。')
       return
     }
     setTypeSaving(true)
@@ -202,14 +216,22 @@ export function ProcessTaxonomyModals({
           commandId: nextCommandId('pt-update'),
         })
       notify.success(typeModal.mode === 'create'
-        ? {title: '流程类型已创建', description: `已在“${typeModal.group.name}”下新增类型“${saved.name}”。`}
-        : {title: '流程类型已保存', description: `类型“${saved.name}”已更新。`})
+        ? {
+          title: isEn ? 'Process type created' : '流程类型已创建',
+          description: isEn
+            ? `Added type "${saved.name}" under "${typeModal.group.name}".`
+            : `已在“${typeModal.group.name}”下新增类型“${saved.name}”。`,
+        }
+        : {
+          title: isEn ? 'Process type saved' : '流程类型已保存',
+          description: isEn ? `Type "${saved.name}" has been updated.` : `类型“${saved.name}”已更新。`,
+        })
       onTypeSaved(saved)
       onCloseTypeModal()
     } catch (failure) {
       notify.error(failure instanceof ApiError && failure.status === 409
-        ? '同一分组下已存在同名流程类型，请更换名称。'
-        : '保存流程类型失败，请检查名称后重试。')
+        ? (isEn ? 'A process type with this name already exists in this group.' : '同一分组下已存在同名流程类型，请更换名称。')
+        : (isEn ? 'Failed to save process type. Check the name and retry.' : '保存流程类型失败，请检查名称后重试。'))
     } finally {
       setTypeSaving(false)
     }
@@ -218,7 +240,7 @@ export function ProcessTaxonomyModals({
   const submitBind = async () => {
     if (!bindModal || !canManage || bindSaving) return
     if (!bindGroupCode || !bindTypeCode) {
-      notify.warning('请选择所属分组和流程类型。')
+      notify.warning(isEn ? 'Please select both a group and a process type.' : '请选择所属分组和流程类型。')
       return
     }
     setBindSaving(true)
@@ -229,13 +251,17 @@ export function ProcessTaxonomyModals({
         commandId: nextCommandId('pd-bind'),
       })
       notify.success({
-        title: '流程分类已更新',
-        description: `${saved.definitionKey} 已归属至“${saved.groupName} / ${saved.typeName}”。`,
+        title: isEn ? 'Process classification updated' : '流程分类已更新',
+        description: isEn
+          ? `${saved.definitionKey} is now assigned to "${saved.groupName} / ${saved.typeName}".`
+          : `${saved.definitionKey} 已归属至“${saved.groupName} / ${saved.typeName}”。`,
       })
       onClassificationBound(saved)
       onCloseBindModal()
     } catch {
-      notify.error('保存流程分类归属失败，请确认所选分组与类型有效后重试。')
+      notify.error(isEn
+        ? 'Failed to update classification. Ensure the selected group and type are valid.'
+        : '保存流程分类归属失败，请确认所选分组与类型有效后重试。')
     } finally {
       setBindSaving(false)
     }
@@ -245,39 +271,39 @@ export function ProcessTaxonomyModals({
     <>
       {notifyHolder}
       <Modal
-        title={groupModal?.mode === 'edit' ? '编辑流程分组' : '新建流程分组'}
+        title={groupModal?.mode === 'edit' ? (isEn ? 'Edit Process Group' : '编辑流程分组') : (isEn ? 'New Process Group' : '新建流程分组')}
         open={groupModal !== null}
-        okText={groupModal?.mode === 'edit' ? '保存分组' : '创建分组'}
-        cancelText="取消"
+        okText={groupModal?.mode === 'edit' ? (isEn ? 'Save Group' : '保存分组') : (isEn ? 'Create Group' : '创建分组')}
+        cancelText={isEn ? 'Cancel' : '取消'}
         confirmLoading={groupSaving}
         onCancel={onCloseGroupModal}
         onOk={() => void submitGroup()}
         destroyOnHidden
       >
         <Space orientation="vertical" size="small" className="full-width">
-          <label htmlFor="taxonomy-group-name">分组名称</label>
+          <label htmlFor="taxonomy-group-name">{isEn ? 'Group Name' : '分组名称'}</label>
           <Input
             id="taxonomy-group-name"
-            aria-label="分组名称"
+            aria-label={isEn ? 'Group Name' : '分组名称'}
             autoComplete="off"
             maxLength={64}
-            placeholder="例如：财务审批、人事协同"
+            placeholder={isEn ? 'e.g. Finance Approval, HR Operations' : '例如：财务审批、人事协同'}
             value={groupName}
             onChange={event => setGroupName(event.target.value)}
           />
-          <label htmlFor="taxonomy-group-desc">分组说明（可选）</label>
+          <label htmlFor="taxonomy-group-desc">{isEn ? 'Description (Optional)' : '分组说明（可选）'}</label>
           <Input.TextArea
             id="taxonomy-group-desc"
-            aria-label="分组说明（可选）"
+            aria-label={isEn ? 'Description (Optional)' : '分组说明（可选）'}
             rows={3}
             maxLength={256}
-            placeholder="简要说明该分组涵盖的业务领域"
+            placeholder={isEn ? 'Briefly describe the business domain of this group' : '简要说明该分组涵盖的业务领域'}
             value={groupDescription}
             onChange={event => setGroupDescription(event.target.value)}
           />
           {groupModal?.mode === 'edit' && !groupModal.group.builtIn && (
             <Space>
-              <label htmlFor="taxonomy-group-enabled">启用状态</label>
+              <label htmlFor="taxonomy-group-enabled">{isEn ? 'Enabled' : '启用状态'}</label>
               <Switch
                 id="taxonomy-group-enabled"
                 checked={groupEnabled}
@@ -289,10 +315,10 @@ export function ProcessTaxonomyModals({
       </Modal>
 
       <Modal
-        title={typeModal?.mode === 'edit' ? '编辑流程类型' : '新建流程类型'}
+        title={typeModal?.mode === 'edit' ? (isEn ? 'Edit Process Type' : '编辑流程类型') : (isEn ? 'New Process Type' : '新建流程类型')}
         open={typeModal !== null}
-        okText={typeModal?.mode === 'edit' ? '保存类型' : '创建类型'}
-        cancelText="取消"
+        okText={typeModal?.mode === 'edit' ? (isEn ? 'Save Type' : '保存类型') : (isEn ? 'Create Type' : '创建类型')}
+        cancelText={isEn ? 'Cancel' : '取消'}
         confirmLoading={typeSaving}
         onCancel={onCloseTypeModal}
         onOk={() => void submitType()}
@@ -300,32 +326,32 @@ export function ProcessTaxonomyModals({
       >
         <Space orientation="vertical" size="small" className="full-width">
           <div>
-            <Typography.Text type="secondary">所属分组：</Typography.Text>
+            <Typography.Text type="secondary">{isEn ? 'Group:' : '所属分组：'}</Typography.Text>
             <Tag color="blue" style={{marginInlineStart: 6}}>{typeModal?.group.name}</Tag>
           </div>
-          <label htmlFor="taxonomy-type-name">流程类型名称</label>
+          <label htmlFor="taxonomy-type-name">{isEn ? 'Process Type Name' : '流程类型名称'}</label>
           <Input
             id="taxonomy-type-name"
-            aria-label="流程类型名称"
+            aria-label={isEn ? 'Process Type Name' : '流程类型名称'}
             autoComplete="off"
             maxLength={64}
-            placeholder="例如：差旅报销、预算调整"
+            placeholder={isEn ? 'e.g. Travel Expense, Budget Adjustment' : '例如：差旅报销、预算调整'}
             value={typeName}
             onChange={event => setTypeName(event.target.value)}
           />
-          <label htmlFor="taxonomy-type-desc">类型说明（可选）</label>
+          <label htmlFor="taxonomy-type-desc">{isEn ? 'Description (Optional)' : '类型说明（可选）'}</label>
           <Input.TextArea
             id="taxonomy-type-desc"
-            aria-label="类型说明（可选）"
+            aria-label={isEn ? 'Description (Optional)' : '类型说明（可选）'}
             rows={3}
             maxLength={256}
-            placeholder="说明该类型的适用流程场景"
+            placeholder={isEn ? 'Describe applicable process scenarios for this type' : '说明该类型的适用流程场景'}
             value={typeDescription}
             onChange={event => setTypeDescription(event.target.value)}
           />
           {typeModal?.mode === 'edit' && !typeModal.item.builtIn && (
             <Space>
-              <label htmlFor="taxonomy-type-enabled">启用状态</label>
+              <label htmlFor="taxonomy-type-enabled">{isEn ? 'Enabled' : '启用状态'}</label>
               <Switch
                 id="taxonomy-type-enabled"
                 checked={typeEnabled}
@@ -337,10 +363,12 @@ export function ProcessTaxonomyModals({
       </Modal>
 
       <Modal
-        title={bindModal ? `调整流程分类 · ${bindModal.definitionKey}` : '调整流程分类'}
+        title={bindModal
+          ? (isEn ? `Update Classification · ${bindModal.definitionKey}` : `调整流程分类 · ${bindModal.definitionKey}`)
+          : (isEn ? 'Update Classification' : '调整流程分类')}
         open={bindModal !== null}
-        okText="保存分类"
-        cancelText="取消"
+        okText={isEn ? 'Save Classification' : '保存分类'}
+        cancelText={isEn ? 'Cancel' : '取消'}
         confirmLoading={bindSaving}
         onCancel={onCloseBindModal}
         onOk={() => void submitBind()}
@@ -348,16 +376,16 @@ export function ProcessTaxonomyModals({
       >
         <Space orientation="vertical" size="small" className="full-width">
           <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-            <label htmlFor="rebind-group-select">所属分组</label>
+            <label htmlFor="rebind-group-select">{isEn ? 'Group' : '所属分组'}</label>
             {onOpenQuickGroup && (
               <Button type="link" size="small" icon={<PlusOutlined />} onClick={onOpenQuickGroup}>
-                新建分组
+                {isEn ? 'New Group' : '新建分组'}
               </Button>
             )}
           </div>
           <Select
             id="rebind-group-select"
-            aria-label="调整所属分组"
+            aria-label={isEn ? 'Select group' : '调整所属分组'}
             className="full-width"
             value={bindGroupCode || undefined}
             options={groups.filter(g => g.enabled || g.groupCode === bindGroupCode).map(group => ({
@@ -372,7 +400,7 @@ export function ProcessTaxonomyModals({
             }}
           />
           <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-            <label htmlFor="rebind-type-select">流程类型</label>
+            <label htmlFor="rebind-type-select">{isEn ? 'Process Type' : '流程类型'}</label>
             {onOpenQuickType && activeBindGroup && (
               <Button
                 type="link"
@@ -380,16 +408,18 @@ export function ProcessTaxonomyModals({
                 icon={<PlusOutlined />}
                 onClick={() => onOpenQuickType(activeBindGroup)}
               >
-                新建类型
+                {isEn ? 'New Type' : '新建类型'}
               </Button>
             )}
           </div>
           <Select
             id="rebind-type-select"
-            aria-label="调整流程类型"
+            aria-label={isEn ? 'Select process type' : '调整流程类型'}
             className="full-width"
             value={bindTypeCode || undefined}
-            placeholder={activeBindGroup?.types.length ? '请选择流程类型' : '该分组下暂无类型，请先新建类型'}
+            placeholder={activeBindGroup?.types.length
+              ? (isEn ? 'Select a process type' : '请选择流程类型')
+              : (isEn ? 'No types in this group yet; create one first' : '该分组下暂无类型，请先新建类型')}
             options={(activeBindGroup?.types ?? [])
               .filter(item => item.enabled || item.typeCode === bindTypeCode)
               .map(item => ({value: item.typeCode, label: item.name}))}
@@ -420,7 +450,8 @@ export function ProcessTaxonomySidebar({
   onCreateType: (group: ProcessGroupDTO) => void
   onEditType: (group: ProcessGroupDTO, item: ProcessTypeDTO) => void
 }) {
-  const groups = useMemo(() => buildFallbackGroups(tree), [tree])
+  const {locale, isEn} = useTianjiLocale()
+  const groups = useMemo(() => buildFallbackGroups(tree, locale), [locale, tree])
   const [keyword, setKeyword] = useState('')
   const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<ReadonlySet<string>>(() => new Set())
   const normalizedKeyword = keyword.trim().toLowerCase()
@@ -462,9 +493,11 @@ export function ProcessTaxonomySidebar({
       ? `group:${selected.groupCode}`
       : 'all'
 
+  const allProcessesLabel = isEn ? 'All Processes' : '全部流程'
+
   const treeData = useMemo<TreeDataNode[]>(() => {
     const nodes: TreeDataNode[] = []
-    if (!normalizedKeyword || '全部流程'.includes(normalizedKeyword)) {
+    if (!normalizedKeyword || allProcessesLabel.toLowerCase().includes(normalizedKeyword)) {
       nodes.push({
         key: 'all',
         isLeaf: true,
@@ -472,7 +505,7 @@ export function ProcessTaxonomySidebar({
           <div className="tj-tree-node">
             <span className="tj-tree-node__main">
               <AppstoreOutlined className="tj-tree-node__icon" style={{color: '#315acb'}} aria-hidden="true" />
-              <span className="tj-tree-node__label">全部流程</span>
+              <span className="tj-tree-node__label">{allProcessesLabel}</span>
             </span>
             <span className="tj-tree-node__meta">
               <span className="tj-tree-count">{totalCount}</span>
@@ -495,18 +528,18 @@ export function ProcessTaxonomySidebar({
                 ? <FolderOpenOutlined className="tj-tree-node__icon" style={{color: group.enabled ? '#315acb' : '#94a3b8'}} aria-hidden="true" />
                 : <FolderOutlined className="tj-tree-node__icon" style={{color: group.enabled ? '#315acb' : '#94a3b8'}} aria-hidden="true" />}
               <span className="tj-tree-node__label">{group.name}</span>
-              {!group.enabled && <Tag style={{margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 4}}>停用</Tag>}
+              {!group.enabled && <Tag style={{margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 4}}>{isEn ? 'Disabled' : '停用'}</Tag>}
             </span>
             <span className="tj-tree-node__meta">
               {canManage && (
                 <span className="tj-tree-node__actions" onClick={e => e.stopPropagation()}>
-                  <Tooltip title={`在“${group.name}”下新建类型`}>
+                  <Tooltip title={isEn ? `New type under "${group.name}"` : `在“${group.name}”下新建类型`}>
                     <Button
                       type="text"
                       size="small"
                       className="tj-tree-action-btn"
                       icon={<PlusOutlined aria-hidden="true" />}
-                      aria-label={`在 ${group.name} 下新建类型`}
+                      aria-label={isEn ? `New type under ${group.name}` : `在 ${group.name} 下新建类型`}
                       onClick={event => {
                         event.stopPropagation()
                         onCreateType(group)
@@ -514,13 +547,13 @@ export function ProcessTaxonomySidebar({
                     />
                   </Tooltip>
                   {!group.builtIn && (
-                    <Tooltip title={`编辑分组“${group.name}”`}>
+                    <Tooltip title={isEn ? `Edit group "${group.name}"` : `编辑分组“${group.name}”`}>
                       <Button
                         type="text"
                         size="small"
                         className="tj-tree-action-btn"
                         icon={<EditOutlined aria-hidden="true" />}
-                        aria-label={`编辑分组 ${group.name}`}
+                        aria-label={isEn ? `Edit group ${group.name}` : `编辑分组 ${group.name}`}
                         onClick={event => {
                           event.stopPropagation()
                           onEditGroup(group)
@@ -542,18 +575,18 @@ export function ProcessTaxonomySidebar({
               <span className="tj-tree-node__main">
                 <TagOutlined className="tj-tree-node__icon" style={{color: item.enabled ? '#64748b' : '#94a3b8'}} aria-hidden="true" />
                 <span className="tj-tree-node__label">{item.name}</span>
-                {!item.enabled && <Tag style={{margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 4}}>停用</Tag>}
+                {!item.enabled && <Tag style={{margin: 0, fontSize: 11, lineHeight: '16px', paddingInline: 4}}>{isEn ? 'Disabled' : '停用'}</Tag>}
               </span>
               <span className="tj-tree-node__meta">
                 {canManage && !item.builtIn && (
                   <span className="tj-tree-node__actions" onClick={e => e.stopPropagation()}>
-                    <Tooltip title={`编辑类型“${item.name}”`}>
+                    <Tooltip title={isEn ? `Edit type "${item.name}"` : `编辑类型“${item.name}”`}>
                       <Button
                         type="text"
                         size="small"
                         className="tj-tree-action-btn"
                         icon={<EditOutlined aria-hidden="true" />}
-                        aria-label={`编辑类型 ${item.name}`}
+                        aria-label={isEn ? `Edit type ${item.name}` : `编辑类型 ${item.name}`}
                         onClick={event => {
                           event.stopPropagation()
                           onEditType(group, item)
@@ -571,25 +604,25 @@ export function ProcessTaxonomySidebar({
     }
 
     return nodes
-  }, [canManage, expandedSet, filteredGroups, normalizedKeyword, onCreateType, onEditGroup, onEditType, totalCount])
+  }, [allProcessesLabel, canManage, expandedSet, filteredGroups, isEn, normalizedKeyword, onCreateType, onEditGroup, onEditType, totalCount])
 
   return (
     <Card
       size="small"
-      title="流程分类"
+      title={isEn ? 'Categories' : '流程分类'}
       role="complementary"
-      aria-label="流程分类导航"
+      aria-label={isEn ? 'Process category navigation' : '流程分类导航'}
       className="tj-side-card"
       extra={canManage ? (
         <Button
           type="link"
           size="small"
           icon={<PlusOutlined aria-hidden="true" />}
-          aria-label="新建分组"
+          aria-label={isEn ? 'New Group' : '新建分组'}
           style={{paddingInline: 0}}
           onClick={onCreateGroup}
         >
-          新建分组
+          {isEn ? 'New Group' : '新建分组'}
         </Button>
       ) : undefined}
     >
@@ -598,18 +631,18 @@ export function ProcessTaxonomySidebar({
           allowClear
           size="small"
           prefix={<SearchOutlined style={{color: '#94a3b8'}} aria-hidden="true" />}
-          aria-label="搜索分组或类型"
-          placeholder="搜索分组或类型"
+          aria-label={isEn ? 'Search groups or types' : '搜索分组或类型'}
+          placeholder={isEn ? 'Search groups or types' : '搜索分组或类型'}
           value={keyword}
           onChange={event => setKeyword(event.target.value)}
         />
       </div>
-      <div className="tj-taxonomy-tree-scroll" aria-label="流程分组树">
+      <div className="tj-taxonomy-tree-scroll" aria-label={isEn ? 'Process group tree' : '流程分组树'}>
         {treeData.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             style={{marginBlock: 24}}
-            description="未找到匹配的分组或类型"
+            description={isEn ? 'No matching groups or types' : '未找到匹配的分组或类型'}
           />
         ) : (
           <Tree

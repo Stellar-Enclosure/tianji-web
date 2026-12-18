@@ -16,6 +16,7 @@ import {
 import {useEffect, useState} from 'react'
 import {agentApi, type SiAgentSummary} from '../../../api/agent'
 import type {DraftModelSourceVO} from '../../../api/processDrafts'
+import {useTianjiLocale} from '../../../i18n/tianshuI18n'
 import {
   computeSchemaSha256,
   defaultSimpleCondition,
@@ -60,6 +61,27 @@ export const NODE_KIND_LABELS: Record<VisualNodeKind, {label: string; color: str
   MULTI_INSTANCE: {label: '多实例子流程', color: 'processing'},
 }
 
+export const NODE_KIND_LABELS_EN: Record<VisualNodeKind, {label: string; color: string}> = {
+  START: {label: 'Start Event', color: 'green'},
+  END: {label: 'End Event', color: 'volcano'},
+  HUMAN: {label: 'Human Approval', color: 'blue'},
+  SERVICE: {label: 'Service Task', color: 'cyan'},
+  AGENT: {label: 'Agent Task', color: 'purple'},
+  RULE: {label: 'DMN Rule Task', color: 'geekblue'},
+  XOR_GATEWAY: {label: 'Exclusive Gateway (XOR)', color: 'orange'},
+  AND_SPLIT: {label: 'Parallel Split (AND)', color: 'gold'},
+  AND_JOIN: {label: 'Parallel Join (JOIN)', color: 'gold'},
+  TIMER: {label: 'Timer Event', color: 'lime'},
+  EVENT_WAIT: {label: 'Message Event Wait', color: 'magenta'},
+  SUBPROCESS: {label: 'Call Subprocess', color: 'default'},
+  LOOP: {label: 'Loop Subprocess', color: 'processing'},
+  MULTI_INSTANCE: {label: 'Multi-Instance Subprocess', color: 'processing'},
+}
+
+export function getNodeKindMeta(kind: VisualNodeKind, isEn: boolean): {label: string; color: string} {
+  return isEn ? NODE_KIND_LABELS_EN[kind] : NODE_KIND_LABELS[kind]
+}
+
 function SchemaFieldsEditor({
   label,
   schema,
@@ -73,6 +95,7 @@ function SchemaFieldsEditor({
   scalarOnly?: boolean
   onChange: (next: ProcessSchemaWire) => void
 }) {
+  const {isEn} = useTianjiLocale()
   const rows = schemaToFieldRows(schema)
   const typeOptions: {value: SchemaFieldType; label: string}[] = scalarOnly
     ? [
@@ -106,12 +129,14 @@ function SchemaFieldsEditor({
               {name: `field_${rows.length + 1}`, type: 'string', required: true},
             ])}
           >
-            添加字段
+            {isEn ? 'Add Field' : '添加字段'}
           </Button>
         )}
       </div>
       {rows.length === 0 ? (
-        <Typography.Text type="secondary" style={{fontSize: 12}}>当前无字段（空对象 Schema）</Typography.Text>
+        <Typography.Text type="secondary" style={{fontSize: 12}}>
+          {isEn ? 'No fields defined (empty object schema)' : '当前无字段（空对象 Schema）'}
+        </Typography.Text>
       ) : (
         <Space orientation="vertical" size={6} className="full-width">
           {rows.map((row, idx) => (
@@ -120,7 +145,7 @@ function SchemaFieldsEditor({
                 size="small"
                 style={{width: 112}}
                 disabled={!editable}
-                placeholder="字段名"
+                placeholder={isEn ? 'Field name' : '字段名'}
                 value={row.name}
                 onChange={e => commitRows(rows.map((item, i) => i === idx ? {...item, name: e.target.value} : item))}
               />
@@ -137,7 +162,7 @@ function SchemaFieldsEditor({
                 checked={row.required}
                 onChange={e => commitRows(rows.map((item, i) => i === idx ? {...item, required: e.target.checked} : item))}
               >
-                <span style={{fontSize: 12}}>必填</span>
+                <span style={{fontSize: 12}}>{isEn ? 'Required' : '必填'}</span>
               </Checkbox>
               {editable && (
                 <Button
@@ -160,8 +185,8 @@ function MappingListEditor({
   label,
   mappings,
   editable,
-  sourcePlaceholder = '选择或输入上游变量路径',
-  targetPlaceholder = '目标字段',
+  sourcePlaceholder,
+  targetPlaceholder,
   sourceOptions = [],
   targetOptions = [],
   onChange,
@@ -175,6 +200,9 @@ function MappingListEditor({
   targetOptions?: ReadonlyArray<{value: string; label: string}>
   onChange: (next: MappingRow[]) => void
 }) {
+  const {isEn} = useTianjiLocale()
+  const resolvedSourcePlaceholder = sourcePlaceholder ?? (isEn ? 'Select or enter upstream variable path' : '选择或输入上游变量路径')
+  const resolvedTargetPlaceholder = targetPlaceholder ?? (isEn ? 'Target field' : '目标字段')
   return (
     <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
       <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
@@ -191,12 +219,14 @@ function MappingListEditor({
               onChange([...mappings, {target: nextTarget, source: nextSource}])
             }}
           >
-            添加映射
+            {isEn ? 'Add Mapping' : '添加映射'}
           </Button>
         )}
       </div>
       {mappings.length === 0 ? (
-        <Typography.Text type="secondary" style={{fontSize: 12}}>暂无字段映射</Typography.Text>
+        <Typography.Text type="secondary" style={{fontSize: 12}}>
+          {isEn ? 'No field mappings' : '暂无字段映射'}
+        </Typography.Text>
       ) : (
         <Space orientation="vertical" size={6} className="full-width">
           {mappings.map((row, idx) => (
@@ -205,7 +235,7 @@ function MappingListEditor({
                 size="small"
                 style={{width: 112}}
                 disabled={!editable}
-                placeholder={targetPlaceholder}
+                placeholder={resolvedTargetPlaceholder}
                 value={row.target}
                 options={[...targetOptions]}
                 onChange={val => onChange(mappings.map((m, i) => i === idx ? {...m, target: val} : m))}
@@ -215,7 +245,7 @@ function MappingListEditor({
                 size="small"
                 style={{flex: 1, minWidth: 0}}
                 disabled={!editable}
-                placeholder={sourcePlaceholder}
+                placeholder={resolvedSourcePlaceholder}
                 value={row.source}
                 options={[...sourceOptions]}
                 onChange={val => onChange(mappings.map((m, i) => i === idx ? {...m, source: val} : m))}
@@ -315,14 +345,15 @@ function ConditionBuilder({
   onChange: (next: ConditionWire) => void
   onSelectVariable?: (option: ConditionVariableOption, nextCondition: ConditionWire) => void
 }) {
+  const {isEn} = useTianjiLocale()
   const parsed = parseConditionToClauses(condition ?? defaultSimpleCondition())
   const opOptions: {value: ConditionOperator; label: string}[] = [
-    {value: 'EQ', label: '等于 (EQ)'},
-    {value: 'NE', label: '不等于 (NE)'},
-    {value: 'GT', label: '大于 (GT)'},
-    {value: 'GE', label: '大于等于 (GE)'},
-    {value: 'LT', label: '小于 (LT)'},
-    {value: 'LE', label: '小于等于 (LE)'},
+    {value: 'EQ', label: isEn ? 'Equals (EQ)' : '等于 (EQ)'},
+    {value: 'NE', label: isEn ? 'Not equal (NE)' : '不等于 (NE)'},
+    {value: 'GT', label: isEn ? 'Greater than (GT)' : '大于 (GT)'},
+    {value: 'GE', label: isEn ? 'Greater/Equal (GE)' : '大于等于 (GE)'},
+    {value: 'LT', label: isEn ? 'Less than (LT)' : '小于 (LT)'},
+    {value: 'LE', label: isEn ? 'Less/Equal (LE)' : '小于等于 (LE)'},
   ]
 
   return (
@@ -335,9 +366,9 @@ function ConditionBuilder({
           style={{width: 128}}
           value={parsed.combinator}
           options={[
-            {value: 'SINGLE', label: '单条件'},
-            {value: 'AND', label: '全部满足 (AND)'},
-            {value: 'OR', label: '任一满足 (OR)'},
+            {value: 'SINGLE', label: isEn ? 'Single' : '单条件'},
+            {value: 'AND', label: isEn ? 'All (AND)' : '全部满足 (AND)'},
+            {value: 'OR', label: isEn ? 'Any (OR)' : '任一满足 (OR)'},
           ]}
           onChange={(nextComb: 'SINGLE' | 'AND' | 'OR') => {
             const ensured = nextComb !== 'SINGLE' && parsed.clauses.length < 2
@@ -355,7 +386,7 @@ function ConditionBuilder({
                 size="small"
                 style={{flex: 1, minWidth: 0}}
                 disabled={!editable}
-                placeholder="选择上游变量或输入字段名"
+                placeholder={isEn ? 'Select upstream variable or enter field' : '选择上游变量或输入字段名'}
                 value={clause.path}
                 options={variableOptions.map(opt => ({value: opt.value, label: opt.label}))}
                 onSelect={(selectedVal: string) => {
@@ -399,9 +430,9 @@ function ConditionBuilder({
                 style={{width: 92}}
                 value={clause.literalType}
                 options={[
-                  {value: 'boolean', label: '布尔'},
-                  {value: 'integer', label: '整数'},
-                  {value: 'string', label: '字符串'},
+                  {value: 'boolean', label: isEn ? 'Boolean' : '布尔'},
+                  {value: 'integer', label: isEn ? 'Integer' : '整数'},
+                  {value: 'string', label: isEn ? 'String' : '字符串'},
                 ]}
                 onChange={(literalType: 'boolean' | 'integer' | 'string') => {
                   const literalText = literalType === 'boolean' ? 'true' : literalType === 'integer' ? '0' : ''
@@ -426,7 +457,7 @@ function ConditionBuilder({
                   size="small"
                   disabled={!editable}
                   style={{flex: 1}}
-                  placeholder="比较值"
+                  placeholder={isEn ? 'Comparison value' : '比较值'}
                   value={clause.literalText}
                   onChange={e => {
                     const next = parsed.clauses.map((c, i) => i === idx ? {...c, literalText: e.target.value} : c)
@@ -456,7 +487,7 @@ function ConditionBuilder({
               {path: 'field', op: 'EQ', literalType: 'string', literalText: 'OK'},
             ]))}
           >
-            添加子条件
+            {isEn ? 'Add Clause' : '添加子条件'}
           </Button>
         )}
       </Space>
@@ -473,10 +504,11 @@ function MergeRulesEditor({
   editable: boolean
   onChange: (next: MergeWire[]) => void
 }) {
+  const {isEn} = useTianjiLocale()
   return (
     <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
       <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
-        <Typography.Text strong style={{fontSize: 12}}>分支结果归并规则 (Merge)</Typography.Text>
+        <Typography.Text strong style={{fontSize: 12}}>{isEn ? 'Branch Merge Rules (Merge)' : '分支结果归并规则 (Merge)'}</Typography.Text>
         {editable && (
           <Button
             size="small"
@@ -484,7 +516,7 @@ function MergeRulesEditor({
             icon={<PlusOutlined />}
             onClick={() => onChange([...merges, {target: `merged_${merges.length + 1}`, sourceNodeIds: ['node_1'], reducer: 'ALL'}])}
           >
-            添加归并项
+            {isEn ? 'Add Merge Rule' : '添加归并项'}
           </Button>
         )}
       </div>
@@ -496,7 +528,7 @@ function MergeRulesEditor({
                 <Input
                   size="small"
                   disabled={!editable}
-                  placeholder="输出字段 target"
+                  placeholder={isEn ? 'Output field target' : '输出字段 target'}
                   value={m.target}
                   onChange={e => onChange(merges.map((item, i) => i === idx ? {...item, target: e.target.value} : item))}
                 />
@@ -508,9 +540,9 @@ function MergeRulesEditor({
                   options={[
                     {value: 'EXCLUSIVE', label: 'EXCLUSIVE'},
                     {value: 'COLLECT_INDEXED', label: 'COLLECT_INDEXED'},
-                    {value: 'ALL', label: 'ALL (全真)'},
-                    {value: 'ANY', label: 'ANY (任真)'},
-                    {value: 'SUM', label: 'SUM (求和)'},
+                    {value: 'ALL', label: isEn ? 'ALL (All true)' : 'ALL (全真)'},
+                    {value: 'ANY', label: isEn ? 'ANY (Any true)' : 'ANY (任真)'},
+                    {value: 'SUM', label: isEn ? 'SUM (Sum)' : 'SUM (求和)'},
                   ]}
                   onChange={(reducer: MergeWire['reducer']) =>
                     onChange(merges.map((item, i) => i === idx ? {...item, reducer} : item))}
@@ -528,7 +560,7 @@ function MergeRulesEditor({
               <Input
                 size="small"
                 disabled={!editable}
-                placeholder="来源节点 ID（多个用逗号分隔）"
+                placeholder={isEn ? 'Source node IDs (comma-separated)' : '来源节点 ID（多个用逗号分隔）'}
                 value={m.sourceNodeIds.join(',')}
                 onChange={e => {
                   const ids = e.target.value.split(',').map(s => s.trim()).filter(Boolean)
@@ -566,6 +598,7 @@ export function ProcessInspectorPanel({
   onRenameNode: (oldId: string, newId: string) => void
   onDeleteEdge: (edgeId: string) => void
 }) {
+  const {isEn} = useTianjiLocale()
   const selectedNode = selectedNodeId ? document.nodes.find(n => n.id === selectedNodeId) : undefined
   const selectedEdge = !selectedNode && selectedEdgeId ? document.edges.find(e => e.id === selectedEdgeId) : undefined
   const dmnModels = allModels.filter(m => m.type === 'DMN' && m.definitionKey.trim())
@@ -610,7 +643,7 @@ export function ProcessInspectorPanel({
   const buildInputMappingSourceOptions = (nodeId: string) => {
     const opts: {value: string; label: string}[] = []
     for (const f of globalInputFields) {
-      opts.push({value: `input.${f.name}`, label: `input.${f.name} (全局输入 · ${f.type})`})
+      opts.push({value: `input.${f.name}`, label: isEn ? `input.${f.name} (Global Input · ${f.type})` : `input.${f.name} (全局输入 · ${f.type})`})
     }
     for (const up of upstreamNodesOf(nodeId)) {
       const outFields = schemaToFieldRows(up.binding!.outputSchema)
@@ -630,12 +663,12 @@ export function ProcessInspectorPanel({
       for (const f of schemaToFieldRows(node.binding.outputSchema)) {
         opts.push({
           value: `nodes.${node.id}.output.${f.name}`,
-          label: `nodes.${node.id}.output.${f.name} (本节点输出 · ${f.type})`,
+          label: isEn ? `nodes.${node.id}.output.${f.name} (Node Output · ${f.type})` : `nodes.${node.id}.output.${f.name} (本节点输出 · ${f.type})`,
         })
       }
     }
     for (const f of globalInputFields) {
-      opts.push({value: `input.${f.name}`, label: `input.${f.name} (全局输入 · ${f.type})`})
+      opts.push({value: `input.${f.name}`, label: isEn ? `input.${f.name} (Global Input · ${f.type})` : `input.${f.name} (全局输入 · ${f.type})`})
     }
     return opts
   }
@@ -649,7 +682,7 @@ export function ProcessInspectorPanel({
         value: f.name,
         fieldName: f.name,
         fieldType: f.type,
-        label: `${f.name} (全局输入 · ${f.type})`,
+        label: isEn ? `${f.name} (Global Input · ${f.type})` : `${f.name} (全局输入 · ${f.type})`,
       })
     }
     for (const f of globalOutputFields) {
@@ -659,7 +692,7 @@ export function ProcessInspectorPanel({
         value: f.name,
         fieldName: f.name,
         fieldType: f.type,
-        label: `${f.name} (流程作用域 · ${f.type})`,
+        label: isEn ? `${f.name} (Process Scope · ${f.type})` : `${f.name} (流程作用域 · ${f.type})`,
       })
     }
     for (const up of upstreamNodesOf(gatewayNodeId)) {
@@ -672,7 +705,9 @@ export function ProcessInspectorPanel({
           fieldName: f.name,
           fieldType: f.type,
           promoteFromNodeId: up.id,
-          label: `${f.name} (来自“${up.name}”输出 · 选中自动写回作用域)`,
+          label: isEn
+            ? `${f.name} (From "${up.name}" output · auto-writes to scope)`
+            : `${f.name} (来自“${up.name}”输出 · 选中自动写回作用域)`,
         })
       }
     }
@@ -698,15 +733,15 @@ export function ProcessInspectorPanel({
   }
 
   if (selectedNode) {
-    const meta = NODE_KIND_LABELS[selectedNode.kind]
+    const meta = getNodeKindMeta(selectedNode.kind, isEn)
     const outgoingEdges = document.edges.filter(e => e.source === selectedNode.id)
     const binding = selectedNode.binding
 
     return (
-      <div className="visual-designer-inspector" aria-label="节点属性面板">
+      <div className="visual-designer-inspector" aria-label={isEn ? 'Node inspector panel' : '节点属性面板'}>
         <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7', display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
           <Space size={6}>
-            <Typography.Text strong>节点属性</Typography.Text>
+            <Typography.Text strong>{isEn ? 'Node Properties' : '节点属性'}</Typography.Text>
             <Tag color={meta.color} style={{margin: 0}}>{meta.label}</Tag>
           </Space>
           {editable && selectedNode.kind !== 'START' && selectedNode.kind !== 'END' && (
@@ -715,10 +750,10 @@ export function ProcessInspectorPanel({
               danger
               type="text"
               icon={<DeleteOutlined />}
-              aria-label={`删除节点 ${selectedNode.id}`}
+              aria-label={isEn ? `Delete node ${selectedNode.id}` : `删除节点 ${selectedNode.id}`}
               onClick={() => onDeleteNode(selectedNode.id)}
             >
-              删除
+              {isEn ? 'Delete' : '删除'}
             </Button>
           )}
         </div>
@@ -726,20 +761,20 @@ export function ProcessInspectorPanel({
         <div className="visual-designer-inspector__body">
           <Space orientation="vertical" size="small" className="full-width">
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12}}>节点标识 (ID)</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Node ID' : '节点标识 (ID)'}</Typography.Text>
               <Input
                 size="small"
-                aria-label="选中节点标识"
+                aria-label={isEn ? 'Selected node ID' : '选中节点标识'}
                 disabled={!editable}
                 value={selectedNode.id}
                 onChange={e => onRenameNode(selectedNode.id, e.target.value)}
               />
             </div>
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12}}>节点显示名称</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Display Name' : '节点显示名称'}</Typography.Text>
               <Input
                 size="small"
-                aria-label="选中节点名称"
+                aria-label={isEn ? 'Selected node name' : '选中节点名称'}
                 disabled={!editable}
                 value={selectedNode.name}
                 onChange={e => updateNode(selectedNode.id, n => ({...n, name: e.target.value}))}
@@ -750,20 +785,22 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <SchemaFieldsEditor
-                  label="流程启动输入字段 (全局 inputSchema)"
+                  label={isEn ? 'Process Start Input Fields (Global inputSchema)' : '流程启动输入字段 (全局 inputSchema)'}
                   schema={document.inputSchema}
                   editable={editable}
                   onChange={inputSchema => onChangeDocument({...document, inputSchema})}
                 />
                 <Typography.Text type="secondary" style={{fontSize: 11}}>
-                  此处定义的输入字段可在任意下游节点与网关条件中直接下拉引用。点击画布空白处可继续配置全局输出与事件路由。
+                  {isEn
+                    ? 'Fields defined here can be referenced in downstream nodes and gateway conditions. Click the empty canvas to configure global outputs and event routes.'
+                    : '此处定义的输入字段可在任意下游节点与网关条件中直接下拉引用。点击画布空白处可继续配置全局输出与事件路由。'}
                 </Typography.Text>
               </>
             )}
 
             {selectedNode.kind === 'XOR_GATEWAY' && outgoingEdges.length > 1 && (
               <div>
-                <Typography.Text type="secondary" style={{fontSize: 12}}>默认分支连线 (Default Flow)</Typography.Text>
+                <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Default Branch Flow' : '默认分支连线 (Default Flow)'}</Typography.Text>
                 <Select
                   size="small"
                   className="full-width"
@@ -777,18 +814,22 @@ export function ProcessInspectorPanel({
                     updateNode(selectedNode.id, n => ({...n, defaultEdgeId}))}
                 />
                 <Typography.Text type="secondary" style={{fontSize: 11}}>
-                  点击画布上的非默认分支连线可可视化配置分支条件。
+                  {isEn
+                    ? 'Click any non-default outgoing edge on the canvas to configure branch conditions visually.'
+                    : '点击画布上的非默认分支连线可可视化配置分支条件。'}
                 </Typography.Text>
               </div>
             )}
 
             {selectedNode.kind === 'TIMER' && (
               <div>
-                <Typography.Text type="secondary" style={{fontSize: 12}}>等待时长 (ISO-8601 Duration，最长 30 天)</Typography.Text>
+                <Typography.Text type="secondary" style={{fontSize: 12}}>
+                  {isEn ? 'Wait Duration (ISO-8601 Duration, max 30 days)' : '等待时长 (ISO-8601 Duration，最长 30 天)'}
+                </Typography.Text>
                 <Space.Compact className="full-width">
                   <Input
                     size="small"
-                    aria-label="定时等待时长"
+                    aria-label={isEn ? 'Timer wait duration' : '定时等待时长'}
                     disabled={!editable}
                     value={selectedNode.timerDuration ?? 'PT30S'}
                     onChange={e => updateNode(selectedNode.id, n => ({...n, timerDuration: e.target.value}))}
@@ -799,12 +840,12 @@ export function ProcessInspectorPanel({
                     style={{width: 110}}
                     value={selectedNode.timerDuration ?? 'PT30S'}
                     options={[
-                      {value: 'PT10S', label: '10 秒'},
-                      {value: 'PT30S', label: '30 秒'},
-                      {value: 'PT1M', label: '1 分钟'},
-                      {value: 'PT5M', label: '5 分钟'},
-                      {value: 'PT1H', label: '1 小时'},
-                      {value: 'P1D', label: '1 天'},
+                      {value: 'PT10S', label: isEn ? '10s' : '10 秒'},
+                      {value: 'PT30S', label: isEn ? '30s' : '30 秒'},
+                      {value: 'PT1M', label: isEn ? '1m' : '1 分钟'},
+                      {value: 'PT5M', label: isEn ? '5m' : '5 分钟'},
+                      {value: 'PT1H', label: isEn ? '1h' : '1 小时'},
+                      {value: 'P1D', label: isEn ? '1d' : '1 天'},
                     ]}
                     onChange={(dur: string) => updateNode(selectedNode.id, n => ({...n, timerDuration: dur}))}
                   />
@@ -815,7 +856,7 @@ export function ProcessInspectorPanel({
             {selectedNode.kind === 'EVENT_WAIT' && (
               <>
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>消息定义标识 (messageRef)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Message Reference (messageRef)' : '消息定义标识 (messageRef)'}</Typography.Text>
                   <Input
                     size="small"
                     disabled={!editable}
@@ -824,7 +865,7 @@ export function ProcessInspectorPanel({
                   />
                 </div>
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>消息信号名称 (messageName)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Message Signal Name (messageName)' : '消息信号名称 (messageName)'}</Typography.Text>
                   <Input
                     size="small"
                     disabled={!editable}
@@ -839,10 +880,10 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>候选处理人绑定引用 (candidateBindingRef)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Candidate Binding Ref (candidateBindingRef)' : '候选处理人绑定引用 (candidateBindingRef)'}</Typography.Text>
                   <Input
                     size="small"
-                    aria-label="候选处理人绑定引用"
+                    aria-label={isEn ? 'Candidate binding reference' : '候选处理人绑定引用'}
                     disabled={!editable}
                     value={binding.human.candidateBindingRef}
                     onChange={e => updateNodeBinding(selectedNode.id, b => ({
@@ -852,7 +893,7 @@ export function ProcessInspectorPanel({
                   />
                 </div>
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>任务到期时长 (dueAfter，需 ≤ 节点总超时)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Due After (dueAfter, must be <= node timeout)' : '任务到期时长 (dueAfter，需 ≤ 节点总超时)'}</Typography.Text>
                   <Input
                     size="small"
                     disabled={!editable}
@@ -864,7 +905,7 @@ export function ProcessInspectorPanel({
                   />
                 </div>
                 <SchemaFieldsEditor
-                  label="人工审批提交表单结构 (仅支持标量)"
+                  label={isEn ? 'Human Approval Form Schema (Scalar only)' : '人工审批提交表单结构 (仅支持标量)'}
                   schema={binding.human.resultSchema}
                   editable={editable}
                   scalarOnly
@@ -881,10 +922,10 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>Worker 服务能力标识 (capabilityKey)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Worker Capability Key (capabilityKey)' : 'Worker 服务能力标识 (capabilityKey)'}</Typography.Text>
                   <Input
                     size="small"
-                    aria-label="服务能力标识"
+                    aria-label={isEn ? 'Service capability key' : '服务能力标识'}
                     disabled={!editable}
                     value={binding.service.capabilityKey}
                     onChange={e => updateNodeBinding(selectedNode.id, b => ({
@@ -895,7 +936,7 @@ export function ProcessInspectorPanel({
                 </div>
                 <div style={{display: 'flex', gap: 8}}>
                   <div style={{width: 96}}>
-                    <Typography.Text type="secondary" style={{fontSize: 12}}>能力版本</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Version' : '能力版本'}</Typography.Text>
                     <InputNumber
                       size="small"
                       min={1}
@@ -909,16 +950,16 @@ export function ProcessInspectorPanel({
                     />
                   </div>
                   <div style={{flex: 1}}>
-                    <Typography.Text type="secondary" style={{fontSize: 12}}>副作用安全级别</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Side-Effect Safety' : '副作用安全级别'}</Typography.Text>
                     <Select
                       size="small"
                       className="full-width"
                       disabled={!editable}
                       value={normalizeServiceEffectMode(binding.service.effectMode)}
                       options={[
-                        {value: 'READ_ONLY', label: '只读查询 (READ_ONLY)'},
-                        {value: 'EXTERNAL_IDEMPOTENT', label: '外部幂等写入 (EXTERNAL_IDEMPOTENT)'},
-                        {value: 'TRANSACTIONAL_RECEIPT', label: '事务回执写入 (TRANSACTIONAL_RECEIPT)'},
+                        {value: 'READ_ONLY', label: isEn ? 'Read Only (READ_ONLY)' : '只读查询 (READ_ONLY)'},
+                        {value: 'EXTERNAL_IDEMPOTENT', label: isEn ? 'External Idempotent (EXTERNAL_IDEMPOTENT)' : '外部幂等写入 (EXTERNAL_IDEMPOTENT)'},
+                        {value: 'TRANSACTIONAL_RECEIPT', label: isEn ? 'Transactional Receipt (TRANSACTIONAL_RECEIPT)' : '事务回执写入 (TRANSACTIONAL_RECEIPT)'},
                       ]}
                       onChange={effectMode => updateNodeBinding(selectedNode.id, b => ({
                         ...b,
@@ -929,7 +970,7 @@ export function ProcessInspectorPanel({
                 </div>
                 <div>
                   <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                    <Typography.Text type="secondary" style={{fontSize: 12}}>输入/输出结构 SHA-256</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Input/Output Schema SHA-256' : '输入/输出结构 SHA-256'}</Typography.Text>
                     {editable && (
                       <Button
                         type="link"
@@ -947,7 +988,7 @@ export function ProcessInspectorPanel({
                           })
                         }}
                       >
-                        按当前结构计算
+                        {isEn ? 'Compute from Schema' : '按当前结构计算'}
                       </Button>
                     )}
                   </div>
@@ -980,7 +1021,9 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>选择天枢已发布 Agent（自动填充版本与摘要）</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>
+                    {isEn ? 'Select Tianshu Published Agent (auto-fills version & digest)' : '选择天枢已发布 Agent（自动填充版本与摘要）'}
+                  </Typography.Text>
                   <Select
                     size="small"
                     className="full-width"
@@ -989,7 +1032,9 @@ export function ProcessInspectorPanel({
                     optionFilterProp="label"
                     disabled={!editable}
                     loading={siAgentsLoading}
-                    placeholder={siAgents.length > 0 ? '从天枢 SI 目录选择 Agent' : '暂无可加载的天枢已发布 Agent，可手动输入'}
+                    placeholder={siAgents.length > 0
+                      ? (isEn ? 'Select an Agent from Tianshu SI catalog' : '从天枢 SI 目录选择 Agent')
+                      : (isEn ? 'No Tianshu published Agents loaded; enter manually' : '暂无可加载的天枢已发布 Agent，可手动输入')}
                     value={siAgents.some(a => a.resourceKey === binding.agent!.defaultTemplate.key)
                       ? binding.agent.defaultTemplate.key
                       : undefined}
@@ -1014,10 +1059,10 @@ export function ProcessInspectorPanel({
                   />
                 </div>
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>Agent 模板标识 (defaultTemplate.key)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Agent Template Key (defaultTemplate.key)' : 'Agent 模板标识 (defaultTemplate.key)'}</Typography.Text>
                   <Input
                     size="small"
-                    aria-label="Agent 模板标识"
+                    aria-label={isEn ? 'Agent template key' : 'Agent 模板标识'}
                     disabled={!editable}
                     value={binding.agent.defaultTemplate.key}
                     onChange={e => {
@@ -1031,7 +1076,7 @@ export function ProcessInspectorPanel({
                 </div>
                 <div style={{display: 'flex', gap: 8}}>
                   <div style={{width: 90}}>
-                    <Typography.Text type="secondary" style={{fontSize: 12}}>模板版本</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Version' : '模板版本'}</Typography.Text>
                     <InputNumber
                       size="small"
                       min={1}
@@ -1048,7 +1093,7 @@ export function ProcessInspectorPanel({
                     />
                   </div>
                   <div style={{flex: 1}}>
-                    <Typography.Text type="secondary" style={{fontSize: 12}}>模板内容摘要 (SHA-256)</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Template Content Digest (SHA-256)' : '模板内容摘要 (SHA-256)'}</Typography.Text>
                     <Input
                       size="small"
                       disabled={!editable}
@@ -1064,7 +1109,7 @@ export function ProcessInspectorPanel({
                   </div>
                 </div>
                 <SchemaFieldsEditor
-                  label="Agent 参数结构 (parameterSchema)"
+                  label={isEn ? 'Agent Parameter Schema (parameterSchema)' : 'Agent 参数结构 (parameterSchema)'}
                   schema={binding.agent.parameterSchema}
                   editable={editable}
                   scalarOnly
@@ -1080,7 +1125,7 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>关联草稿内 DMN 决策表</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Linked Draft DMN Decision Table' : '关联草稿内 DMN 决策表'}</Typography.Text>
                   {dmnModels.length > 0 ? (
                     <Select
                       size="small"
@@ -1104,7 +1149,7 @@ export function ProcessInspectorPanel({
                     <Input
                       size="small"
                       disabled={!editable}
-                      placeholder="请先在顶部切换到 DMN 决策表页签新建 DMN 模型"
+                      placeholder={isEn ? 'Switch to the DMN tab above to create a DMN model first' : '请先在顶部切换到 DMN 决策表页签新建 DMN 模型'}
                       value={binding.rule.definitionKey}
                       onChange={e => updateNodeBinding(selectedNode.id, b => ({
                         ...b,
@@ -1115,7 +1160,7 @@ export function ProcessInspectorPanel({
                 </div>
                 <div>
                   <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                    <Typography.Text type="secondary" style={{fontSize: 12}}>DMN 模型摘要 (modelSha256)</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'DMN Model Digest (modelSha256)' : 'DMN 模型摘要 (modelSha256)'}</Typography.Text>
                     {editable && dmnModels.some(m => m.definitionKey === binding.rule!.definitionKey) && (
                       <Button
                         type="link"
@@ -1133,7 +1178,7 @@ export function ProcessInspectorPanel({
                           }
                         }}
                       >
-                        同步最新 DMN 摘要
+                        {isEn ? 'Sync Latest DMN Digest' : '同步最新 DMN 摘要'}
                       </Button>
                     )}
                   </div>
@@ -1148,22 +1193,22 @@ export function ProcessInspectorPanel({
                   />
                 </div>
                 <MappingListEditor
-                  label="DMN 规则入参映射 (DMN 输入变量 ← input.xxx)"
+                  label={isEn ? 'DMN Input Mapping (DMN Variable <- input.xxx)' : 'DMN 规则入参映射 (DMN 输入变量 ← input.xxx)'}
                   mappings={binding.rule.inputMapping}
                   editable={editable}
-                  targetPlaceholder="DMN 变量"
-                  sourcePlaceholder="input.字段名"
+                  targetPlaceholder={isEn ? 'DMN variable' : 'DMN 变量'}
+                  sourcePlaceholder={isEn ? 'input.fieldName' : 'input.字段名'}
                   onChange={inputMapping => updateNodeBinding(selectedNode.id, b => ({
                     ...b,
                     rule: {...b.rule!, inputMapping},
                   }))}
                 />
                 <MappingListEditor
-                  label="DMN 规则出参映射 (节点输出字段 ← scope.DMN输出)"
+                  label={isEn ? 'DMN Output Mapping (Node Field <- scope.dmnOutput)' : 'DMN 规则出参映射 (节点输出字段 ← scope.DMN输出)'}
                   mappings={binding.rule.outputMapping}
                   editable={editable}
-                  targetPlaceholder="节点输出字段"
-                  sourcePlaceholder="scope.DMN输出名"
+                  targetPlaceholder={isEn ? 'Node output field' : '节点输出字段'}
+                  sourcePlaceholder={isEn ? 'scope.dmnOutput' : 'scope.DMN输出名'}
                   onChange={outputMapping => updateNodeBinding(selectedNode.id, b => ({
                     ...b,
                     rule: {...b.rule!, outputMapping},
@@ -1176,7 +1221,7 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>调用子流程定义标识 (calledElement)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Called Subprocess Key (calledElement)' : '调用子流程定义标识 (calledElement)'}</Typography.Text>
                   {childBpmnModels.length > 0 ? (
                     <Select
                       size="small"
@@ -1214,7 +1259,7 @@ export function ProcessInspectorPanel({
                   )}
                 </div>
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>子流程 XML SHA-256</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Subprocess XML SHA-256' : '子流程 XML SHA-256'}</Typography.Text>
                   <Input
                     size="small"
                     disabled={!editable}
@@ -1240,7 +1285,7 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>最大循环次数 (1 ~ 1000)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Max Iterations (1 ~ 1000)' : '最大循环次数 (1 ~ 1000)'}</Typography.Text>
                   <InputNumber
                     size="small"
                     min={1}
@@ -1255,7 +1300,7 @@ export function ProcessInspectorPanel({
                   />
                 </div>
                 <ConditionBuilder
-                  label="继续循环条件"
+                  label={isEn ? 'Continue Loop Condition' : '继续循环条件'}
                   condition={(binding.control as LoopControlWire).condition}
                   editable={editable}
                   onChange={condition => updateNodeBinding(selectedNode.id, b => ({
@@ -1270,7 +1315,7 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div>
-                  <Typography.Text type="secondary" style={{fontSize: 12}}>集合数据来源路径 (itemsSource)</Typography.Text>
+                  <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Collection Source Path (itemsSource)' : '集合数据来源路径 (itemsSource)'}</Typography.Text>
                   <Input
                     size="small"
                     disabled={!editable}
@@ -1283,7 +1328,7 @@ export function ProcessInspectorPanel({
                 </div>
                 <div style={{display: 'flex', gap: 12, alignItems: 'center'}}>
                   <div>
-                    <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>最大实例数</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>{isEn ? 'Max Items' : '最大实例数'}</Typography.Text>
                     <InputNumber
                       size="small"
                       min={1}
@@ -1297,7 +1342,7 @@ export function ProcessInspectorPanel({
                     />
                   </div>
                   <div>
-                    <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>顺序逐个执行</Typography.Text>
+                    <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>{isEn ? 'Sequential' : '顺序逐个执行'}</Typography.Text>
                     <Switch
                       size="small"
                       disabled={!editable}
@@ -1325,25 +1370,25 @@ export function ProcessInspectorPanel({
                 items={[
                   {
                     key: 'io',
-                    label: '节点输入/输出结构与字段映射',
+                    label: isEn ? 'Node I/O Schemas & Mappings' : '节点输入/输出结构与字段映射',
                     children: (
                       <Space orientation="vertical" size="small" className="full-width">
                         <SchemaFieldsEditor
-                          label="节点输入结构 (inputSchema)"
+                          label={isEn ? 'Node Input Schema (inputSchema)' : '节点输入结构 (inputSchema)'}
                           schema={binding.inputSchema}
                           editable={editable}
                           onChange={inputSchema => updateNodeBinding(selectedNode.id, b => ({...b, inputSchema}))}
                         />
                         {selectedNode.kind !== 'HUMAN' && (
                           <SchemaFieldsEditor
-                            label="节点输出结构 (outputSchema)"
+                            label={isEn ? 'Node Output Schema (outputSchema)' : '节点输出结构 (outputSchema)'}
                             schema={binding.outputSchema}
                             editable={editable}
                             onChange={outputSchema => updateNodeBinding(selectedNode.id, b => ({...b, outputSchema}))}
                           />
                         )}
                         <MappingListEditor
-                          label="节点入参映射 (inputMapping)"
+                          label={isEn ? 'Node Input Mapping (inputMapping)' : '节点入参映射 (inputMapping)'}
                           mappings={binding.inputMapping}
                           editable={editable}
                           targetOptions={schemaToFieldRows(binding.inputSchema).map(f => ({
@@ -1354,13 +1399,13 @@ export function ProcessInspectorPanel({
                           onChange={inputMapping => updateNodeBinding(selectedNode.id, b => ({...b, inputMapping}))}
                         />
                         <MappingListEditor
-                          label="写回流程输出映射 (outputMapping)"
+                          label={isEn ? 'Process Output Mapping (outputMapping)' : '写回流程输出映射 (outputMapping)'}
                           mappings={binding.outputMapping}
                           editable={editable}
-                          sourcePlaceholder={`nodes.${selectedNode.id}.output.字段`}
+                          sourcePlaceholder={isEn ? `nodes.${selectedNode.id}.output.field` : `nodes.${selectedNode.id}.output.字段`}
                           targetOptions={globalOutputFields.map(f => ({
                             value: f.name,
-                            label: `${f.name} (全局输出 · ${f.type})`,
+                            label: isEn ? `${f.name} (Global Output · ${f.type})` : `${f.name} (全局输出 · ${f.type})`,
                           }))}
                           sourceOptions={buildOutputMappingSourceOptions(selectedNode)}
                           onChange={outputMapping => updateNodeBinding(selectedNode.id, b => ({...b, outputMapping}))}
@@ -1370,12 +1415,12 @@ export function ProcessInspectorPanel({
                   },
                   {
                     key: 'policy',
-                    label: '超时与失败重试策略 (NodePolicy)',
+                    label: isEn ? 'Timeouts & Failure Policy (NodePolicy)' : '超时与失败重试策略 (NodePolicy)',
                     children: (
                       <Space orientation="vertical" size="small" className="full-width">
                         <div style={{display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6}}>
                           <div>
-                            <Typography.Text type="secondary" style={{fontSize: 11}}>节点总超时</Typography.Text>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>{isEn ? 'Node Timeout' : '节点总超时'}</Typography.Text>
                             <Input
                               size="small"
                               disabled={!editable}
@@ -1387,7 +1432,7 @@ export function ProcessInspectorPanel({
                             />
                           </div>
                           <div>
-                            <Typography.Text type="secondary" style={{fontSize: 11}}>单次超时</Typography.Text>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>{isEn ? 'Attempt Timeout' : '单次超时'}</Typography.Text>
                             <Input
                               size="small"
                               disabled={!editable}
@@ -1399,7 +1444,7 @@ export function ProcessInspectorPanel({
                             />
                           </div>
                           <div>
-                            <Typography.Text type="secondary" style={{fontSize: 11}}>派发超时</Typography.Text>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>{isEn ? 'Dispatch Timeout' : '派发超时'}</Typography.Text>
                             <Input
                               size="small"
                               disabled={!editable}
@@ -1413,7 +1458,7 @@ export function ProcessInspectorPanel({
                         </div>
                         <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6}}>
                           <div>
-                            <Typography.Text type="secondary" style={{fontSize: 11}}>最大尝试次数 (1~10)</Typography.Text>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>{isEn ? 'Max Attempts (1~10)' : '最大尝试次数 (1~10)'}</Typography.Text>
                             <InputNumber
                               size="small"
                               min={1}
@@ -1428,7 +1473,7 @@ export function ProcessInspectorPanel({
                             />
                           </div>
                           <div>
-                            <Typography.Text type="secondary" style={{fontSize: 11}}>退避间隔 (backoff)</Typography.Text>
+                            <Typography.Text type="secondary" style={{fontSize: 11}}>{isEn ? 'Backoff' : '退避间隔 (backoff)'}</Typography.Text>
                             <Input
                               size="small"
                               disabled={!editable}
@@ -1441,16 +1486,16 @@ export function ProcessInspectorPanel({
                           </div>
                         </div>
                         <div>
-                          <Typography.Text type="secondary" style={{fontSize: 11}}>失败处置动作 (onFailure)</Typography.Text>
+                          <Typography.Text type="secondary" style={{fontSize: 11}}>{isEn ? 'On Failure (onFailure)' : '失败处置动作 (onFailure)'}</Typography.Text>
                           <Select
                             size="small"
                             className="full-width"
                             disabled={!editable}
                             value={binding.policy.onFailure.action}
                             options={[
-                              {value: 'END', label: '终止流程 (END)'},
-                              {value: 'RETRY', label: '自动重试 (RETRY)'},
-                              {value: 'WAIT_RECOVERY', label: '挂起等待人工恢复'},
+                              {value: 'END', label: isEn ? 'End Process (END)' : '终止流程 (END)'},
+                              {value: 'RETRY', label: isEn ? 'Auto Retry (RETRY)' : '自动重试 (RETRY)'},
+                              {value: 'WAIT_RECOVERY', label: isEn ? 'Wait for Manual Recovery' : '挂起等待人工恢复'},
                             ]}
                             onChange={(action: PolicyActionType) => updateNodeBinding(selectedNode.id, b => ({
                               ...b,
@@ -1480,26 +1525,26 @@ export function ProcessInspectorPanel({
     const isDefaultBranch = isXorSplit && effectiveDefaultId === selectedEdge.id
 
     return (
-      <div className="visual-designer-inspector" aria-label="连线属性面板">
+      <div className="visual-designer-inspector" aria-label={isEn ? 'Edge inspector panel' : '连线属性面板'}>
         <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7', display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-          <Typography.Text strong>顺序流连线属性</Typography.Text>
+          <Typography.Text strong>{isEn ? 'Sequence Flow Properties' : '顺序流连线属性'}</Typography.Text>
           {editable && (
             <Button
               size="small"
               danger
               type="text"
               icon={<DeleteOutlined />}
-              aria-label={`删除连线 ${selectedEdge.id}`}
+              aria-label={isEn ? `Delete edge ${selectedEdge.id}` : `删除连线 ${selectedEdge.id}`}
               onClick={() => onDeleteEdge(selectedEdge.id)}
             >
-              删除连线
+              {isEn ? 'Delete Edge' : '删除连线'}
             </Button>
           )}
         </div>
         <div className="visual-designer-inspector__body">
           <Space orientation="vertical" size="small" className="full-width">
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12}}>连线路径</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Flow Path' : '连线路径'}</Typography.Text>
               <div>
                 <Tag>{selectedEdge.source}</Tag>
                 <span>→</span>
@@ -1507,12 +1552,12 @@ export function ProcessInspectorPanel({
               </div>
             </div>
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12}}>连线显示名称（可选）</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Display Name (Optional)' : '连线显示名称（可选）'}</Typography.Text>
               <Input
                 size="small"
-                aria-label="选中连线名称"
+                aria-label={isEn ? 'Selected edge name' : '选中连线名称'}
                 disabled={!editable}
-                placeholder="例如：审批通过、金额 ≥ 5000"
+                placeholder={isEn ? 'e.g. Approved, Amount >= 5000' : '例如：审批通过、金额 ≥ 5000'}
                 value={selectedEdge.name}
                 onChange={e => updateEdge(selectedEdge.id, edge => ({...edge, name: e.target.value}))}
               />
@@ -1522,7 +1567,7 @@ export function ProcessInspectorPanel({
               <>
                 <Divider style={{margin: '6px 0'}} />
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                  <Typography.Text style={{fontSize: 12}}>设为排他网关默认分支</Typography.Text>
+                  <Typography.Text style={{fontSize: 12}}>{isEn ? 'Set as XOR Default Branch' : '设为排他网关默认分支'}</Typography.Text>
                   <Switch
                     size="small"
                     disabled={!editable || isDefaultBranch}
@@ -1536,11 +1581,13 @@ export function ProcessInspectorPanel({
                 </div>
                 {isDefaultBranch ? (
                   <Typography.Text type="secondary" style={{fontSize: 12}}>
-                    当前连线为默认兜底分支（无需配置条件表达式）。
+                    {isEn
+                      ? 'This edge is the default fallback branch (no condition expression needed).'
+                      : '当前连线为默认兜底分支（无需配置条件表达式）。'}
                   </Typography.Text>
                 ) : (
                   <ConditionBuilder
-                    label="排他分支命中条件"
+                    label={isEn ? 'Exclusive Branch Condition' : '排他分支命中条件'}
                     condition={selectedEdge.condition}
                     editable={editable}
                     variableOptions={buildConditionVariableOptions(selectedEdge.source)}
@@ -1590,18 +1637,18 @@ export function ProcessInspectorPanel({
   }
 
   return (
-    <div className="visual-designer-inspector" aria-label="流程全局属性面板">
+    <div className="visual-designer-inspector" aria-label={isEn ? 'Global process inspector panel' : '流程全局属性面板'}>
       <div style={{padding: '10px 12px', borderBottom: '1px solid #eef2f7'}}>
-        <Typography.Text strong>流程全局输入/输出与事件触发</Typography.Text>
+        <Typography.Text strong>{isEn ? 'Global I/O & Event Triggers' : '流程全局输入/输出与事件触发'}</Typography.Text>
       </div>
       <div className="visual-designer-inspector__body">
         <Space orientation="vertical" size="middle" className="full-width">
           <div>
-            <Typography.Text type="secondary" style={{fontSize: 12}}>主流程定义标识</Typography.Text>
+            <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Main Process Definition Key' : '主流程定义标识'}</Typography.Text>
             <Input size="small" value={document.definitionKey} disabled />
           </div>
           <div>
-            <Typography.Text type="secondary" style={{fontSize: 12}}>流程显示名称</Typography.Text>
+            <Typography.Text type="secondary" style={{fontSize: 12}}>{isEn ? 'Process Display Name' : '流程显示名称'}</Typography.Text>
             <Input
               size="small"
               disabled={!editable}
@@ -1611,14 +1658,14 @@ export function ProcessInspectorPanel({
           </div>
 
           <SchemaFieldsEditor
-            label="流程全局输入结构 (inputSchema)"
+            label={isEn ? 'Global Input Schema (inputSchema)' : '流程全局输入结构 (inputSchema)'}
             schema={document.inputSchema}
             editable={editable}
             onChange={inputSchema => onChangeDocument({...document, inputSchema})}
           />
 
           <SchemaFieldsEditor
-            label="流程全局输出结构 (outputSchema)"
+            label={isEn ? 'Global Output Schema (outputSchema)' : '流程全局输出结构 (outputSchema)'}
             schema={document.outputSchema}
             editable={editable}
             onChange={outputSchema => onChangeDocument({...document, outputSchema})}
@@ -1626,7 +1673,7 @@ export function ProcessInspectorPanel({
 
           <div style={{border: '1px solid #eef2f7', borderRadius: 6, padding: 8, background: '#fafbfd'}}>
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
-              <Typography.Text strong style={{fontSize: 12}}>事件触发路由 (eventRoutes)</Typography.Text>
+              <Typography.Text strong style={{fontSize: 12}}>{isEn ? 'Event Trigger Routes (eventRoutes)' : '事件触发路由 (eventRoutes)'}</Typography.Text>
               {editable && (
                 <Button
                   size="small"
@@ -1648,13 +1695,15 @@ export function ProcessInspectorPanel({
                     onChangeDocument({...document, eventRoutes: [...document.eventRoutes, route]})
                   }}
                 >
-                  添加事件路由
+                  {isEn ? 'Add Event Route' : '添加事件路由'}
                 </Button>
               )}
             </div>
             {document.eventRoutes.length === 0 ? (
               <Typography.Text type="secondary" style={{fontSize: 12}}>
-                未配置事件自动触发路由（仅通过 API / 手动触发）。
+                {isEn
+                  ? 'No event trigger routes configured (API / manual start only).'
+                  : '未配置事件自动触发路由（仅通过 API / 手动触发）。'}
               </Typography.Text>
             ) : (
               <Space orientation="vertical" size={8} className="full-width">
@@ -1679,8 +1728,8 @@ export function ProcessInspectorPanel({
                           disabled={!editable}
                           value={route.mode}
                           options={[
-                            {value: 'START', label: '启动流程'},
-                            {value: 'SIGNAL', label: '唤醒等待节点'},
+                            {value: 'START', label: isEn ? 'Start Process' : '启动流程'},
+                            {value: 'SIGNAL', label: isEn ? 'Signal Wait Node' : '唤醒等待节点'},
                           ]}
                           onChange={(mode: 'START' | 'SIGNAL') => onChangeDocument({
                             ...document,
@@ -1707,7 +1756,7 @@ export function ProcessInspectorPanel({
                       <Input
                         size="small"
                         disabled={!editable}
-                        placeholder="事件类型 type（如 expense.submitted）"
+                        placeholder={isEn ? 'Event type (e.g. expense.submitted)' : '事件类型 type（如 expense.submitted）'}
                         value={route.type}
                         onChange={e => onChangeDocument({
                           ...document,
@@ -1718,7 +1767,7 @@ export function ProcessInspectorPanel({
                         <Input
                           size="small"
                           disabled={!editable}
-                          placeholder="目标 EVENT_WAIT 节点 ID"
+                          placeholder={isEn ? 'Target EVENT_WAIT node ID' : '目标 EVENT_WAIT 节点 ID'}
                           value={route.targetNodeId ?? ''}
                           onChange={e => onChangeDocument({
                             ...document,

@@ -1,15 +1,43 @@
 import {StrictMode} from 'react'
 import {createRoot, type Root} from 'react-dom/client'
 import {App as AntdApp, ConfigProvider} from 'antd'
+import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
 import {AdminThemeProvider, I18nProvider, initI18n, injectTokens, type WorkbenchHost} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import 'antd/dist/reset.css'
 import App, {createConsoleRouter} from './App'
 import {gatewayAuth} from './auth/gatewayAuth'
+import {useTianjiLocale} from './i18n/tianshuI18n'
 import './styles.css'
 
 injectTokens()
-initI18n({defaultNS: 'common', resources: {'zh-CN': {}}})
+initI18n({defaultNS: 'common', resources: {'zh-CN': {}, 'en-US': {}}})
+
+function TianjiRootShell({
+  router,
+  workbenchHost,
+}: {
+  readonly router?: ReturnType<typeof createConsoleRouter>
+  readonly workbenchHost?: WorkbenchHost
+}) {
+  const {isEn} = useTianjiLocale()
+  return (
+    <ConfigProvider locale={isEn ? enUS : zhCN}>
+      <AntdApp
+        notification={{placement: 'topRight', maxCount: 4, showProgress: true, pauseOnHover: true}}
+        style={{
+          height: '100%',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <App router={router} workbenchHost={workbenchHost} />
+      </AntdApp>
+    </ConfigProvider>
+  )
+}
 
 interface RuntimeWindow extends Window {
   __POWERED_BY_WUJIE__?: boolean
@@ -35,20 +63,7 @@ const mount = () => {
     <StrictMode>
       <I18nProvider>
         <AdminThemeProvider>
-          <ConfigProvider locale={zhCN}>
-            <AntdApp
-              notification={{placement: 'topRight', maxCount: 4, showProgress: true, pauseOnHover: true}}
-              style={{
-                height: '100%',
-                minHeight: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-              }}
-            >
-              <App router={router} workbenchHost={workbenchHost} />
-            </AntdApp>
-          </ConfigProvider>
+          <TianjiRootShell router={router} workbenchHost={workbenchHost} />
         </AdminThemeProvider>
       </I18nProvider>
     </StrictMode>,

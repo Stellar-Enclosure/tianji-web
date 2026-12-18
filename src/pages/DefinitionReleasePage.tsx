@@ -15,49 +15,166 @@ import {isProcessReleaseVersion, processReleasesApi, type ProcessReleaseModel,
 import {ProcessGraph} from '../components/process/ProcessGraph'
 import {ProcessGraphList} from '../components/process/ProcessGraphList'
 import {useAuth} from '../auth/AuthContext'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 import {ProcessActivationPanel} from './ProcessActivationPanel'
 
 const PAGE = 'tianji.page.processReleases'
 const COPY = 'tianji.button.processDefinitions.copy'
-const INVALID_VERSION = '请输入有效的发布版本。'
-const INVALID_COMPARISON = '请输入有效的对比版本。'
-const DUPLICATE_COMPARISON = '对比版本必须与发布版本不同。'
+
+const I18N = {
+  'zh-CN': {
+    title: '流程发布元数据',
+    denied: '当前身份不能访问此页面。',
+    subtitleV1: '输入已知发布版本，查看传统流程模型元数据。填写对比版本可查看差异。',
+    subtitleV2: '输入已知发布版本，查看固定的 V2 模型源、生效状态与技术流程图。',
+    invalidVersion: '请输入有效的发布版本。',
+    invalidComparison: '请输入有效的对比版本。',
+    duplicateComparison: '对比版本必须与发布版本不同。',
+    loading: '正在查询发布元数据',
+    formatLabel: '发布格式',
+    formatV1: '传统发布（V1）',
+    formatV2: '流程 V2',
+    releaseVersionLabel: '发布版本',
+    releaseVersionPlaceholder: '输入发布版本',
+    comparisonVersionLabel: '对比版本（可选）',
+    comparisonVersionPlaceholder: '可选对比版本',
+    queryV1: '查询发布',
+    queryV2: '查询 V2 发布',
+    reset: '重置',
+    colModelType: '模型类型',
+    colDefinitionKey: '定义标识',
+    colContentSha256: '内容 SHA-256',
+    colInputs: '声明输入',
+    noDeclaredInputs: '无声明输入',
+    noModel: '无此模型',
+    changeAdded: '新增',
+    changeRemoved: '移除',
+    changeChanged: '变更',
+    reasonContentDigest: '内容摘要变化',
+    reasonInputsChanged: '声明输入变化',
+    colDiff: '差异',
+    colBaseline: '基准模型摘要与声明输入',
+    colComparison: '对比模型摘要与声明输入',
+    errV2NotFound: '当前无法读取该流程发布版本。',
+    errV2Failed: '暂时无法读取流程 V2 发布设计。',
+    errCompareNotFound: '当前无法读取其中一个发布版本。',
+    errCompareFailed: '暂时无法比较流程发布元数据。',
+    errV1NotFound: '当前无法读取该发布版本。',
+    errV1Failed: '暂时无法读取流程发布元数据。',
+    summaryPublishedMeta: '已发布元数据',
+    summaryReleaseVersion: '发布版本：{version}',
+    summaryManifestSha: 'Manifest SHA-256：',
+    summaryCreatedAt: '创建时间：',
+    summaryComparison: '发布版本对比',
+    summaryBaselineVersion: '基准版本：{version}',
+    summaryBaselineManifest: '基准 Manifest SHA-256：',
+    summaryCompareVersion: '对比版本：{version}',
+    summaryCompareManifest: '对比 Manifest SHA-256：',
+    summaryManifestSame: '相同',
+    summaryManifestDiff: '不同',
+    summaryManifestMatch: 'Manifest 摘要：{result}',
+    summaryV2Design: 'V2 流程发布设计',
+    summaryProcessDef: '流程定义：{key}',
+    copyToDraft: '复制为草稿',
+    noDifferences: '未发现模型元数据差异。',
+    fixedModelSources: '固定模型源',
+    modelSourceAria: '{key} 模型源',
+    declaredSchemas: '已声明的数据结构',
+    schemaInput: '输入',
+    schemaOutput: '输出',
+    nodeBindings: '节点绑定',
+    eventRoutes: '事件路由',
+    processGraphTitle: '流程逻辑图',
+    emptySnapshot: '该发布版本暂无模型元数据',
+    emptyPrompt: '请输入发布版本后点击查询',
+    descAriaLabel: '发布来源与摘要',
+    descCompilerVersion: '编译器版本：{version}',
+    descSourceDraft: '来源草稿：{id}',
+    descSourceDraftRev: '来源草稿修订：{rev}',
+    descSourceManifest: '来源清单 SHA-256：',
+    descCompiledManifest: '编译清单 SHA-256：',
+    descDependencyManifest: '依赖清单 SHA-256：',
+  },
+  'en-US': {
+    title: 'Process Release Metadata',
+    denied: 'Current identity cannot access this page.',
+    subtitleV1: '',
+    subtitleV2: '',
+    invalidVersion: 'Please enter a valid release version.',
+    invalidComparison: 'Please enter a valid comparison version.',
+    duplicateComparison: 'Comparison version must differ from the release version.',
+    loading: 'Querying release metadata',
+    formatLabel: 'Release Format',
+    formatV1: 'Legacy Release (V1)',
+    formatV2: 'Process V2',
+    releaseVersionLabel: 'Release Version',
+    releaseVersionPlaceholder: 'Enter release version',
+    comparisonVersionLabel: 'Compare Version (Optional)',
+    comparisonVersionPlaceholder: 'Optional comparison version',
+    queryV1: 'Query Release',
+    queryV2: 'Query V2 Release',
+    reset: 'Reset',
+    colModelType: 'Model Type',
+    colDefinitionKey: 'Definition Key',
+    colContentSha256: 'Content SHA-256',
+    colInputs: 'Declared Inputs',
+    noDeclaredInputs: 'No declared inputs',
+    noModel: 'Not present',
+    changeAdded: 'Added',
+    changeRemoved: 'Removed',
+    changeChanged: 'Changed',
+    reasonContentDigest: 'Content digest changed',
+    reasonInputsChanged: 'Declared inputs changed',
+    colDiff: 'Difference',
+    colBaseline: 'Baseline Digest & Declared Inputs',
+    colComparison: 'Comparison Digest & Declared Inputs',
+    errV2NotFound: 'Unable to read this process release version.',
+    errV2Failed: 'Temporarily unable to read Process V2 release design.',
+    errCompareNotFound: 'Unable to read one of the release versions.',
+    errCompareFailed: 'Temporarily unable to compare release metadata.',
+    errV1NotFound: 'Unable to read this release version.',
+    errV1Failed: 'Temporarily unable to read process release metadata.',
+    summaryPublishedMeta: 'Published Metadata',
+    summaryReleaseVersion: 'Release Version: {version}',
+    summaryManifestSha: 'Manifest SHA-256: ',
+    summaryCreatedAt: 'Created At: ',
+    summaryComparison: 'Release Version Comparison',
+    summaryBaselineVersion: 'Baseline: {version}',
+    summaryBaselineManifest: 'Baseline Manifest SHA-256: ',
+    summaryCompareVersion: 'Comparison: {version}',
+    summaryCompareManifest: 'Comparison Manifest SHA-256: ',
+    summaryManifestSame: 'Identical',
+    summaryManifestDiff: 'Different',
+    summaryManifestMatch: 'Manifest Digest: {result}',
+    summaryV2Design: 'V2 Process Release Design',
+    summaryProcessDef: 'Process Definition: {key}',
+    copyToDraft: 'Copy as Draft',
+    noDifferences: 'No model metadata differences found.',
+    fixedModelSources: 'Pinned Model Sources',
+    modelSourceAria: '{key} model source',
+    declaredSchemas: 'Declared Data Schemas',
+    schemaInput: 'Input',
+    schemaOutput: 'Output',
+    nodeBindings: 'Node Bindings',
+    eventRoutes: 'Event Routes',
+    processGraphTitle: 'Process Logic Graph',
+    emptySnapshot: 'No model metadata in this release',
+    emptyPrompt: 'Enter a release version and click Query',
+    descAriaLabel: 'Release Source and Digests',
+    descCompilerVersion: 'Compiler Version: {version}',
+    descSourceDraft: 'Source Draft: {id}',
+    descSourceDraftRev: 'Source Draft Revision: {rev}',
+    descSourceManifest: 'Source Manifest SHA-256: ',
+    descCompiledManifest: 'Compiled Manifest SHA-256: ',
+    descDependencyManifest: 'Dependency Manifest SHA-256: ',
+  },
+} as const satisfies BilingualDictionary
 
 const MODEL_TYPE_OPTIONS = [
   {value: 'BPMN', label: 'BPMN'},
   {value: 'CMMN', label: 'CMMN'},
   {value: 'DMN', label: 'DMN'},
 ] as const
-
-const columns: WorkspaceTableColumn<ProcessReleaseModel>[] = [
-  {
-    title: '模型类型',
-    dataIndex: 'type',
-    key: 'type',
-    fieldType: 'enum',
-    filterOptions: MODEL_TYPE_OPTIONS,
-    width: 110,
-    render: (_, row) => <Tag style={{margin: 0}}>{row.type}</Tag>,
-  },
-  {title: '定义标识', dataIndex: 'definitionKey', fieldType: 'text', strong: true, width: 200},
-  {
-    title: '内容 SHA-256',
-    dataIndex: 'contentSha256',
-    key: 'contentSha256',
-    fieldType: 'text',
-    width: 320,
-    render: (_, row) => <Typography.Text code>{row.contentSha256}</Typography.Text>,
-  },
-  {
-    title: '声明输入',
-    key: 'inputs',
-    fieldType: 'text',
-    filterValue: row => Object.entries(row.inputs).map(([k, v]) => `${k}:${v}`).join(' '),
-    sortValue: row => Object.keys(row.inputs).length,
-    width: 240,
-    render: (_, row) => renderInputs(row.inputs),
-  },
-]
 
 type LookupForm = {releaseVersion: string; comparisonVersion?: string}
 type LookupState = {phase: 'idle' | 'loading'}
@@ -66,19 +183,22 @@ type LookupState = {phase: 'idle' | 'loading'}
   | {phase: 'comparison'; baseline: ProcessRelease; comparison: ProcessRelease}
   | {phase: 'error'; message: string}
 
+type DiffKind = 'ADDED' | 'REMOVED' | 'CHANGED'
+type DiffReason = 'DIGEST' | 'INPUTS'
+
 type ModelDifference = {
   model: ProcessReleaseModel
   baseline?: ProcessReleaseModel
   comparison?: ProcessReleaseModel
-  change: '新增' | '移除' | '变更'
-  reasons: string[]
+  change: DiffKind
+  reasons: DiffReason[]
 }
 
 const modelKey = (model: ProcessReleaseModel) => model.type + ':' + model.definitionKey
 
-function renderInputs(inputs: ProcessReleaseModel['inputs']) {
+function renderInputs(inputs: ProcessReleaseModel['inputs'], emptyText: string) {
   const fields = Object.keys(inputs).sort()
-  return fields.length === 0 ? '无声明输入' : <ul style={{margin: 0, paddingLeft: 16}}>{fields.map(field =>
+  return fields.length === 0 ? emptyText : <ul style={{margin: 0, paddingLeft: 16}}>{fields.map(field =>
     <li key={field}><Typography.Text code>{field}</Typography.Text> {inputs[field]}</li>)}</ul>
 }
 
@@ -89,95 +209,38 @@ function compareModels(baseline: ProcessRelease, comparison: ProcessRelease): Mo
     const key = modelKey(model)
     const target = remaining.get(key)
     if (!target) {
-      differences.push({model, baseline: model, change: '移除', reasons: []})
+      differences.push({model, baseline: model, change: 'REMOVED', reasons: []})
       continue
     }
     remaining.delete(key)
-    const reasons = []
-    if (model.contentSha256 !== target.contentSha256) reasons.push('内容摘要变化')
+    const reasons: DiffReason[] = []
+    if (model.contentSha256 !== target.contentSha256) reasons.push('DIGEST')
     const fields = Object.keys(model.inputs)
     if (fields.length !== Object.keys(target.inputs).length
       || fields.some(field => !Object.hasOwn(target.inputs, field) || model.inputs[field] !== target.inputs[field])) {
-      reasons.push('声明输入变化')
+      reasons.push('INPUTS')
     }
-    if (reasons.length) differences.push({model, baseline: model, comparison: target, change: '变更', reasons})
+    if (reasons.length) differences.push({model, baseline: model, comparison: target, change: 'CHANGED', reasons})
   }
-  for (const model of remaining.values()) differences.push({model, comparison: model, change: '新增', reasons: []})
+  for (const model of remaining.values()) differences.push({model, comparison: model, change: 'ADDED', reasons: []})
   return differences.sort((a, b) => {
     const left = modelKey(a.model), right = modelKey(b.model)
     return left < right ? -1 : left > right ? 1 : 0
   })
 }
 
-function renderComparisonModel(model?: ProcessReleaseModel) {
+function renderComparisonModel(model: ProcessReleaseModel | undefined, noModelLabel: string, noInputsLabel: string) {
   return model ? <Space orientation="vertical" size={2}>
     <Typography.Text code>{model.contentSha256}</Typography.Text>
-    {renderInputs(model.inputs)}
-  </Space> : '无此模型'
+    {renderInputs(model.inputs, noInputsLabel)}
+  </Space> : noModelLabel
 }
-
-const comparisonColumns: WorkspaceTableColumn<ModelDifference>[] = [
-  {
-    title: '模型类型',
-    key: 'type',
-    fieldType: 'enum',
-    filterOptions: MODEL_TYPE_OPTIONS,
-    filterValue: row => row.model.type,
-    sortValue: row => row.model.type,
-    width: 110,
-    render: (_, row) => <Tag style={{margin: 0}}>{row.model.type}</Tag>,
-  },
-  {
-    title: '定义标识',
-    key: 'definitionKey',
-    fieldType: 'text',
-    filterValue: row => row.model.definitionKey,
-    sortValue: row => row.model.definitionKey,
-    width: 180,
-    render: (_, row) => row.model.definitionKey,
-  },
-  {
-    title: '差异',
-    dataIndex: 'change',
-    key: 'change',
-    fieldType: 'enum',
-    filterOptions: [
-      {value: '新增', label: '新增'},
-      {value: '移除', label: '移除'},
-      {value: '变更', label: '变更'},
-    ],
-    width: 180,
-    render: (_, row) => (
-      <Space orientation="vertical" size={2}>
-        <Tag style={{margin: 0}}>{row.change}</Tag>
-        {row.reasons.map(reason => <Typography.Text key={reason}>{reason}</Typography.Text>)}
-      </Space>
-    ),
-  },
-  {
-    title: '基准模型摘要与声明输入',
-    key: 'baseline',
-    fieldType: 'text',
-    filterValue: row => row.baseline?.contentSha256 ?? '',
-    sortValue: row => row.baseline?.contentSha256 ?? '',
-    width: 300,
-    render: (_, row) => renderComparisonModel(row.baseline),
-  },
-  {
-    title: '对比模型摘要与声明输入',
-    key: 'comparison',
-    fieldType: 'text',
-    filterValue: row => row.comparison?.contentSha256 ?? '',
-    sortValue: row => row.comparison?.contentSha256 ?? '',
-    width: 300,
-    render: (_, row) => renderComparisonModel(row.comparison),
-  },
-]
 
 export default function DefinitionReleasePage() {
   const {status, authorization, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('processReleases', I18N)
   if (status !== 'ready' || !authorization || !allows(PAGE)) {
-    return <Alert type="warning" showIcon title="当前身份不能访问此页面。" />
+    return <Alert type="warning" showIcon title={t('denied')} />
   }
   const {identity, binding} = authorization
   return <ProcessReleaseLookup key={JSON.stringify([identity.issuer, identity.tenantId, identity.subject, binding.requestEpoch])}
@@ -187,6 +250,7 @@ export default function DefinitionReleasePage() {
 function ProcessReleaseLookup({tenant}: {tenant: string}) {
   const {embedded} = useEmbeddedWorkbench()
   const {allows} = useAuth()
+  const {t} = useTianjiPageI18n('processReleases', I18N)
   const currentAllows = useRef(allows)
   const [form] = Form.useForm<LookupForm>()
   const [mode, setMode] = useState<'v1' | 'v2'>('v1')
@@ -203,6 +267,105 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
     read.current?.abort()
     read.current = null
   }, [])
+
+  const columns: WorkspaceTableColumn<ProcessReleaseModel>[] = useMemo(() => [
+    {
+      title: t('colModelType'),
+      dataIndex: 'type',
+      key: 'type',
+      fieldType: 'enum',
+      filterOptions: MODEL_TYPE_OPTIONS,
+      width: 110,
+      render: (_, row) => <Tag style={{margin: 0}}>{row.type}</Tag>,
+    },
+    {title: t('colDefinitionKey'), dataIndex: 'definitionKey', fieldType: 'text', strong: true, width: 200},
+    {
+      title: t('colContentSha256'),
+      dataIndex: 'contentSha256',
+      key: 'contentSha256',
+      fieldType: 'text',
+      width: 320,
+      render: (_, row) => <Typography.Text code>{row.contentSha256}</Typography.Text>,
+    },
+    {
+      title: t('colInputs'),
+      key: 'inputs',
+      fieldType: 'text',
+      filterValue: row => Object.entries(row.inputs).map(([k, v]) => `${k}:${v}`).join(' '),
+      sortValue: row => Object.keys(row.inputs).length,
+      width: 240,
+      render: (_, row) => renderInputs(row.inputs, t('noDeclaredInputs')),
+    },
+  ], [t])
+
+  const comparisonColumns: WorkspaceTableColumn<ModelDifference>[] = useMemo(() => {
+    const changeLabels: Record<DiffKind, string> = {
+      ADDED: t('changeAdded'),
+      REMOVED: t('changeRemoved'),
+      CHANGED: t('changeChanged'),
+    }
+    const reasonLabels: Record<DiffReason, string> = {
+      DIGEST: t('reasonContentDigest'),
+      INPUTS: t('reasonInputsChanged'),
+    }
+    return [
+      {
+        title: t('colModelType'),
+        key: 'type',
+        fieldType: 'enum',
+        filterOptions: MODEL_TYPE_OPTIONS,
+        filterValue: row => row.model.type,
+        sortValue: row => row.model.type,
+        width: 110,
+        render: (_, row) => <Tag style={{margin: 0}}>{row.model.type}</Tag>,
+      },
+      {
+        title: t('colDefinitionKey'),
+        key: 'definitionKey',
+        fieldType: 'text',
+        filterValue: row => row.model.definitionKey,
+        sortValue: row => row.model.definitionKey,
+        width: 180,
+        render: (_, row) => row.model.definitionKey,
+      },
+      {
+        title: t('colDiff'),
+        dataIndex: 'change',
+        key: 'change',
+        fieldType: 'enum',
+        filterOptions: [
+          {value: 'ADDED', label: changeLabels.ADDED},
+          {value: 'REMOVED', label: changeLabels.REMOVED},
+          {value: 'CHANGED', label: changeLabels.CHANGED},
+        ],
+        width: 180,
+        render: (_, row) => (
+          <Space orientation="vertical" size={2}>
+            <Tag style={{margin: 0}}>{changeLabels[row.change]}</Tag>
+            {row.reasons.map(reason => <Typography.Text key={reason}>{reasonLabels[reason]}</Typography.Text>)}
+          </Space>
+        ),
+      },
+      {
+        title: t('colBaseline'),
+        key: 'baseline',
+        fieldType: 'text',
+        filterValue: row => row.baseline?.contentSha256 ?? '',
+        sortValue: row => row.baseline?.contentSha256 ?? '',
+        width: 300,
+        render: (_, row) => renderComparisonModel(row.baseline, t('noModel'), t('noDeclaredInputs')),
+      },
+      {
+        title: t('colComparison'),
+        key: 'comparison',
+        fieldType: 'text',
+        filterValue: row => row.comparison?.contentSha256 ?? '',
+        sortValue: row => row.comparison?.contentSha256 ?? '',
+        width: 300,
+        render: (_, row) => renderComparisonModel(row.comparison, t('noModel'), t('noDeclaredInputs')),
+      },
+    ]
+  }, [t])
 
   const edit = () => {
     sequence.current += 1
@@ -271,7 +434,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
           return
         }
         if (failure.status === 400 && !comparing) {
-          form.setFields([{name: 'releaseVersion', errors: [INVALID_VERSION]}])
+          form.setFields([{name: 'releaseVersion', errors: [t('invalidVersion')]}])
           form.focusField('releaseVersion')
           setState({phase: 'idle'})
           return
@@ -279,10 +442,10 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
       }
       const unavailable = failure instanceof ApiError && failure.status === 404
       setState({phase: 'error', message: mode === 'v2'
-        ? unavailable ? '当前无法读取该流程发布版本。' : '暂时无法读取流程 V2 发布设计。'
+        ? unavailable ? t('errV2NotFound') : t('errV2Failed')
         : comparing
-        ? unavailable ? '当前无法读取其中一个发布版本。' : '暂时无法比较流程发布元数据。'
-        : unavailable ? '当前无法读取该发布版本。' : '暂时无法读取流程发布元数据。'})
+          ? unavailable ? t('errCompareNotFound') : t('errCompareFailed')
+          : unavailable ? t('errV1NotFound') : t('errV1Failed')})
     } finally {
       if (read.current === controller) read.current = null
     }
@@ -310,41 +473,41 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
 
   const actionSummary = state.phase === 'snapshot' ? (
     <Space wrap size="middle">
-      <Typography.Text strong>已发布元数据</Typography.Text>
-      <Typography.Text>发布版本：{state.snapshot.releaseVersion}</Typography.Text>
+      <Typography.Text strong>{t('summaryPublishedMeta')}</Typography.Text>
+      <Typography.Text>{t('summaryReleaseVersion', {version: state.snapshot.releaseVersion})}</Typography.Text>
       <Typography.Text>
-        Manifest SHA-256：<Typography.Text code>{state.snapshot.manifestSha256}</Typography.Text>
+        {t('summaryManifestSha')}<Typography.Text code>{state.snapshot.manifestSha256}</Typography.Text>
       </Typography.Text>
       <Typography.Text>
-        创建时间：<time dateTime={state.snapshot.createdAt}>{state.snapshot.createdAt} UTC</time>
+        {t('summaryCreatedAt')}<time dateTime={state.snapshot.createdAt}>{state.snapshot.createdAt} UTC</time>
       </Typography.Text>
     </Space>
   ) : state.phase === 'comparison' ? (
     <Space wrap size="middle">
-      <Typography.Text strong>发布版本对比</Typography.Text>
-      <Typography.Text>基准版本：{state.baseline.releaseVersion}</Typography.Text>
+      <Typography.Text strong>{t('summaryComparison')}</Typography.Text>
+      <Typography.Text>{t('summaryBaselineVersion', {version: state.baseline.releaseVersion})}</Typography.Text>
       <Typography.Text>
-        基准 Manifest SHA-256：<Typography.Text code>{state.baseline.manifestSha256}</Typography.Text>
+        {t('summaryBaselineManifest')}<Typography.Text code>{state.baseline.manifestSha256}</Typography.Text>
       </Typography.Text>
-      <Typography.Text>对比版本：{state.comparison.releaseVersion}</Typography.Text>
+      <Typography.Text>{t('summaryCompareVersion', {version: state.comparison.releaseVersion})}</Typography.Text>
       <Typography.Text>
-        对比 Manifest SHA-256：<Typography.Text code>{state.comparison.manifestSha256}</Typography.Text>
+        {t('summaryCompareManifest')}<Typography.Text code>{state.comparison.manifestSha256}</Typography.Text>
       </Typography.Text>
       <Typography.Text>
-        Manifest 摘要：{state.baseline.manifestSha256 === state.comparison.manifestSha256 ? '相同' : '不同'}
+        {t('summaryManifestMatch', {result: state.baseline.manifestSha256 === state.comparison.manifestSha256 ? t('summaryManifestSame') : t('summaryManifestDiff')})}
       </Typography.Text>
     </Space>
   ) : state.phase === 'v2-snapshot' ? (
     <Space wrap size="middle">
-      <Typography.Text strong>V2 流程发布设计</Typography.Text>
-      <Typography.Text>发布版本：{state.snapshot.releaseVersion}</Typography.Text>
-      <Typography.Text>流程定义：{state.snapshot.graph.definitionKey}</Typography.Text>
+      <Typography.Text strong>{t('summaryV2Design')}</Typography.Text>
+      <Typography.Text>{t('summaryReleaseVersion', {version: state.snapshot.releaseVersion})}</Typography.Text>
+      <Typography.Text>{t('summaryProcessDef', {key: state.snapshot.graph.definitionKey})}</Typography.Text>
       {allows(COPY) && (
         <Link
           to="/process-definitions/new"
           state={{copyFrom: {definitionKey: state.snapshot.graph.definitionKey, releaseVersion: state.snapshot.releaseVersion}}}
         >
-          复制为草稿
+          {t('copyToDraft')}
         </Link>
       )}
     </Space>
@@ -353,7 +516,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
   const tableContent = state.phase === 'comparison' ? (
     differences.length === 0 ? (
       <div style={{padding: 24}}>
-        <Typography.Text>未发现模型元数据差异。</Typography.Text>
+        <Typography.Text>{t('noDifferences')}</Typography.Text>
       </div>
     ) : (
       <WorkspaceTable<ModelDifference>
@@ -366,39 +529,39 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
     <div style={{padding: 16}}>
       <Card variant="borderless" className="surface-card">
         <Space orientation="vertical" size="middle" className="full-width">
-          <DescriptionsBlock release={state.snapshot} />
+          <DescriptionsBlock release={state.snapshot} t={t} />
           <div>
-            <Typography.Title level={4}>固定模型源</Typography.Title>
+            <Typography.Title level={4}>{t('fixedModelSources')}</Typography.Title>
             <Space orientation="vertical" className="full-width">
               {state.snapshot.artifact.models.map(model => <section key={model.definitionKey} className="surface-card">
                 <Space wrap>
                   <Tag>{model.type}</Tag>
                   <Typography.Text strong>{model.definitionKey}</Typography.Text>
                 </Space>
-                <pre className="process-editor-source" tabIndex={0} aria-label={model.definitionKey + ' 模型源'}>
+                <pre className="process-editor-source" tabIndex={0} aria-label={t('modelSourceAria', {key: model.definitionKey})}>
                   {model.xml}
                 </pre>
               </section>)}
             </Space>
           </div>
           <div>
-            <Typography.Title level={4}>已声明的数据结构</Typography.Title>
-            <Typography.Text>输入</Typography.Text>
+            <Typography.Title level={4}>{t('declaredSchemas')}</Typography.Title>
+            <Typography.Text>{t('schemaInput')}</Typography.Text>
             <pre className="process-editor-source" tabIndex={0}>{JSON.stringify(state.snapshot.artifact.inputSchema, null, 2)}</pre>
-            <Typography.Text>输出</Typography.Text>
+            <Typography.Text>{t('schemaOutput')}</Typography.Text>
             <pre className="process-editor-source" tabIndex={0}>{JSON.stringify(state.snapshot.artifact.outputSchema, null, 2)}</pre>
             {state.snapshot.artifact.nodeBindings.length > 0 && <>
-              <Typography.Text>节点绑定</Typography.Text>
+              <Typography.Text>{t('nodeBindings')}</Typography.Text>
               <pre className="process-editor-source" tabIndex={0}>{JSON.stringify(state.snapshot.artifact.nodeBindings, null, 2)}</pre>
             </>}
             {state.snapshot.artifact.eventRoutes.length > 0 && <>
-              <Typography.Text>事件路由</Typography.Text>
+              <Typography.Text>{t('eventRoutes')}</Typography.Text>
               <pre className="process-editor-source" tabIndex={0}>{JSON.stringify(state.snapshot.artifact.eventRoutes, null, 2)}</pre>
             </>}
           </div>
           <div className="process-instance-layout">
             <div>
-              <Typography.Title level={4}>流程逻辑图</Typography.Title>
+              <Typography.Title level={4}>{t('processGraphTitle')}</Typography.Title>
               <ProcessGraph graph={state.snapshot.graph} executions={[]} selectedNodeId={selectedNodeId}
                 onSelectNode={setSelectedNodeId} />
               <ProcessGraphList graph={state.snapshot.graph} executions={[]} selectedNodeId={selectedNodeId}
@@ -418,32 +581,32 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
       columns={columns}
       locale={{
         emptyText: state.phase === 'snapshot'
-          ? '该发布版本暂无模型元数据'
-          : '请输入发布版本后点击查询',
+          ? t('emptySnapshot')
+          : t('emptyPrompt'),
       }}
     />
   )
 
+  const subtitle = mode === 'v1' ? t('subtitleV1') : t('subtitleV2')
+
   return (
     <section
       aria-labelledby={embedded ? undefined : 'process-release-title'}
-      aria-label={embedded ? '流程发布元数据' : undefined}
+      aria-label={embedded ? t('title') : undefined}
       className="workspace-list-page"
     >
       {!embedded && (
         <div className="page-heading" style={{flex: '0 0 auto'}}>
           <div>
-            <Typography.Title id="process-release-title" level={2}>流程发布元数据</Typography.Title>
-            <Typography.Text type="secondary">{mode === 'v1'
-              ? '输入已知发布版本，查看传统流程模型元数据。填写对比版本可查看差异。'
-              : '输入已知发布版本，查看固定的 V2 模型源、生效状态与技术流程图。'}</Typography.Text>
+            <Typography.Title id="process-release-title" level={2}>{t('title')}</Typography.Title>
+            {subtitle && <Typography.Text type="secondary">{subtitle}</Typography.Text>}
           </div>
         </div>
       )}
-      {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>正在查询发布元数据</div>}
+      {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loading')}</div>}
       {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message} />}
       <WorkspaceList
-        ariaLabel="流程发布元数据"
+        ariaLabel={t('title')}
         preserveTableOnEmpty
         filters={(
           <Form
@@ -458,37 +621,37 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
               if (first) form.focusField(first.name)
             }}
           >
-            <Form.Item label="发布格式">
+            <Form.Item label={t('formatLabel')}>
               <Select
-                aria-label="发布格式"
+                aria-label={t('formatLabel')}
                 value={mode}
                 style={{width: 160}}
-                options={[{value: 'v1', label: '传统发布（V1）'}, {value: 'v2', label: '流程 V2'}]}
+                options={[{value: 'v1', label: t('formatV1')}, {value: 'v2', label: t('formatV2')}]}
                 onChange={(value: 'v1' | 'v2') => changeMode(value)}
               />
             </Form.Item>
             <Form.Item
               name="releaseVersion"
-              label="发布版本"
+              label={t('releaseVersionLabel')}
               validateTrigger="onSubmit"
               rules={[{validator: (_, value: unknown) => isProcessReleaseVersion(value)
-                ? Promise.resolve() : Promise.reject(new Error(INVALID_VERSION))}]}
+                ? Promise.resolve() : Promise.reject(new Error(t('invalidVersion')))}]}
             >
-              <Input autoComplete="off" maxLength={128} style={{width: 210}} placeholder="输入发布版本" />
+              <Input autoComplete="off" maxLength={128} style={{width: 210}} placeholder={t('releaseVersionPlaceholder')} />
             </Form.Item>
             {mode === 'v1' && (
               <Form.Item
                 name="comparisonVersion"
-                label="对比版本（可选）"
+                label={t('comparisonVersionLabel')}
                 validateTrigger="onSubmit"
                 rules={[{validator: (_, value: unknown) => {
                   if (value === undefined || value === '') return Promise.resolve()
-                  if (!isProcessReleaseVersion(value)) return Promise.reject(new Error(INVALID_COMPARISON))
+                  if (!isProcessReleaseVersion(value)) return Promise.reject(new Error(t('invalidComparison')))
                   return value === form.getFieldValue('releaseVersion')
-                    ? Promise.reject(new Error(DUPLICATE_COMPARISON)) : Promise.resolve()
+                    ? Promise.reject(new Error(t('duplicateComparison'))) : Promise.resolve()
                 }}]}
               >
-                <Input autoComplete="off" maxLength={128} style={{width: 210}} placeholder="可选对比版本" />
+                <Input autoComplete="off" maxLength={128} style={{width: 210}} placeholder={t('comparisonVersionPlaceholder')} />
               </Form.Item>
             )}
             <Form.Item>
@@ -497,12 +660,12 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
                   type="primary"
                   htmlType="submit"
                   icon={<SearchOutlined aria-hidden="true" />}
-                  aria-label={mode === 'v1' ? '查询发布' : '查询 V2 发布'}
+                  aria-label={mode === 'v1' ? t('queryV1') : t('queryV2')}
                   disabled={state.phase === 'loading'}
                 >
-                  {mode === 'v1' ? '查询发布' : '查询 V2 发布'}
+                  {mode === 'v1' ? t('queryV1') : t('queryV2')}
                 </Button>
-                <Button onClick={reset}>重置</Button>
+                <Button onClick={reset}>{t('reset')}</Button>
               </Space>
             </Form.Item>
           </Form>
@@ -533,17 +696,23 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
   )
 }
 
-function DescriptionsBlock({release}: {release: AutomationReleaseDTO}) {
-  return <section aria-label="发布来源与摘要" className="surface-card">
+function DescriptionsBlock({
+  release,
+  t,
+}: {
+  release: AutomationReleaseDTO
+  t: ReturnType<typeof useTianjiPageI18n<keyof typeof I18N['zh-CN']>>['t']
+}) {
+  return <section aria-label={t('descAriaLabel')} className="surface-card">
     <Space orientation="vertical">
-      <Typography.Text>发布版本：{release.releaseVersion}</Typography.Text>
-      <Typography.Text>流程定义：{release.graph.definitionKey}</Typography.Text>
-      <Typography.Text>编译器版本：{release.compilerVersion}</Typography.Text>
-      <Typography.Text>来源草稿：{release.sourceDraftId}</Typography.Text>
-      <Typography.Text>来源草稿修订：{release.sourceDraftRevision}</Typography.Text>
-      <Typography.Text>来源清单 SHA-256：<Typography.Text code>{release.sourceManifestSha256}</Typography.Text></Typography.Text>
-      <Typography.Text>编译清单 SHA-256：<Typography.Text code>{release.compiledManifestSha256}</Typography.Text></Typography.Text>
-      <Typography.Text>依赖清单 SHA-256：<Typography.Text code>{release.dependencyManifestSha256}</Typography.Text></Typography.Text>
+      <Typography.Text>{t('summaryReleaseVersion', {version: release.releaseVersion})}</Typography.Text>
+      <Typography.Text>{t('summaryProcessDef', {key: release.graph.definitionKey})}</Typography.Text>
+      <Typography.Text>{t('descCompilerVersion', {version: release.compilerVersion})}</Typography.Text>
+      <Typography.Text>{t('descSourceDraft', {id: release.sourceDraftId})}</Typography.Text>
+      <Typography.Text>{t('descSourceDraftRev', {rev: release.sourceDraftRevision})}</Typography.Text>
+      <Typography.Text>{t('descSourceManifest')}<Typography.Text code>{release.sourceManifestSha256}</Typography.Text></Typography.Text>
+      <Typography.Text>{t('descCompiledManifest')}<Typography.Text code>{release.compiledManifestSha256}</Typography.Text></Typography.Text>
+      <Typography.Text>{t('descDependencyManifest')}<Typography.Text code>{release.dependencyManifestSha256}</Typography.Text></Typography.Text>
     </Space>
   </section>
 }

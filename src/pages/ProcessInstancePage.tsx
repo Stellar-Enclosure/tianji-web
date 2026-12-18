@@ -5,7 +5,7 @@ import {
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {allowsSnapshotRequirement} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import {Alert, Button, Descriptions, Input, Modal, Space, Tag, Typography} from 'antd'
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {Link, useParams, useSearchParams} from 'react-router-dom'
 import {isProcessInstanceId} from '../api/processWorkerFailures'
 import {processAutomationApi, type AutomationInstanceDTO, type CancelProcessCommand,
@@ -14,6 +14,7 @@ import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
 import {ProcessGraph} from '../components/process/ProcessGraph'
 import {ProcessGraphList} from '../components/process/ProcessGraphList'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 import {ProcessEventReceiptPanel} from './ProcessEventReceiptPanel'
 import {ProcessNodeExecutionPanel} from './ProcessNodeExecutionPanel'
 
@@ -21,18 +22,135 @@ const PAGE = 'tianji.page.processInstance'
 const CANCEL = 'tianji.button.processInstance.cancel'
 const DATA_READ = {mode: 'ALL', codes: ['TIANJI_PROCESS_DATA_READ']} as const
 const RECOVERY_PREFIX = 'tianji.process-instance-cancel.v1'
-const CANCEL_BLOCKS: Readonly<Record<ProcessControlSnapshotDTO['cancellationBlockReason'], string>> = {
-  NONE: '',
-  PROCESS_TERMINAL: '流程实例已经结束，不能再取消。',
-  MODEL_CONTAINS_CASE_SOURCE: '模型包含不支持本次取消的 Case 来源。',
-}
-const STATUS_LABELS: Readonly<Record<AutomationInstanceDTO['state'], string>> = {
-  ACTIVE: '运行中',
-  SUSPENDED: '已暂停',
-  COMPLETED: '已完成',
-  FAILED: '失败',
-  CANCELLED: '已取消',
-}
+
+const I18N = {
+  'zh-CN': {
+    title: '流程实例',
+    subtitle: '查看固定发布版本与当前授权的节点执行状态。',
+    denied: '当前身份不能观察该流程实例。',
+    notObservable: '当前无法观察该流程实例。',
+    loadFailed: '暂时无法读取流程实例。请稍后刷新。',
+    loading: '正在读取流程实例',
+    backToLookup: '返回实例查找',
+    reload: '重新读取',
+    refreshInstance: '刷新实例',
+    cancelInstance: '取消流程实例',
+    staleAlert: '实例观察已过期。危险操作已停用，请重新读取当前状态。',
+    cancelAccepted: '取消请求已由服务端确认，正在核对实例状态。',
+    cancelAlreadyEnded: '服务端已确认流程结束，取消操作未产生新状态。',
+    cancelLinkedAgent: '关联 Agent 的关闭请求已安排，停止状态仍需单独观察。',
+    cancelPendingTitle: '取消结果尚未确认',
+    cancelPendingFallback: '已保留首次请求。再次操作会使用原命令和版本。',
+    retryCancelBtn: '重试原取消请求',
+    storageErrorAlert: '浏览器会话存储不可用，取消操作已停用。',
+    descInstanceId: '流程实例标识',
+    descDefinition: '流程定义',
+    descReleaseVersion: '发布版本',
+    descActivationRev: '生效修订',
+    revisionPrefix: '修订 {rev}',
+    descBusinessKey: '业务标识',
+    descCorrelationId: '关联标识',
+    descConfigDigest: '配置摘要',
+    descObservedVersion: '观察版本',
+    descSubmittedAt: '提交时间',
+    descFinishedAt: '结束时间',
+    unrecorded: '未记录',
+    noDataPermission: '无数据读取权限',
+    outputTitle: '流程输出',
+    noStructuredOutput: '当前实例没有结构化输出。',
+    staleOutputHidden: '过期的结构化输出已隐藏。',
+    modalTitle: '确认取消流程实例',
+    modalOkConfirm: '确认取消',
+    modalCancel: '返回',
+    loadingControl: '正在读取当前取消条件',
+    modalInstanceStatus: '实例状态：{status}',
+    modalActiveWaits: '活动等待：{waits}',
+    noActiveWaits: '当前没有可见的活动等待。',
+    modalImpactHint: '预计影响当前流程中的活动等待。',
+    cancelReasonLabel: '取消原因',
+    cancelSubmitted: '取消操作已提交。',
+    cancelNoNeed: '流程已结束，无需再次取消。',
+    pendingPinnedHint: '将使用首次取消请求中固定的命令、版本与原因。',
+    errControlChanged: '实例状态或发布版本已经变化。请刷新后重新确认取消。',
+    errControlDenied: '当前无法确认取消条件。',
+    errControlFailed: '暂时无法读取当前取消条件。',
+    errVersionConflictControl: '取消版本已变化。请关闭对话框并重新读取实例状态后再确认。',
+    errVersionConflict: '取消版本已变化。',
+    errCancelAccessDenied: '取消回执暂时不可读取。首次请求仍保留，恢复访问后可使用原命令核对。',
+    errCancelUnknown: '取消请求已发出，但结果尚未确认。请使用原请求再次核对。',
+    errCancelStorage: '无法安全保留本次取消请求，流程尚未发送取消。',
+    blockTerminal: '流程实例已经结束，不能再取消。',
+    blockCaseSource: '模型包含不支持本次取消的 Case 来源。',
+    statusActive: '运行中',
+    statusSuspended: '已暂停',
+    statusCompleted: '已完成',
+    statusFailed: '失败',
+    statusCancelled: '已取消',
+  },
+  'en-US': {
+    title: 'Process Instance',
+    subtitle: '',
+    denied: 'Current identity cannot observe this process instance.',
+    notObservable: 'Unable to observe this process instance.',
+    loadFailed: 'Temporarily unable to load process instance. Please refresh later.',
+    loading: 'Loading process instance',
+    backToLookup: 'Back to Instance Lookup',
+    reload: 'Reload',
+    refreshInstance: 'Refresh Instance',
+    cancelInstance: 'Cancel Instance',
+    staleAlert: 'Instance observation is stale. Dangerous actions are disabled; reload current state.',
+    cancelAccepted: 'Cancellation confirmed by server; verifying instance state.',
+    cancelAlreadyEnded: 'Server confirmed the process already ended; cancellation produced no new state.',
+    cancelLinkedAgent: 'Closure of linked Agent has been scheduled; observe its stop state separately.',
+    cancelPendingTitle: 'Cancellation Outcome Unconfirmed',
+    cancelPendingFallback: 'Initial request preserved. Retrying will reuse the original command and version.',
+    retryCancelBtn: 'Retry Original Cancellation',
+    storageErrorAlert: 'Browser session storage is unavailable; cancellation is disabled.',
+    descInstanceId: 'Process Instance ID',
+    descDefinition: 'Process Definition',
+    descReleaseVersion: 'Release Version',
+    descActivationRev: 'Activation Revision',
+    revisionPrefix: 'Rev {rev}',
+    descBusinessKey: 'Business Key',
+    descCorrelationId: 'Correlation ID',
+    descConfigDigest: 'Config Digest',
+    descObservedVersion: 'Observed Version',
+    descSubmittedAt: 'Submitted At',
+    descFinishedAt: 'Finished At',
+    unrecorded: 'Not recorded',
+    noDataPermission: 'No data read permission',
+    outputTitle: 'Process Output',
+    noStructuredOutput: 'No structured output for this instance.',
+    staleOutputHidden: 'Stale structured output is hidden.',
+    modalTitle: 'Confirm Process Cancellation',
+    modalOkConfirm: 'Confirm Cancel',
+    modalCancel: 'Back',
+    loadingControl: 'Loading cancellation preconditions',
+    modalInstanceStatus: 'Instance Status: {status}',
+    modalActiveWaits: 'Active Waits: {waits}',
+    noActiveWaits: 'No visible active waits.',
+    modalImpactHint: 'Expected to affect active waits in this process.',
+    cancelReasonLabel: 'Cancellation Reason',
+    cancelSubmitted: 'Cancellation submitted.',
+    cancelNoNeed: 'Process already ended; no cancellation needed.',
+    pendingPinnedHint: 'Will reuse the pinned command, version, and reason from the initial request.',
+    errControlChanged: 'Instance state or release version changed. Refresh before confirming cancellation.',
+    errControlDenied: 'Unable to verify cancellation preconditions.',
+    errControlFailed: 'Temporarily unable to read cancellation preconditions.',
+    errVersionConflictControl: 'Cancellation version changed. Close this dialog and reload instance state.',
+    errVersionConflict: 'Cancellation version changed.',
+    errCancelAccessDenied: 'Cancellation receipt is temporarily unreadable. Initial request is preserved for verification once access is restored.',
+    errCancelUnknown: 'Cancellation request was sent, but outcome is unconfirmed. Verify with the original request.',
+    errCancelStorage: 'Unable to safely persist cancellation request; cancellation was not sent.',
+    blockTerminal: 'Process instance has already terminated and cannot be cancelled.',
+    blockCaseSource: 'Model contains a Case source not supported for this cancellation.',
+    statusActive: 'Active',
+    statusSuspended: 'Suspended',
+    statusCompleted: 'Completed',
+    statusFailed: 'Failed',
+    statusCancelled: 'Cancelled',
+  },
+} as const satisfies BilingualDictionary
 
 type Observation =
   | {phase: 'loading'}
@@ -109,16 +227,12 @@ function UtcTime({value}: {value: string}) {
   return <time dateTime={value} title={value}>{value} UTC</time>
 }
 
-function activeReadWaits(control: ProcessControlSnapshotDTO): string {
-  if (control.activeWaits.length === 0) return '当前没有可见的活动等待。'
-  return control.activeWaits.map(wait => `${wait.activityKey}（${wait.kind}，${wait.occurrences}）`).join('、')
-}
-
 export default function ProcessInstancePage() {
   const {instanceId = ''} = useParams()
   const {status, authorization, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('processInstance', I18N)
   if (status !== 'ready' || !authorization || !allows(PAGE) || !isProcessInstanceId(instanceId)) {
-    return <Alert type="warning" showIcon title="当前身份不能观察该流程实例。" />
+    return <Alert type="warning" showIcon title={t('denied')} />
   }
   const {identity, binding, snapshot} = authorization
   const canCancel = allows(CANCEL)
@@ -138,6 +252,9 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
   canCancel: boolean
   canReadData: boolean
 }) {
+  const {isEn, t} = useTianjiPageI18n('processInstance', I18N)
+  const tRef = useRef(t)
+  useLayoutEffect(() => { tRef.current = t }, [t])
   const [searchParams, setSearchParams] = useSearchParams()
   const [observation, setObservation] = useState<Observation>({phase: 'loading'})
   const [refreshToken, setRefreshToken] = useState(0)
@@ -158,6 +275,27 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
   const cancelRequest = useRef<AbortController | null>(null)
   const sequence = useRef(0)
   const alive = useRef(false)
+
+  const statusLabels: Readonly<Record<AutomationInstanceDTO['state'], string>> = useMemo(() => ({
+    ACTIVE: t('statusActive'),
+    SUSPENDED: t('statusSuspended'),
+    COMPLETED: t('statusCompleted'),
+    FAILED: t('statusFailed'),
+    CANCELLED: t('statusCancelled'),
+  }), [t])
+
+  const cancelBlocks: Readonly<Record<ProcessControlSnapshotDTO['cancellationBlockReason'], string>> = useMemo(() => ({
+    NONE: '',
+    PROCESS_TERMINAL: t('blockTerminal'),
+    MODEL_CONTAINS_CASE_SOURCE: t('blockCaseSource'),
+  }), [t])
+
+  const activeReadWaits = (control: ProcessControlSnapshotDTO): string => {
+    if (control.activeWaits.length === 0) return t('noActiveWaits')
+    return control.activeWaits
+      .map(wait => isEn ? `${wait.activityKey} (${wait.kind}, ${wait.occurrences})` : `${wait.activityKey}（${wait.kind}，${wait.occurrences}）`)
+      .join(isEn ? ', ' : '、')
+  }
 
   const isCurrent = useCallback(() => alive.current && gatewayAuth.context.epoch === epoch, [epoch])
 
@@ -184,7 +322,7 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
     void processAutomationApi.get(tenant, instanceId, request.signal).then(snapshot => {
       if (!active || !isCurrent() || request.signal.aborted || sequence.current !== requestSequence) return
       if (snapshot.instanceId !== instanceId) {
-        setObservation({phase: 'denied', message: '当前无法观察该流程实例。'})
+        setObservation({phase: 'denied', message: tRef.current('notObservable')})
         return
       }
       setObservation({phase: 'instance', snapshot, stale: false})
@@ -194,12 +332,12 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
       if (access === 'denied') {
         setNodeRows([])
         setSelectedRow(undefined)
-        setObservation({phase: 'denied', message: '当前无法观察该流程实例。'})
+        setObservation({phase: 'denied', message: tRef.current('notObservable')})
         return
       }
       setObservation(previous => previous.phase === 'instance'
         ? {...previous, stale: true}
-        : {phase: 'error', message: '暂时无法读取流程实例。请稍后刷新。'})
+        : {phase: 'error', message: tRef.current('loadFailed')})
     }).finally(() => {
       if (observationRequest.current === request) observationRequest.current = null
     })
@@ -277,7 +415,7 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
       if (observation.phase !== 'instance' || observation.stale
           || value.process.releaseVersion !== observation.snapshot.releaseVersion
           || value.process.status !== observation.snapshot.state) {
-        setControlState({phase: 'error', message: '实例状态或发布版本已经变化。请刷新后重新确认取消。'})
+        setControlState({phase: 'error', message: tRef.current('errControlChanged')})
         return undefined
       }
       setControlState({phase: 'loaded', control: value})
@@ -285,7 +423,7 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
     } catch (failure) {
       if (!isCurrent() || request.signal.aborted) return undefined
       setControlState({phase: 'error', message: publicFailure(failure) === 'denied'
-        ? '当前无法确认取消条件。' : '暂时无法读取当前取消条件。'})
+        ? tRef.current('errControlDenied') : tRef.current('errControlFailed')})
       return undefined
     } finally {
       if (controlRequest.current === request) controlRequest.current = null
@@ -326,19 +464,19 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
         clearIntent(intent.command.commandId)
         setPendingIntent(undefined)
         setCancelOpen(true)
-        setControlState({phase: 'error', message: '取消版本已变化。请关闭对话框并重新读取实例状态后再确认。'})
-        setCancelError('取消版本已变化。')
+        setControlState({phase: 'error', message: tRef.current('errVersionConflictControl')})
+        setCancelError(tRef.current('errVersionConflict'))
         return
       }
       const isAccessFailure = publicFailure(failure) === 'denied'
       if (isAccessFailure) {
         setPendingIntent(intent)
-        setCancelError('取消回执暂时不可读取。首次请求仍保留，恢复访问后可使用原命令核对。')
-        setObservation({phase: 'denied', message: '当前无法观察该流程实例。'})
+        setCancelError(tRef.current('errCancelAccessDenied'))
+        setObservation({phase: 'denied', message: tRef.current('notObservable')})
         setCancelOpen(false)
       } else {
         setPendingIntent(intent)
-        setCancelError('取消请求已发出，但结果尚未确认。请使用原请求再次核对。')
+        setCancelError(tRef.current('errCancelUnknown'))
         setCancelOpen(false)
       }
     } finally {
@@ -371,7 +509,7 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
       sessionStorage.setItem(recoveryKey(tenant, instanceId), JSON.stringify(intent))
     } catch {
       setStorageError(true)
-      setCancelError('无法安全保留本次取消请求，流程尚未发送取消。')
+      setCancelError(t('errCancelStorage'))
       return
     }
     await sendCancellation(intent)
@@ -433,77 +571,77 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
   })
 
   if (observation.phase === 'loading' && !snapshot) {
-    return <section aria-labelledby={embedded ? undefined : 'process-instance-title'} aria-label={embedded ? '流程实例' : undefined} className="page-stack">
-      {!embedded && <Typography.Title id="process-instance-title" level={2}>流程实例</Typography.Title>}
-      <div role="status">正在读取流程实例</div>
+    return <section aria-labelledby={embedded ? undefined : 'process-instance-title'} aria-label={embedded ? t('title') : undefined} className="page-stack">
+      {!embedded && <Typography.Title id="process-instance-title" level={2}>{t('title')}</Typography.Title>}
+      <div role="status">{t('loading')}</div>
     </section>
   }
   if (observation.phase === 'denied') {
     return <Alert type="warning" showIcon title={observation.message} />
   }
   if (!snapshot) {
-    return <section aria-labelledby={embedded ? undefined : 'process-instance-title'} aria-label={embedded ? '流程实例' : undefined} className="page-stack">
+    return <section aria-labelledby={embedded ? undefined : 'process-instance-title'} aria-label={embedded ? t('title') : undefined} className="page-stack">
       <div className="page-heading">
-        {!embedded && <div><Typography.Title id="process-instance-title" level={2}>流程实例</Typography.Title></div>}
-        <Link to="/process-instances">返回实例查找</Link>
+        {!embedded && <div><Typography.Title id="process-instance-title" level={2}>{t('title')}</Typography.Title></div>}
+        <Link to="/process-instances">{t('backToLookup')}</Link>
       </div>
-      <Alert type="warning" showIcon title={observation.phase === 'error' ? observation.message : '当前无法观察该流程实例。'} />
-      <Button onClick={refresh}>重新读取</Button>
+      <Alert type="warning" showIcon title={observation.phase === 'error' ? observation.message : t('notObservable')} />
+      <Button onClick={refresh}>{t('reload')}</Button>
     </section>
   }
 
-  return <section aria-labelledby={embedded ? undefined : 'process-instance-title'} aria-label={embedded ? '流程实例' : undefined} className="page-stack">
+  return <section aria-labelledby={embedded ? undefined : 'process-instance-title'} aria-label={embedded ? t('title') : undefined} className="page-stack">
     <header className="page-heading">
       {!embedded && (
         <div>
-          <Typography.Title id="process-instance-title" level={2}>流程实例</Typography.Title>
-          <Typography.Text type="secondary">查看固定发布版本与当前授权的节点执行状态。</Typography.Text>
+          <Typography.Title id="process-instance-title" level={2}>{t('title')}</Typography.Title>
+          {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
         </div>
       )}
       <Space wrap>
         <Tag color={snapshot.state === 'ACTIVE' ? 'processing' : snapshot.state === 'COMPLETED' ? 'success' : 'default'}>
-          {STATUS_LABELS[snapshot.state]}
+          {statusLabels[snapshot.state]}
         </Tag>
-        <Button onClick={refresh} disabled={cancelBusy}>刷新实例</Button>
-        {canCancelInstance && <Button danger onClick={() => void openCancellation()}>取消流程实例</Button>}
+        <Button onClick={refresh} disabled={cancelBusy}>{t('refreshInstance')}</Button>
+        {canCancelInstance && <Button danger onClick={() => void openCancellation()}>{t('cancelInstance')}</Button>}
       </Space>
     </header>
 
-    {stale && <Alert type="warning" showIcon title="实例观察已过期。危险操作已停用，请重新读取当前状态。" />}
+    {stale && <Alert type="warning" showIcon title={t('staleAlert')} />}
     {observation.phase === 'instance' && cancelResult
       && <Alert type="success" showIcon title={cancelResult.accepted
-        ? '取消请求已由服务端确认，正在核对实例状态。'
-        : '服务端已确认流程结束，取消操作未产生新状态。'}
+        ? t('cancelAccepted')
+        : t('cancelAlreadyEnded')}
         description={cancelResult.linkedAgentClosureScheduled
-          ? '关联 Agent 的关闭请求已安排，停止状态仍需单独观察。' : undefined} />}
-    {pendingIntent && <Alert type="warning" showIcon title="取消结果尚未确认"
+          ? t('cancelLinkedAgent') : undefined} />}
+    {pendingIntent && <Alert type="warning" showIcon title={t('cancelPendingTitle')}
       description={<Space orientation="vertical" size="small">
-        <span>{cancelError ?? '已保留首次请求。再次操作会使用原命令和版本。'}</span>
+        <span>{cancelError ?? t('cancelPendingFallback')}</span>
         <Button onClick={() => void sendCancellation(pendingIntent)}
-          disabled={!canCancel || cancelBusy || observation.phase !== 'instance' || observation.stale}>重试原取消请求</Button>
+          disabled={!canCancel || cancelBusy || observation.phase !== 'instance' || observation.stale}>{t('retryCancelBtn')}</Button>
       </Space>} />}
-    {storageError && <Alert type="warning" showIcon title="浏览器会话存储不可用，取消操作已停用。" />}
+    {storageError && <Alert type="warning" showIcon title={t('storageErrorAlert')} />}
 
     <Descriptions size="small" bordered column={{xs: 1, sm: 2, xl: 3}}>
-      <Descriptions.Item label="流程实例标识">{snapshot.instanceId}</Descriptions.Item>
-      <Descriptions.Item label="流程定义">{snapshot.definitionKey}</Descriptions.Item>
-      <Descriptions.Item label="发布版本">{snapshot.releaseVersion}</Descriptions.Item>
-      <Descriptions.Item label="生效修订">修订 {snapshot.activationRevision}</Descriptions.Item>
-      <Descriptions.Item label="业务标识">{snapshot.businessKey}</Descriptions.Item>
-      <Descriptions.Item label="关联标识">{snapshot.correlationId}</Descriptions.Item>
-      <Descriptions.Item label="配置摘要"><Typography.Text code>{snapshot.configurationSha256}</Typography.Text></Descriptions.Item>
-      <Descriptions.Item label="观察版本"><Typography.Text code>{snapshot.version}</Typography.Text></Descriptions.Item>
-      <Descriptions.Item label="提交时间"><UtcTime value={snapshot.submittedAt} /></Descriptions.Item>
-      <Descriptions.Item label="结束时间">{snapshot.finishedAt ? <UtcTime value={snapshot.finishedAt} /> : '未记录'}</Descriptions.Item>
+      <Descriptions.Item label={t('descInstanceId')}>{snapshot.instanceId}</Descriptions.Item>
+      <Descriptions.Item label={t('descDefinition')}>{snapshot.definitionKey}</Descriptions.Item>
+      <Descriptions.Item label={t('descReleaseVersion')}>{snapshot.releaseVersion}</Descriptions.Item>
+      <Descriptions.Item label={t('descActivationRev')}>{t('revisionPrefix', {rev: snapshot.activationRevision})}</Descriptions.Item>
+      <Descriptions.Item label={t('descBusinessKey')}>{snapshot.businessKey}</Descriptions.Item>
+      <Descriptions.Item label={t('descCorrelationId')}>{snapshot.correlationId}</Descriptions.Item>
+      <Descriptions.Item label={t('descConfigDigest')}><Typography.Text code>{snapshot.configurationSha256}</Typography.Text></Descriptions.Item>
+      <Descriptions.Item label={t('descObservedVersion')}><Typography.Text code>{snapshot.version}</Typography.Text></Descriptions.Item>
+      <Descriptions.Item label={t('descSubmittedAt')}><UtcTime value={snapshot.submittedAt} /></Descriptions.Item>
+      <Descriptions.Item label={t('descFinishedAt')}>{snapshot.finishedAt ? <UtcTime value={snapshot.finishedAt} /> : t('unrecorded')}</Descriptions.Item>
     </Descriptions>
 
-    {!canReadData && <Alert type="info" showIcon title="无数据读取权限" />}
-    {canReadData && !stale && snapshot.output !== null && <section className="surface-card process-instance-layout__output" aria-label="流程输出">
-      <Typography.Title level={4}>流程输出</Typography.Title>
+    {!canReadData && <Alert type="info" showIcon title={t('noDataPermission')} />}
+    {canReadData && !stale && snapshot.output !== null && <section className="surface-card process-instance-layout__output" aria-label={t('outputTitle')}>
+      <Typography.Title level={4}>{t('outputTitle')}</Typography.Title>
       <pre>{JSON.stringify(snapshot.output, null, 2)}</pre>
     </section>}
-    {canReadData && !stale && snapshot.output === null && <Typography.Text type="secondary">当前实例没有结构化输出。</Typography.Text>}
-    {stale && <Typography.Text type="secondary">过期的结构化输出已隐藏。</Typography.Text>}
+    {canReadData && !stale && snapshot.output === null && <Typography.Text type="secondary">{t('noStructuredOutput')}</Typography.Text>}
+    {stale && <Typography.Text type="secondary">{t('staleOutputHidden')}</Typography.Text>}
 
     <div className="process-instance-layout">
       <div className="process-instance-layout__graph">
@@ -520,30 +658,30 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
       </div>
     </div>
 
-    <Modal title="确认取消流程实例" open={cancelOpen} onCancel={() => setCancelOpen(false)}
-      onOk={() => void confirmCancellation()} okText={pendingIntent ? '重试原取消请求' : '确认取消'}
-      cancelText="返回" okButtonProps={{
+    <Modal title={t('modalTitle')} open={cancelOpen} onCancel={() => setCancelOpen(false)}
+      onOk={() => void confirmCancellation()} okText={pendingIntent ? t('retryCancelBtn') : t('modalOkConfirm')}
+      cancelText={t('modalCancel')} okButtonProps={{
         disabled: cancelBusy || pendingIntent === undefined
           && (controlState.phase !== 'loaded' || controlState.control.allowedActions[0] !== 'CANCEL' || !validCancelReason(cancelReason)
             || observation.phase !== 'instance' || observation.stale),
       }} confirmLoading={cancelBusy} destroyOnHidden>
       <Space orientation="vertical" className="full-width">
-        {controlState.phase === 'loading' && <div role="status">正在读取当前取消条件</div>}
+        {controlState.phase === 'loading' && <div role="status">{t('loadingControl')}</div>}
         {controlState.phase === 'error' && <Alert type="warning" showIcon title={controlState.message} />}
         {controlState.phase === 'loaded' && <>
-          <Typography.Text>实例状态：{STATUS_LABELS[controlState.control.process.status as AutomationInstanceDTO['state']]}</Typography.Text>
-          <Typography.Text>活动等待：{activeReadWaits(controlState.control)}</Typography.Text>
+          <Typography.Text>{t('modalInstanceStatus', {status: statusLabels[controlState.control.process.status as AutomationInstanceDTO['state']]})}</Typography.Text>
+          <Typography.Text>{t('modalActiveWaits', {waits: activeReadWaits(controlState.control)})}</Typography.Text>
           {controlState.control.cancellationBlockReason !== 'NONE'
-            && <Alert type="warning" showIcon title={CANCEL_BLOCKS[controlState.control.cancellationBlockReason]} />}
-          <Typography.Text>预计影响当前流程中的活动等待。</Typography.Text>
-          <label htmlFor="process-cancel-reason">取消原因</label>
+            && <Alert type="warning" showIcon title={cancelBlocks[controlState.control.cancellationBlockReason]} />}
+          <Typography.Text>{t('modalImpactHint')}</Typography.Text>
+          <label htmlFor="process-cancel-reason">{t('cancelReasonLabel')}</label>
           <Input id="process-cancel-reason" maxLength={512} value={cancelReason}
             onChange={event => setCancelReason(event.target.value)} disabled={pendingIntent !== undefined} />
         </>}
         {cancelError && <Alert type="warning" showIcon title={cancelError} />}
         {cancelResult && <Alert type="success" showIcon title={cancelResult.accepted
-          ? '取消操作已提交。' : '流程已结束，无需再次取消。'} />}
-        {pendingIntent && <Alert type="warning" showIcon title="将使用首次取消请求中固定的命令、版本与原因。" />}
+          ? t('cancelSubmitted') : t('cancelNoNeed')} />}
+        {pendingIntent && <Alert type="warning" showIcon title={t('pendingPinnedHint')} />}
       </Space>
     </Modal>
   </section>

@@ -18,7 +18,8 @@ import {isProcessCorrelationId, isProcessCorrelationQuery, isProcessCorrelationU
   type ProcessCorrelationPage, type ProcessCorrelationQuery, type ProcessCorrelationReceipt,
   type ProcessInstanceSnapshot} from '../api/processCorrelations'
 import {useAuth} from '../auth/AuthContext'
-import {RUN_STATUS_OPTIONS, StatusTag} from './AgentRunsPage'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
+import {getRunStatusOptions, StatusTag} from './AgentRunsPage'
 
 const PAGE = 'tianji.page.processCorrelations'
 const PROCESS_INSTANCE_PAGE = 'tianji.page.processInstance'
@@ -26,8 +27,225 @@ const AGENT_PAGE = 'tianji.page.runs'
 const AGENT_DETAIL = 'tianji.page.runDetail'
 const RELEASE_PAGE = 'tianji.page.processReleases'
 const TIME_EXAMPLE = '2026-11-05T00:00:00Z'
-const INVALID_UTC = '请输入有效的 UTC 时间。'
-const INVALID_WINDOW = '请输入有效且不超过 31 天的 UTC 查询时间窗。'
+
+const I18N = {
+  'zh-CN': {
+    title: '流程关联查询',
+    subtitle: '查询当前身份启动的流程回执，按需读取单个流程实例详情。',
+    denied: '当前身份不能访问此页面。',
+    invalidUtc: '请输入有效的 UTC 时间。',
+    invalidWindow: '请输入有效且不超过 31 天的 UTC 查询时间窗。',
+    invalidCorrelationId: '请输入有效的关联标识。',
+    loadingList: '正在查询流程关联回执',
+    errNextPage: '暂时无法读取下一页，请重新查询关联。',
+    errListFailed: '暂时无法读取流程关联回执。',
+    errDetailNotFound: '当前无法读取该流程实例详情。',
+    errDetailFailed: '暂时无法读取流程实例详情。',
+    colInstanceId: '流程实例标识',
+    colReleaseVersion: '发布版本',
+    colSubmittedAt: '提交时间',
+    colActions: '操作',
+    viewDetail: '查看详情',
+    correlationIdLabel: '关联标识',
+    correlationIdPlaceholder: '输入关联标识',
+    fromLabel: '开始时间（UTC，含）',
+    toLabel: '结束时间（UTC，不含）',
+    queryBtn: '查询关联',
+    resetBtn: '重置',
+    startReceiptsTitle: '流程启动回执',
+    sourceStartReceipt: '来源：Process START 回执',
+    correlationIdField: '关联标识：{id}',
+    observedAtLabel: '观察时间：',
+    totalPrefix: '共 ',
+    totalSuffix: ' 条',
+    emptyPage: '当前时间窗无流程启动回执',
+    emptyPrompt: '请输入关联标识与时间窗后点击查询关联',
+    loadingDetail: '正在读取流程实例详情',
+    detailCardTitle: '流程实例详情',
+    sourceInstanceSnapshot: '来源：Process 实例快照',
+    instanceIdField: '流程实例标识：{id}',
+    viewInstance: '查看流程实例',
+    definitionKeyField: '定义标识：{key}',
+    releaseVersionField: '发布版本：{version}',
+    businessKeyField: '业务标识：{key}',
+    statusField: '状态：{status}',
+    submittedAtLabel: '提交时间：',
+    finishedAtLabel: '结束时间：',
+    unrecorded: '未记录',
+    startReceiptCardTitle: '核对 START 回执',
+    startReceiptHint: '输入原 START 命令标识和已独立留存的请求摘要。',
+    startCommandLabel: 'START 命令标识',
+    startDigestLabel: '原请求 SHA-256',
+    startQueryBtn: '查询 START 回执',
+    startLoading: '正在查询 START 回执',
+    startInvalid: '请输入有效的 START 命令标识和 64 位小写 SHA-256。',
+    startFailed: '当前无法查询 START 回执。',
+    startUnobservedTitle: '未观察到匹配的已应用 START 回执。',
+    startUnobservedDesc: '原请求的执行结果仍未知。',
+    startSourceApplied: '来源：Process 已应用 START 回执',
+    startReceiptInstanceId: '回执实例标识：{id}',
+    startReceiptRecordedAt: '回执记录时间：',
+    preflightCardTitle: '单实例迁移预检',
+    preflightHint: '结构预检只检查当前实例与目标发布。',
+    preflightTargetLabel: '预检目标发布版本',
+    preflightInvalidTarget: '目标发布版本无效。',
+    preflightReadReleaseBtn: '读取目标发布摘要',
+    preflightRunBtn: '运行迁移预检',
+    preflightReadFailed: '当前无法读取目标发布。',
+    preflightRunFailed: '当前无法读取迁移预检结果。',
+    preflightTargetManifest: '目标清单 SHA-256：{sha}',
+    preflightReleasePair: '来源发布：{source} → 目标发布：{target}',
+    preflightActivity: '校验活动：{id}',
+    pfValidatedOnly: '仅原生结构校验通过',
+    pfInstanceNotLive: '实例当前不可预检',
+    pfTargetUnavailable: '目标发布不可用',
+    pfTargetPinMismatch: '目标发布摘要不匹配',
+    pfReleasePairUnsupported: '该版本组合不受支持',
+    pfShapeUnsupported: '流程结构不受支持',
+    pfActiveEvidenceUnsafe: '当前实例证据不足',
+    pfNativeRejected: '原生结构校验未通过',
+    ownerAgentTitle: '同关联标识的当前身份 Agent 运行',
+    ownerAgentSource: '来源：Agent 运行记录',
+    ownerAgentHint: '按同一标识和时间窗独立查询当前身份的运行记录。',
+    ownerAgentQueryBtn: '查询同关联标识的 Agent 运行',
+    ownerAgentLoading: '正在查询当前身份的 Agent 运行',
+    ownerAgentAuthErr: '当前无法读取 Agent 运行。',
+    ownerAgentLoadErr: '暂时无法读取 Agent 运行。',
+    ownerAgentNextErr: '暂时无法读取下一页 Agent 运行，请重新查询。',
+    colAgentRunId: 'Agent 运行标识',
+    colRunStatus: '运行状态',
+    colCreatedAt: '创建时间',
+    ownerAgentEmpty: '当前时间窗无同关联标识的 Agent 运行',
+    ownerAgentNextBtn: '下一页 Agent 运行',
+    outcomeCardTitle: '流程侧 Agent 结果',
+    outcomeSource: '来源：Process 本地调度与结果收件记录',
+    outcomeHint: '收件处理状态与已记录的 Agent 终态分别显示。',
+    outcomeQueryBtn: '查询流程侧 Agent 结果',
+    outcomeLoading: '正在查询流程侧 Agent 结果',
+    outcomeAuthErr: '当前身份无法读取流程侧 Agent 结果。',
+    outcomeNotFoundErr: '当前无法读取此流程的 Agent 结果。',
+    outcomeLoadErr: '暂时无法读取此流程的 Agent 结果。',
+    outcomeCursorErr: '流程侧 Agent 结果分页已失效，请重新查询。',
+    outcomeObservedAt: '结果观察时间：',
+    outcomeEmpty: '此流程暂无本地 Agent 结果记录',
+    outcomeNextBtn: '下一页流程侧 Agent 结果',
+    colActivityId: '活动标识',
+    colDispatchState: '调度状态',
+    colInboxState: '收件处理状态',
+    colTerminalStatus: '已记录的 Agent 终态',
+    colDispatchRecordedAt: '调度记录时间',
+    colReceivedAt: '收件时间',
+    colDecidedAt: '决定时间',
+  },
+  'en-US': {
+    title: 'Process Correlation Lookup',
+    subtitle: '',
+    denied: 'Current identity cannot access this page.',
+    invalidUtc: 'Please enter a valid UTC timestamp.',
+    invalidWindow: 'Please enter a valid UTC time window not exceeding 31 days.',
+    invalidCorrelationId: 'Please enter a valid correlation ID.',
+    loadingList: 'Querying process correlation receipts',
+    errNextPage: 'Temporarily unable to load next page. Please query again.',
+    errListFailed: 'Temporarily unable to read process correlation receipts.',
+    errDetailNotFound: 'Unable to read this process instance details.',
+    errDetailFailed: 'Temporarily unable to read process instance details.',
+    colInstanceId: 'Process Instance ID',
+    colReleaseVersion: 'Release Version',
+    colSubmittedAt: 'Submitted At',
+    colActions: 'Actions',
+    viewDetail: 'Details',
+    correlationIdLabel: 'Correlation ID',
+    correlationIdPlaceholder: 'Enter correlation ID',
+    fromLabel: 'Start Time (UTC, inclusive)',
+    toLabel: 'End Time (UTC, exclusive)',
+    queryBtn: 'Query Correlations',
+    resetBtn: 'Reset',
+    startReceiptsTitle: 'Process Start Receipts',
+    sourceStartReceipt: 'Source: Process START receipts',
+    correlationIdField: 'Correlation ID: {id}',
+    observedAtLabel: 'Observed At: ',
+    totalPrefix: 'Total ',
+    totalSuffix: ' items',
+    emptyPage: 'No process start receipts in this time window',
+    emptyPrompt: 'Enter correlation ID and time window, then click Query Correlations',
+    loadingDetail: 'Loading process instance details',
+    detailCardTitle: 'Process Instance Details',
+    sourceInstanceSnapshot: 'Source: Process instance snapshot',
+    instanceIdField: 'Process Instance ID: {id}',
+    viewInstance: 'View Process Instance',
+    definitionKeyField: 'Definition Key: {key}',
+    releaseVersionField: 'Release Version: {version}',
+    businessKeyField: 'Business Key: {key}',
+    statusField: 'Status: {status}',
+    submittedAtLabel: 'Submitted At: ',
+    finishedAtLabel: 'Finished At: ',
+    unrecorded: 'Not recorded',
+    startReceiptCardTitle: 'Verify START Receipt',
+    startReceiptHint: 'Enter the original START command ID and independently retained request digest.',
+    startCommandLabel: 'START Command ID',
+    startDigestLabel: 'Original Request SHA-256',
+    startQueryBtn: 'Query START Receipt',
+    startLoading: 'Querying START receipt',
+    startInvalid: 'Please enter a valid START command ID and 64-character lowercase SHA-256.',
+    startFailed: 'Unable to query START receipt.',
+    startUnobservedTitle: 'No matching APPLIED START receipt observed.',
+    startUnobservedDesc: 'Execution outcome of the original request remains unknown.',
+    startSourceApplied: 'Source: Process APPLIED START receipt',
+    startReceiptInstanceId: 'Receipt Instance ID: {id}',
+    startReceiptRecordedAt: 'Recorded At: ',
+    preflightCardTitle: 'Single-Instance Migration Preflight',
+    preflightHint: 'Structural preflight checks only the current instance against the target release.',
+    preflightTargetLabel: 'Target Release Version',
+    preflightInvalidTarget: 'Invalid target release version.',
+    preflightReadReleaseBtn: 'Load Target Digest',
+    preflightRunBtn: 'Run Migration Preflight',
+    preflightReadFailed: 'Unable to read target release.',
+    preflightRunFailed: 'Unable to read migration preflight result.',
+    preflightTargetManifest: 'Target Manifest SHA-256: {sha}',
+    preflightReleasePair: 'Source Release: {source} → Target Release: {target}',
+    preflightActivity: 'Checked Activity: {id}',
+    pfValidatedOnly: 'Native structural check passed only',
+    pfInstanceNotLive: 'Instance is not live for preflight',
+    pfTargetUnavailable: 'Target release unavailable',
+    pfTargetPinMismatch: 'Target release digest mismatch',
+    pfReleasePairUnsupported: 'Release pair not supported',
+    pfShapeUnsupported: 'Process shape not supported',
+    pfActiveEvidenceUnsafe: 'Insufficient active instance evidence',
+    pfNativeRejected: 'Native structural check rejected',
+    ownerAgentTitle: 'Owner Agent Runs with Same Correlation ID',
+    ownerAgentSource: 'Source: Agent run records',
+    ownerAgentHint: 'Queries the current identity\'s Agent runs independently using the same ID and window.',
+    ownerAgentQueryBtn: 'Query Matching Agent Runs',
+    ownerAgentLoading: 'Querying matching Agent runs',
+    ownerAgentAuthErr: 'Unable to read Agent runs.',
+    ownerAgentLoadErr: 'Temporarily unable to read Agent runs.',
+    ownerAgentNextErr: 'Temporarily unable to load next page of Agent runs. Please query again.',
+    colAgentRunId: 'Agent Run ID',
+    colRunStatus: 'Run Status',
+    colCreatedAt: 'Created At',
+    ownerAgentEmpty: 'No matching Agent runs in this time window',
+    ownerAgentNextBtn: 'Next Page of Agent Runs',
+    outcomeCardTitle: 'Process-Side Agent Outcomes',
+    outcomeSource: 'Source: Process local dispatch and inbox records',
+    outcomeHint: 'Inbox processing state and recorded Agent terminal status are displayed separately.',
+    outcomeQueryBtn: 'Query Process-Side Agent Outcomes',
+    outcomeLoading: 'Querying process-side Agent outcomes',
+    outcomeAuthErr: 'Current identity cannot read process-side Agent outcomes.',
+    outcomeNotFoundErr: 'Unable to read Agent outcomes for this process.',
+    outcomeLoadErr: 'Temporarily unable to read Agent outcomes for this process.',
+    outcomeCursorErr: 'Agent outcomes pagination expired. Please query again.',
+    outcomeObservedAt: 'Observed At: ',
+    outcomeEmpty: 'No local Agent outcome records for this process',
+    outcomeNextBtn: 'Next Page of Agent Outcomes',
+    colActivityId: 'Activity ID',
+    colDispatchState: 'Dispatch State',
+    colInboxState: 'Inbox State',
+    colTerminalStatus: 'Recorded Agent Terminal Status',
+    colDispatchRecordedAt: 'Dispatch Recorded At',
+    colReceivedAt: 'Received At',
+    colDecidedAt: 'Decided At',
+  },
+} as const satisfies BilingualDictionary
 
 type LookupForm = Pick<ProcessCorrelationQuery, 'correlationId' | 'fromInclusive' | 'toExclusive'>
 type ListState = {phase: 'idle' | 'loading'}
@@ -45,8 +263,6 @@ type ProcessAgentOutcomeState = {phase: 'idle' | 'loading'}
   | {phase: 'error'; message: string}
 type ProcessAgentOutcomeRow = ProcessAgentOutcome & {rowIndex: number}
 
-
-
 function UtcTime({value}: {value: string}) {
   return <time dateTime={value}>{value} UTC</time>
 }
@@ -62,8 +278,9 @@ function authFailed(failure: unknown) {
 
 export default function ExecutionTimelinePage() {
   const {status, authorization, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('processCorrelations', I18N)
   if (status !== 'ready' || !authorization || !allows(PAGE)) {
-    return <Alert type="warning" showIcon title="当前身份不能访问此页面。" />
+    return <Alert type="warning" showIcon title={t('denied')} />
   }
   const {identity, binding} = authorization
   return <ProcessCorrelationLookup
@@ -74,6 +291,7 @@ export default function ExecutionTimelinePage() {
 function ProcessCorrelationLookup({tenant}: {tenant: string}) {
   const {embedded} = useEmbeddedWorkbench()
   const {allows} = useAuth()
+  const {t} = useTianjiPageI18n('processCorrelations', I18N)
   const currentAllows = useRef(allows)
   const [form] = Form.useForm<LookupForm>()
   const [list, setList] = useState<ListState>({phase: 'idle'})
@@ -140,8 +358,7 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
         setAgentWindow(undefined)
         return
       }
-      setList({phase: 'error', message: query.cursor
-        ? '暂时无法读取下一页，请重新查询关联。' : '暂时无法读取流程关联回执。'})
+      setList({phase: 'error', message: query.cursor ? t('errNextPage') : t('errListFailed')})
     } finally {
       request.finish()
     }
@@ -149,7 +366,7 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
 
   const submit = (fields: LookupForm) => {
     if (!isProcessCorrelationQuery(fields)) {
-      form.setFields([{name: 'toExclusive', errors: [INVALID_WINDOW]}])
+      form.setFields([{name: 'toExclusive', errors: [t('invalidWindow')]}])
       form.focusField('toExclusive')
       return
     }
@@ -178,7 +395,7 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
         return
       }
       setDetail({phase: 'error', message: failure instanceof ApiError && failure.status === 404
-        ? '当前无法读取该流程实例详情。' : '暂时无法读取流程实例详情。'})
+        ? t('errDetailNotFound') : t('errDetailFailed')})
     } finally {
       request.finish()
     }
@@ -188,10 +405,10 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
   useLayoutEffect(() => { openDetailRef.current = openDetail })
 
   const columns: WorkspaceTableColumn<ProcessCorrelationReceipt>[] = useMemo(() => [
-    {title: '流程实例标识', dataIndex: 'instanceId', fieldType: 'text', code: true, width: 220},
-    {title: '发布版本', dataIndex: 'releaseVersion', fieldType: 'text', mono: true, width: 160},
+    {title: t('colInstanceId'), dataIndex: 'instanceId', fieldType: 'text', code: true, width: 220},
+    {title: t('colReleaseVersion'), dataIndex: 'releaseVersion', fieldType: 'text', mono: true, width: 160},
     {
-      title: '提交时间',
+      title: t('colSubmittedAt'),
       dataIndex: 'submittedAt',
       key: 'submittedAt',
       fieldType: 'datetime',
@@ -199,38 +416,38 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
       render: (_, row) => <UtcTime value={row.submittedAt} />,
     },
     {
-      title: '操作',
+      title: t('colActions'),
       key: 'actions',
       isAction: true,
       width: 110,
       render: (_, row) => (
-        <Button size="small" type="link" onClick={() => void openDetailRef.current(row)}>查看详情</Button>
+        <Button size="small" type="link" onClick={() => void openDetailRef.current(row)}>{t('viewDetail')}</Button>
       ),
     },
-  ], [])
+  ], [t])
 
   const receiptItems = useMemo(() => (list.phase === 'page' ? [...list.page.items] : []), [list])
 
   return (
     <section
       aria-labelledby={embedded ? undefined : 'process-correlations-title'}
-      aria-label={embedded ? '流程关联查询' : undefined}
+      aria-label={embedded ? t('title') : undefined}
       className="workspace-list-page"
     >
       {!embedded && (
         <div className="page-heading" style={{flex: '0 0 auto'}}>
           <div>
-            <Typography.Title id="process-correlations-title" level={2}>流程关联查询</Typography.Title>
-            <Typography.Text type="secondary">查询当前身份启动的流程回执，按需读取单个流程实例详情。</Typography.Text>
+            <Typography.Title id="process-correlations-title" level={2}>{t('title')}</Typography.Title>
+            {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
           </div>
         </div>
       )}
       <div className="workspace-split-body">
         <div className="workspace-split-main" style={{gap: 8}}>
-          {list.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>正在查询流程关联回执</div>}
+          {list.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loadingList')}</div>}
           {list.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={list.message} />}
           <WorkspaceList
-            ariaLabel="流程关联查询"
+            ariaLabel={t('title')}
             preserveTableOnEmpty
             filters={(
               <Form
@@ -247,25 +464,25 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
               >
                 <Form.Item
                   name="correlationId"
-                  label="关联标识"
+                  label={t('correlationIdLabel')}
                   validateTrigger="onSubmit"
-                  rules={[validation(isProcessCorrelationId, '请输入有效的关联标识。')]}
+                  rules={[validation(isProcessCorrelationId, t('invalidCorrelationId'))]}
                 >
-                  <Input autoComplete="off" maxLength={128} style={{width: 180}} placeholder="输入关联标识" />
+                  <Input autoComplete="off" maxLength={128} style={{width: 180}} placeholder={t('correlationIdPlaceholder')} />
                 </Form.Item>
                 <Form.Item
                   name="fromInclusive"
-                  label="开始时间（UTC，含）"
+                  label={t('fromLabel')}
                   validateTrigger="onSubmit"
-                  rules={[validation(isProcessCorrelationUtc, INVALID_UTC)]}
+                  rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
                 >
                   <Input autoComplete="off" maxLength={27} style={{width: 205}} placeholder={TIME_EXAMPLE} />
                 </Form.Item>
                 <Form.Item
                   name="toExclusive"
-                  label="结束时间（UTC，不含）"
+                  label={t('toLabel')}
                   validateTrigger="onSubmit"
-                  rules={[validation(isProcessCorrelationUtc, INVALID_UTC)]}
+                  rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
                 >
                   <Input autoComplete="off" maxLength={27} style={{width: 205}} placeholder={TIME_EXAMPLE} />
                 </Form.Item>
@@ -275,25 +492,25 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
                       type="primary"
                       htmlType="submit"
                       icon={<SearchOutlined aria-hidden="true" />}
-                      aria-label="查询关联"
+                      aria-label={t('queryBtn')}
                       disabled={list.phase === 'loading'}
                     >
-                      查询关联
+                      {t('queryBtn')}
                     </Button>
-                    <Button onClick={reset}>重置</Button>
+                    <Button onClick={reset}>{t('resetBtn')}</Button>
                   </Space>
                 </Form.Item>
               </Form>
             )}
             actions={list.phase === 'page' ? (
               <Space wrap size="middle">
-                <Typography.Text strong>流程启动回执</Typography.Text>
-                <Typography.Text type="secondary">来源：Process START 回执</Typography.Text>
-                <Typography.Text>关联标识：{list.page.correlationId}</Typography.Text>
-                <Typography.Text>观察时间：<UtcTime value={list.page.observedAt} /></Typography.Text>
+                <Typography.Text strong>{t('startReceiptsTitle')}</Typography.Text>
+                <Typography.Text type="secondary">{t('sourceStartReceipt')}</Typography.Text>
+                <Typography.Text>{t('correlationIdField', {id: list.page.correlationId})}</Typography.Text>
+                <Typography.Text>{t('observedAtLabel')}<UtcTime value={list.page.observedAt} /></Typography.Text>
               </Space>
             ) : undefined}
-            footer={<span>共 <strong>{receiptItems.length}</strong> 条</span>}
+            footer={<span>{t('totalPrefix')}<strong>{receiptItems.length}</strong>{t('totalSuffix')}</span>}
             pagination={list.phase === 'page' && list.page.nextCursor !== null ? {
               mode: 'cursor',
               hasMore: true,
@@ -313,8 +530,8 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
                 columns={columns}
                 locale={{
                   emptyText: list.phase === 'page'
-                    ? '当前时间窗无流程启动回执'
-                    : '请输入关联标识与时间窗后点击查询关联',
+                    ? t('emptyPage')
+                    : t('emptyPrompt'),
                 }}
               />
             )}
@@ -322,22 +539,22 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
         </div>
         <div className="workspace-split-aside">
           <ProcessStartReceiptLookup tenant={tenant} isCurrent={() => currentAllows.current(PAGE)} />
-          {detail.phase === 'loading' && <div role="status">正在读取流程实例详情</div>}
+          {detail.phase === 'loading' && <div role="status">{t('loadingDetail')}</div>}
           {detail.phase === 'error' && <Alert type="warning" showIcon title={detail.message} />}
-          {detail.phase === 'snapshot' && <Card variant="borderless" className="surface-card" title="流程实例详情">
+          {detail.phase === 'snapshot' && <Card variant="borderless" className="surface-card" title={t('detailCardTitle')}>
             <Space orientation="vertical" className="full-width">
-              <Typography.Text type="secondary">来源：Process 实例快照</Typography.Text>
-              <Typography.Text>流程实例标识：{detail.snapshot.instanceId}</Typography.Text>
+              <Typography.Text type="secondary">{t('sourceInstanceSnapshot')}</Typography.Text>
+              <Typography.Text>{t('instanceIdField', {id: detail.snapshot.instanceId})}</Typography.Text>
               {allows(PROCESS_INSTANCE_PAGE) && <Link to={'/process-instances/' + encodeURIComponent(detail.snapshot.instanceId)}>
-                查看流程实例
+                {t('viewInstance')}
               </Link>}
-              <Typography.Text>定义标识：{detail.snapshot.definitionKey}</Typography.Text>
-              <Typography.Text>发布版本：{detail.snapshot.releaseVersion}</Typography.Text>
-              <Typography.Text>业务标识：{detail.snapshot.businessKey}</Typography.Text>
-              <Typography.Text>状态：{detail.snapshot.status}</Typography.Text>
-              <Typography.Text>提交时间：<UtcTime value={detail.snapshot.submittedAt} /></Typography.Text>
-              <Typography.Text>结束时间：{detail.snapshot.finishedAt === null
-                ? '未记录' : <UtcTime value={detail.snapshot.finishedAt} />}</Typography.Text>
+              <Typography.Text>{t('definitionKeyField', {key: detail.snapshot.definitionKey})}</Typography.Text>
+              <Typography.Text>{t('releaseVersionField', {version: detail.snapshot.releaseVersion})}</Typography.Text>
+              <Typography.Text>{t('businessKeyField', {key: detail.snapshot.businessKey})}</Typography.Text>
+              <Typography.Text>{t('statusField', {status: detail.snapshot.status})}</Typography.Text>
+              <Typography.Text>{t('submittedAtLabel')}<UtcTime value={detail.snapshot.submittedAt} /></Typography.Text>
+              <Typography.Text>{t('finishedAtLabel')}{detail.snapshot.finishedAt === null
+                ? t('unrecorded') : <UtcTime value={detail.snapshot.finishedAt} />}</Typography.Text>
             </Space>
           </Card>}
           {detail.phase === 'snapshot' && <ProcessAgentOutcomeLookup key={detail.selection}
@@ -354,12 +571,12 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
   )
 }
 
-
 type StartReceiptState = {phase: 'idle' | 'loading' | 'unobserved'}
   | {phase: 'receipt'; receipt: ProcessStartReceipt}
   | {phase: 'error'; message: string}
 
 function ProcessStartReceiptLookup({tenant, isCurrent}: {tenant: string; isCurrent: () => boolean}) {
+  const {t} = useTianjiPageI18n('processCorrelations', I18N)
   const [query, setQuery] = useState<ProcessStartReceiptQuery>({commandId: '', requestSha256: ''})
   const [state, setState] = useState<StartReceiptState>({phase: 'idle'})
   const pending = useRef<AbortController | null>(null)
@@ -380,7 +597,7 @@ function ProcessStartReceiptLookup({tenant, isCurrent}: {tenant: string; isCurre
     event.preventDefault()
     if (pending.current || !isCurrent()) return
     if (!isProcessStartReceiptQuery(query)) {
-      setState({phase: 'error', message: '请输入有效的 START 命令标识和 64 位小写 SHA-256。'})
+      setState({phase: 'error', message: t('startInvalid')})
       return
     }
     const request = new AbortController()
@@ -394,46 +611,35 @@ function ProcessStartReceiptLookup({tenant, isCurrent}: {tenant: string; isCurre
       if (!acceptsResult()) return
       if (authFailed(failure)) setState({phase: 'idle'})
       else if (failure instanceof ApiError && failure.status === 404) setState({phase: 'unobserved'})
-      else setState({phase: 'error', message: '当前无法查询 START 回执。'})
+      else setState({phase: 'error', message: t('startFailed')})
     } finally {
       if (pending.current === request) pending.current = null
     }
   }
 
-  return <Card title="核对 START 回执" variant="borderless" className="surface-card">
+  return <Card title={t('startReceiptCardTitle')} variant="borderless" className="surface-card">
     <form onSubmit={submit}>
       <Space orientation="vertical" className="full-width">
-        <Typography.Text type="secondary">输入原 START 命令标识和已独立留存的请求摘要。</Typography.Text>
-        <label htmlFor="start-receipt-command">START 命令标识</label>
+        <Typography.Text type="secondary">{t('startReceiptHint')}</Typography.Text>
+        <label htmlFor="start-receipt-command">{t('startCommandLabel')}</label>
         <Input id="start-receipt-command" autoComplete="off" maxLength={128} value={query.commandId}
           onChange={event => edit('commandId', event.target.value)} />
-        <label htmlFor="start-receipt-digest">原请求 SHA-256</label>
+        <label htmlFor="start-receipt-digest">{t('startDigestLabel')}</label>
         <Input id="start-receipt-digest" autoComplete="off" maxLength={64} value={query.requestSha256}
           onChange={event => edit('requestSha256', event.target.value)} />
-        <Button htmlType="submit" loading={state.phase === 'loading'} disabled={state.phase === 'loading'}>查询 START 回执</Button>
-        {state.phase === 'loading' && <span role="status">正在查询 START 回执</span>}
+        <Button htmlType="submit" loading={state.phase === 'loading'} disabled={state.phase === 'loading'}>{t('startQueryBtn')}</Button>
+        {state.phase === 'loading' && <span role="status">{t('startLoading')}</span>}
         {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
-        {state.phase === 'unobserved' && <Alert type="info" showIcon title="未观察到匹配的已应用 START 回执。"
-          description="原请求的执行结果仍未知。" />}
+        {state.phase === 'unobserved' && <Alert type="info" showIcon title={t('startUnobservedTitle')}
+          description={t('startUnobservedDesc')} />}
         {state.phase === 'receipt' && <>
-          <Typography.Text type="secondary">来源：Process 已应用 START 回执</Typography.Text>
-          <Typography.Text>回执实例标识：{state.receipt.instanceId}</Typography.Text>
-          <Typography.Text>回执记录时间：<UtcTime value={state.receipt.recordedAt} /></Typography.Text>
+          <Typography.Text type="secondary">{t('startSourceApplied')}</Typography.Text>
+          <Typography.Text>{t('startReceiptInstanceId', {id: state.receipt.instanceId})}</Typography.Text>
+          <Typography.Text>{t('startReceiptRecordedAt')}<UtcTime value={state.receipt.recordedAt} /></Typography.Text>
         </>}
       </Space>
     </form>
   </Card>
-}
-
-const preflightLabels: Record<ProcessMigrationPreflightStatus, string> = {
-  NATIVE_STRUCTURE_VALIDATED_ONLY: '仅原生结构校验通过',
-  INSTANCE_NOT_LIVE: '实例当前不可预检',
-  TARGET_UNAVAILABLE: '目标发布不可用',
-  TARGET_PIN_MISMATCH: '目标发布摘要不匹配',
-  RELEASE_PAIR_UNSUPPORTED: '该版本组合不受支持',
-  SHAPE_UNSUPPORTED: '流程结构不受支持',
-  ACTIVE_EVIDENCE_UNSAFE: '当前实例证据不足',
-  NATIVE_REJECTED: '原生结构校验未通过',
 }
 
 function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}: {
@@ -441,12 +647,24 @@ function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}:
   instance: ProcessInstanceSnapshot
   isSelectionCurrent: () => boolean
 }) {
+  const {t} = useTianjiPageI18n('processCorrelations', I18N)
   const [version, setVersion] = useState('')
   const [pin, setPin] = useState<ProcessMigrationTarget>()
   const [report, setReport] = useState<ProcessMigrationPreflight>()
   const [loading, setLoading] = useState<'release' | 'preflight'>()
   const [error, setError] = useState<string>()
   const pending = useRef<AbortController | null>(null)
+
+  const preflightLabels: Record<ProcessMigrationPreflightStatus, string> = useMemo(() => ({
+    NATIVE_STRUCTURE_VALIDATED_ONLY: t('pfValidatedOnly'),
+    INSTANCE_NOT_LIVE: t('pfInstanceNotLive'),
+    TARGET_UNAVAILABLE: t('pfTargetUnavailable'),
+    TARGET_PIN_MISMATCH: t('pfTargetPinMismatch'),
+    RELEASE_PAIR_UNSUPPORTED: t('pfReleasePairUnsupported'),
+    SHAPE_UNSUPPORTED: t('pfShapeUnsupported'),
+    ACTIVE_EVIDENCE_UNSAFE: t('pfActiveEvidenceUnsafe'),
+    NATIVE_REJECTED: t('pfNativeRejected'),
+  }), [t])
 
   useLayoutEffect(() => () => {
     pending.current?.abort()
@@ -473,7 +691,7 @@ function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}:
   const readRelease = async () => {
     if (pending.current || !isSelectionCurrent()) return
     if (!isProcessReleaseVersion(version)) {
-      setError('目标发布版本无效。')
+      setError(t('preflightInvalidTarget'))
       return
     }
     const request = new AbortController()
@@ -487,7 +705,7 @@ function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}:
       if (current(request)) setPin({instanceId: instance.instanceId, sourceReleaseVersion: instance.releaseVersion,
         targetReleaseVersion: release.releaseVersion, expectedTargetManifestSha256: release.manifestSha256})
     } catch (failure) {
-      if (current(request) && !authFailed(failure)) setError('当前无法读取目标发布。')
+      if (current(request) && !authFailed(failure)) setError(t('preflightReadFailed'))
     } finally {
       finish(request)
     }
@@ -504,30 +722,30 @@ function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}:
       const result = await processMigrationPreflightApi.get(tenant, pin, request.signal)
       if (current(request)) setReport(result)
     } catch (failure) {
-      if (current(request) && !authFailed(failure)) setError('当前无法读取迁移预检结果。')
+      if (current(request) && !authFailed(failure)) setError(t('preflightRunFailed'))
     } finally {
       finish(request)
     }
   }
 
-  return <Card title="单实例迁移预检" variant="borderless" className="surface-card">
+  return <Card title={t('preflightCardTitle')} variant="borderless" className="surface-card">
     <Space orientation="vertical" className="full-width">
-      <Typography.Text type="secondary">结构预检只检查当前实例与目标发布。</Typography.Text>
-      <label htmlFor="migration-target-release">预检目标发布版本</label>
+      <Typography.Text type="secondary">{t('preflightHint')}</Typography.Text>
+      <label htmlFor="migration-target-release">{t('preflightTargetLabel')}</label>
       <Input id="migration-target-release" value={version} onChange={event => reset(event.target.value)} />
       <Space>
         <Button onClick={() => void readRelease()} loading={loading === 'release'}
-          disabled={loading !== undefined}>读取目标发布摘要</Button>
+          disabled={loading !== undefined}>{t('preflightReadReleaseBtn')}</Button>
         {pin && <Button onClick={() => void runPreflight()} loading={loading === 'preflight'}
-          disabled={loading !== undefined}>运行迁移预检</Button>}
+          disabled={loading !== undefined}>{t('preflightRunBtn')}</Button>}
       </Space>
-      {pin && <Typography.Text>目标清单 SHA-256：{pin.expectedTargetManifestSha256}</Typography.Text>}
+      {pin && <Typography.Text>{t('preflightTargetManifest', {sha: pin.expectedTargetManifestSha256})}</Typography.Text>}
       {error && <Alert type="warning" showIcon title={error} />}
       {report && <>
         <Typography.Text strong>{preflightLabels[report.status]}</Typography.Text>
-        <Typography.Text>来源发布：{report.sourceReleaseVersion} → 目标发布：{report.targetReleaseVersion}</Typography.Text>
-        {report.activityId && <Typography.Text>校验活动：{report.activityId}</Typography.Text>}
-        <Typography.Text>观察时间：<UtcTime value={report.observedAt} /></Typography.Text>
+        <Typography.Text>{t('preflightReleasePair', {source: report.sourceReleaseVersion, target: report.targetReleaseVersion})}</Typography.Text>
+        {report.activityId && <Typography.Text>{t('preflightActivity', {id: report.activityId})}</Typography.Text>}
+        <Typography.Text>{t('observedAtLabel')}<UtcTime value={report.observedAt} /></Typography.Text>
       </>}
     </Space>
   </Card>
@@ -535,6 +753,7 @@ function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}:
 
 function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: LookupForm}) {
   const {allows} = useAuth()
+  const {isEn, t} = useTianjiPageI18n('processCorrelations', I18N)
   const [state, setState] = useState<AgentListState>({phase: 'idle'})
   const pending = useRef<AbortController | null>(null)
 
@@ -554,8 +773,8 @@ function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: Lo
       if (isCurrent()) setState({phase: 'page', page})
     } catch (failure) {
       if (!isCurrent()) return
-      setState({phase: 'error', message: authFailed(failure) ? '当前无法读取 Agent 运行。'
-        : cursor === undefined ? '暂时无法读取 Agent 运行。' : '暂时无法读取下一页 Agent 运行，请重新查询。'})
+      setState({phase: 'error', message: authFailed(failure) ? t('ownerAgentAuthErr')
+        : cursor === undefined ? t('ownerAgentLoadErr') : t('ownerAgentNextErr')})
     } finally {
       if (pending.current === controller) pending.current = null
     }
@@ -564,7 +783,7 @@ function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: Lo
   const canReadAgentDetail = allows(AGENT_DETAIL)
   const columns: WorkspaceTableColumn<AgentRun>[] = useMemo(() => [
     {
-      title: 'Agent 运行标识',
+      title: t('colAgentRunId'),
       dataIndex: 'runId',
       fieldType: 'text',
       width: 180,
@@ -572,43 +791,43 @@ function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: Lo
         ? <Link to={'/runs/' + encodeURIComponent(run.runId)}>{run.runId}</Link> : run.runId,
     },
     {
-      title: '运行状态',
+      title: t('colRunStatus'),
       dataIndex: 'status',
       key: 'status',
       fieldType: 'enum',
-      filterOptions: RUN_STATUS_OPTIONS,
+      filterOptions: getRunStatusOptions(isEn),
       width: 120,
       render: (_, run) => <StatusTag status={run.status} />,
     },
     {
-      title: '创建时间',
+      title: t('colCreatedAt'),
       dataIndex: 'createdAt',
       key: 'createdAt',
       fieldType: 'datetime',
       width: 210,
       render: (_, run) => <UtcTime value={run.createdAt} />,
     },
-  ], [canReadAgentDetail])
+  ], [canReadAgentDetail, isEn, t])
   const nextCursor = state.phase === 'page' ? state.page.nextCursor : null
 
-  return <Card variant="borderless" className="surface-card" title="同关联标识的当前身份 Agent 运行">
+  return <Card variant="borderless" className="surface-card" title={t('ownerAgentTitle')}>
     <Space orientation="vertical" className="full-width">
-      <Typography.Text type="secondary">来源：Agent 运行记录</Typography.Text>
-      <Typography.Text type="secondary">按同一标识和时间窗独立查询当前身份的运行记录。</Typography.Text>
-      <Button disabled={state.phase === 'loading'} onClick={() => void load()}>查询同关联标识的 Agent 运行</Button>
-      {state.phase === 'loading' && <div role="status">正在查询当前身份的 Agent 运行</div>}
+      <Typography.Text type="secondary">{t('ownerAgentSource')}</Typography.Text>
+      <Typography.Text type="secondary">{t('ownerAgentHint')}</Typography.Text>
+      <Button disabled={state.phase === 'loading'} onClick={() => void load()}>{t('ownerAgentQueryBtn')}</Button>
+      {state.phase === 'loading' && <div role="status">{t('ownerAgentLoading')}</div>}
       {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
       {state.phase === 'page' && <WorkspaceTable<AgentRun> rowKey="runId" dataSource={[...state.page.items]}
-        columns={columns} locale={{emptyText: '当前时间窗无同关联标识的 Agent 运行'}} />}
-      {nextCursor !== null && <Button onClick={() => void load(nextCursor)}>下一页 Agent 运行</Button>}
+        columns={columns} locale={{emptyText: t('ownerAgentEmpty')}} />}
+      {nextCursor !== null && <Button onClick={() => void load(nextCursor)}>{t('ownerAgentNextBtn')}</Button>}
     </Space>
   </Card>
 }
 
-
 function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
   tenant: string; instanceId: string; isSelectionCurrent: () => boolean
 }) {
+  const {t} = useTianjiPageI18n('processCorrelations', I18N)
   const [state, setState] = useState<ProcessAgentOutcomeState>({phase: 'idle'})
   const pending = useRef<AbortController | null>(null)
 
@@ -628,11 +847,11 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       if (isCurrent()) setState({phase: 'page', page})
     } catch (failure) {
       if (!isCurrent()) return
-      let message = '暂时无法读取此流程的 Agent 结果。'
-      if (authFailed(failure)) message = '当前身份无法读取流程侧 Agent 结果。'
-      else if (failure instanceof ApiError && failure.status === 404) message = '当前无法读取此流程的 Agent 结果。'
+      let message = t('outcomeLoadErr')
+      if (authFailed(failure)) message = t('outcomeAuthErr')
+      else if (failure instanceof ApiError && failure.status === 404) message = t('outcomeNotFoundErr')
       else if (cursor !== undefined && failure instanceof ApiError && failure.status === 400) {
-        message = '流程侧 Agent 结果分页已失效，请重新查询。'
+        message = t('outcomeCursorErr')
       }
       setState({phase: 'error', message})
     } finally {
@@ -641,18 +860,18 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
   }
 
   const columns: WorkspaceTableColumn<ProcessAgentOutcomeRow>[] = useMemo(() => [
-    {title: '活动标识', dataIndex: 'activityId', fieldType: 'text', width: 150},
-    {title: '调度状态', dataIndex: 'dispatchState', fieldType: 'enum', width: 140},
-    {title: '收件处理状态', dataIndex: 'inboxState', fieldType: 'enum', width: 140},
+    {title: t('colActivityId'), dataIndex: 'activityId', fieldType: 'text', width: 150},
+    {title: t('colDispatchState'), dataIndex: 'dispatchState', fieldType: 'enum', width: 140},
+    {title: t('colInboxState'), dataIndex: 'inboxState', fieldType: 'enum', width: 140},
     {
-      title: '已记录的 Agent 终态',
+      title: t('colTerminalStatus'),
       dataIndex: 'terminalStatus',
       fieldType: 'enum',
       width: 160,
-      render: (_, row) => row.terminalStatus ?? '未记录',
+      render: (_, row) => row.terminalStatus ?? t('unrecorded'),
     },
     {
-      title: '调度记录时间',
+      title: t('colDispatchRecordedAt'),
       dataIndex: 'dispatchRecordedAt',
       key: 'dispatchRecordedAt',
       fieldType: 'datetime',
@@ -660,37 +879,37 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       render: (_, row) => <UtcTime value={row.dispatchRecordedAt} />,
     },
     {
-      title: '收件时间',
+      title: t('colReceivedAt'),
       dataIndex: 'receivedAt',
       key: 'receivedAt',
       fieldType: 'datetime',
       width: 210,
-      render: (_, row) => row.receivedAt === null ? '未记录' : <UtcTime value={row.receivedAt} />,
+      render: (_, row) => row.receivedAt === null ? t('unrecorded') : <UtcTime value={row.receivedAt} />,
     },
     {
-      title: '决定时间',
+      title: t('colDecidedAt'),
       dataIndex: 'decidedAt',
       key: 'decidedAt',
       fieldType: 'datetime',
       width: 210,
-      render: (_, row) => row.decidedAt === null ? '未记录' : <UtcTime value={row.decidedAt} />,
+      render: (_, row) => row.decidedAt === null ? t('unrecorded') : <UtcTime value={row.decidedAt} />,
     },
-  ], [])
+  ], [t])
   const nextCursor = state.phase === 'page' ? state.page.nextCursor : null
 
-  return <Card variant="borderless" className="surface-card" title="流程侧 Agent 结果">
+  return <Card variant="borderless" className="surface-card" title={t('outcomeCardTitle')}>
     <Space orientation="vertical" className="full-width">
-      <Typography.Text type="secondary">来源：Process 本地调度与结果收件记录</Typography.Text>
-      <Typography.Text type="secondary">收件处理状态与已记录的 Agent 终态分别显示。</Typography.Text>
-      <Button disabled={state.phase === 'loading'} onClick={() => void load()}>查询流程侧 Agent 结果</Button>
-      {state.phase === 'loading' && <div role="status">正在查询流程侧 Agent 结果</div>}
+      <Typography.Text type="secondary">{t('outcomeSource')}</Typography.Text>
+      <Typography.Text type="secondary">{t('outcomeHint')}</Typography.Text>
+      <Button disabled={state.phase === 'loading'} onClick={() => void load()}>{t('outcomeQueryBtn')}</Button>
+      {state.phase === 'loading' && <div role="status">{t('outcomeLoading')}</div>}
       {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
       {state.phase === 'page' && <>
-        <Typography.Text>结果观察时间：<UtcTime value={state.page.observedAt} /></Typography.Text>
+        <Typography.Text>{t('outcomeObservedAt')}<UtcTime value={state.page.observedAt} /></Typography.Text>
         <WorkspaceTable<ProcessAgentOutcomeRow> rowKey="rowIndex" dataSource={state.page.items.map((row, rowIndex) => ({...row, rowIndex}))}
-          columns={columns} locale={{emptyText: '此流程暂无本地 Agent 结果记录'}} />
+          columns={columns} locale={{emptyText: t('outcomeEmpty')}} />
       </>}
-      {nextCursor !== null && <Button onClick={() => void load(nextCursor)}>下一页流程侧 Agent 结果</Button>}
+      {nextCursor !== null && <Button onClick={() => void load(nextCursor)}>{t('outcomeNextBtn')}</Button>}
     </Space>
   </Card>
 }

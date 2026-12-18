@@ -1,6 +1,7 @@
 import {DeleteOutlined, PlusOutlined} from '@ant-design/icons'
 import {Alert, Button, Input, Select, Space, Table, Tag, Typography} from 'antd'
 import {useMemo} from 'react'
+import {useTianjiLocale} from '../../../i18n/tianshuI18n'
 import {
   parseDmnXml,
   serializeDmnXml,
@@ -9,18 +10,6 @@ import {
   type DmnTableModel,
   type DmnValueType,
 } from './dmnCodec'
-
-const HIT_POLICY_OPTIONS: {value: DmnHitPolicy; label: string}[] = [
-  {value: 'FIRST', label: 'FIRST（按序命中首条）'},
-  {value: 'UNIQUE', label: 'UNIQUE（唯一命中）'},
-  {value: 'ANY', label: 'ANY（多条一致命中）'},
-]
-
-const TYPE_OPTIONS: {value: DmnValueType; label: string}[] = [
-  {value: 'string', label: '字符串 (string)'},
-  {value: 'number', label: '整数 (number)'},
-  {value: 'boolean', label: '布尔 (boolean)'},
-]
 
 export function DmnDecisionTableEditor({
   definitionKey,
@@ -33,20 +22,36 @@ export function DmnDecisionTableEditor({
   editable: boolean
   onChange: (nextDefinitionKey: string, nextXml: string) => void
 }) {
+  const {isEn} = useTianjiLocale()
+
+  const hitPolicyOptions: {value: DmnHitPolicy; label: string}[] = useMemo(() => [
+    {value: 'FIRST', label: isEn ? 'FIRST (First match in order)' : 'FIRST（按序命中首条）'},
+    {value: 'UNIQUE', label: isEn ? 'UNIQUE (Single match)' : 'UNIQUE（唯一命中）'},
+    {value: 'ANY', label: isEn ? 'ANY (Consistent matches)' : 'ANY（多条一致命中）'},
+  ], [isEn])
+
+  const typeOptions: {value: DmnValueType; label: string}[] = useMemo(() => [
+    {value: 'string', label: isEn ? 'String (string)' : '字符串 (string)'},
+    {value: 'number', label: isEn ? 'Integer (number)' : '整数 (number)'},
+    {value: 'boolean', label: isEn ? 'Boolean (boolean)' : '布尔 (boolean)'},
+  ], [isEn])
+
   const parsed = useMemo(() => {
     try {
       return {model: parseDmnXml(xml, definitionKey || 'decision_rule'), error: undefined}
     } catch (failure) {
-      return {model: undefined, error: failure instanceof Error ? failure.message : 'DMN XML 解析失败'}
+      return {model: undefined, error: failure instanceof Error ? failure.message : (isEn ? 'Failed to parse DMN XML' : 'DMN XML 解析失败')}
     }
-  }, [definitionKey, xml])
+  }, [definitionKey, isEn, xml])
 
   if (parsed.error || !parsed.model) {
     return (
       <Alert
         type="warning"
         showIcon
-        message="当前 DMN 决策表包含自定义或未闭合的 XML，请切换到“源码视图”修复后再使用可视化表格编辑。"
+        message={isEn
+          ? 'This DMN decision table contains custom or malformed XML. Switch to Source View to fix it before using the visual table editor.'
+          : '当前 DMN 决策表包含自定义或未闭合的 XML，请切换到“源码视图”修复后再使用可视化表格编辑。'}
         description={parsed.error}
       />
     )
@@ -63,9 +68,9 @@ export function DmnDecisionTableEditor({
         <div style={{display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end', justifyContent: 'space-between'}}>
           <Space wrap size="middle">
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>决策定义标识</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>{isEn ? 'Decision Key' : '决策定义标识'}</Typography.Text>
               <Input
-                aria-label="DMN 决策定义标识"
+                aria-label={isEn ? 'DMN Decision Key' : 'DMN 决策定义标识'}
                 style={{width: 200}}
                 disabled={!editable}
                 value={model.definitionKey}
@@ -73,9 +78,9 @@ export function DmnDecisionTableEditor({
               />
             </div>
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>决策表名称</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>{isEn ? 'Decision Table Name' : '决策表名称'}</Typography.Text>
               <Input
-                aria-label="DMN 决策表名称"
+                aria-label={isEn ? 'DMN Decision Table Name' : 'DMN 决策表名称'}
                 style={{width: 220}}
                 disabled={!editable}
                 value={model.decisionName}
@@ -83,13 +88,13 @@ export function DmnDecisionTableEditor({
               />
             </div>
             <div>
-              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>命中策略 (Hit Policy)</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12, display: 'block'}}>{isEn ? 'Hit Policy' : '命中策略 (Hit Policy)'}</Typography.Text>
               <Select
-                aria-label="DMN 命中策略"
+                aria-label={isEn ? 'DMN Hit Policy' : 'DMN 命中策略'}
                 style={{width: 210}}
                 disabled={!editable}
                 value={model.hitPolicy}
-                options={HIT_POLICY_OPTIONS}
+                options={hitPolicyOptions}
                 onChange={(hitPolicy: DmnHitPolicy) => commit({...model, hitPolicy})}
               />
             </div>
@@ -106,7 +111,7 @@ export function DmnDecisionTableEditor({
                     ...model,
                     inputs: [...model.inputs, {
                       id: `in_${nextIndex}`,
-                      label: `条件${nextIndex}`,
+                      label: isEn ? `Condition ${nextIndex}` : `条件${nextIndex}`,
                       variable: `input_${nextIndex}`,
                       typeRef: 'string',
                     }],
@@ -114,7 +119,7 @@ export function DmnDecisionTableEditor({
                   })
                 }}
               >
-                添加条件列
+                {isEn ? 'Add Condition Column' : '添加条件列'}
               </Button>
               <Button
                 size="small"
@@ -126,7 +131,7 @@ export function DmnDecisionTableEditor({
                     ...model,
                     outputs: [...model.outputs, {
                       id: `out_${nextIndex}`,
-                      label: `结论${nextIndex}`,
+                      label: isEn ? `Output ${nextIndex}` : `结论${nextIndex}`,
                       name: `output_${nextIndex}`,
                       typeRef: 'string',
                     }],
@@ -134,7 +139,7 @@ export function DmnDecisionTableEditor({
                   })
                 }}
               >
-                添加结论列
+                {isEn ? 'Add Output Column' : '添加结论列'}
               </Button>
               <Button
                 type="primary"
@@ -153,14 +158,18 @@ export function DmnDecisionTableEditor({
                   })
                 }}
               >
-                添加规则行
+                {isEn ? 'Add Rule Row' : '添加规则行'}
               </Button>
             </Space>
           )}
         </div>
 
         <Typography.Text type="secondary" style={{fontSize: 12}}>
-          条件支持比较符（整数支持 <code>== != &lt; &lt;= &gt; &gt;=</code>，字符串与布尔支持 <code>== !=</code>）；字符串字面量保存时自动使用单引号包裹。
+          {isEn ? (
+            <>Conditions support comparison operators (integers: <code>== != &lt; &lt;= &gt; &gt;=</code>; strings &amp; booleans: <code>== !=</code>). String literals are wrapped in single quotes automatically on save.</>
+          ) : (
+            <>条件支持比较符（整数支持 <code>== != &lt; &lt;= &gt; &gt;=</code>，字符串与布尔支持 <code>== !=</code>）；字符串字面量保存时自动使用单引号包裹。</>
+          )}
         </Typography.Text>
 
         <Table<DmnRuleRow>
@@ -183,14 +192,14 @@ export function DmnDecisionTableEditor({
               title: (
                 <Space orientation="vertical" size={4} className="full-width">
                   <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                    <Tag color="blue" style={{margin: 0}}>输入条件</Tag>
+                    <Tag color="blue" style={{margin: 0}}>{isEn ? 'Input Condition' : '输入条件'}</Tag>
                     {editable && model.inputs.length > 1 && (
                       <Button
                         type="text"
                         danger
                         size="small"
                         icon={<DeleteOutlined />}
-                        aria-label={`删除输入列 ${col.variable}`}
+                        aria-label={isEn ? `Delete input column ${col.variable}` : `删除输入列 ${col.variable}`}
                         onClick={() => commit({
                           ...model,
                           inputs: model.inputs.filter((_, idx) => idx !== cIdx),
@@ -202,7 +211,7 @@ export function DmnDecisionTableEditor({
                   <Input
                     size="small"
                     disabled={!editable}
-                    placeholder="展示名称"
+                    placeholder={isEn ? 'Display label' : '展示名称'}
                     value={col.label}
                     onChange={e => commit({
                       ...model,
@@ -213,7 +222,7 @@ export function DmnDecisionTableEditor({
                     <Input
                       size="small"
                       disabled={!editable}
-                      placeholder="变量名"
+                      placeholder={isEn ? 'Variable' : '变量名'}
                       value={col.variable}
                       onChange={e => commit({
                         ...model,
@@ -225,7 +234,7 @@ export function DmnDecisionTableEditor({
                       disabled={!editable}
                       style={{width: 112}}
                       value={col.typeRef}
-                      options={TYPE_OPTIONS}
+                      options={typeOptions}
                       onChange={(typeRef: DmnValueType) => commit({
                         ...model,
                         inputs: model.inputs.map((item, idx) => idx === cIdx ? {...item, typeRef} : item),
@@ -238,9 +247,13 @@ export function DmnDecisionTableEditor({
                 <Input
                   size="small"
                   disabled={!editable}
-                  aria-label={`规则 ${rIdx + 1} 条件 ${col.variable}`}
+                  aria-label={isEn ? `Rule ${rIdx + 1} condition ${col.variable}` : `规则 ${rIdx + 1} 条件 ${col.variable}`}
                   value={row.inputs[cIdx] ?? ''}
-                  placeholder={col.typeRef === 'number' ? '如 >= 1000' : col.typeRef === 'boolean' ? 'true / false' : "如 'NORMAL'"}
+                  placeholder={col.typeRef === 'number'
+                    ? (isEn ? 'e.g. >= 1000' : '如 >= 1000')
+                    : col.typeRef === 'boolean'
+                      ? 'true / false'
+                      : (isEn ? "e.g. 'NORMAL'" : "如 'NORMAL'")}
                   onChange={e => commit({
                     ...model,
                     rules: model.rules.map((item, idx) => idx === rIdx
@@ -256,14 +269,14 @@ export function DmnDecisionTableEditor({
               title: (
                 <Space orientation="vertical" size={4} className="full-width">
                   <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                    <Tag color="green" style={{margin: 0}}>输出结论</Tag>
+                    <Tag color="green" style={{margin: 0}}>{isEn ? 'Output Result' : '输出结论'}</Tag>
                     {editable && model.outputs.length > 1 && (
                       <Button
                         type="text"
                         danger
                         size="small"
                         icon={<DeleteOutlined />}
-                        aria-label={`删除输出列 ${col.name}`}
+                        aria-label={isEn ? `Delete output column ${col.name}` : `删除输出列 ${col.name}`}
                         onClick={() => commit({
                           ...model,
                           outputs: model.outputs.filter((_, idx) => idx !== cIdx),
@@ -275,7 +288,7 @@ export function DmnDecisionTableEditor({
                   <Input
                     size="small"
                     disabled={!editable}
-                    placeholder="展示名称"
+                    placeholder={isEn ? 'Display label' : '展示名称'}
                     value={col.label}
                     onChange={e => commit({
                       ...model,
@@ -286,7 +299,7 @@ export function DmnDecisionTableEditor({
                     <Input
                       size="small"
                       disabled={!editable}
-                      placeholder="字段名"
+                      placeholder={isEn ? 'Field name' : '字段名'}
                       value={col.name}
                       onChange={e => commit({
                         ...model,
@@ -298,7 +311,7 @@ export function DmnDecisionTableEditor({
                       disabled={!editable}
                       style={{width: 112}}
                       value={col.typeRef}
-                      options={TYPE_OPTIONS}
+                      options={typeOptions}
                       onChange={(typeRef: DmnValueType) => commit({
                         ...model,
                         outputs: model.outputs.map((item, idx) => idx === cIdx ? {...item, typeRef} : item),
@@ -311,9 +324,13 @@ export function DmnDecisionTableEditor({
                 <Input
                   size="small"
                   disabled={!editable}
-                  aria-label={`规则 ${rIdx + 1} 结论 ${col.name}`}
+                  aria-label={isEn ? `Rule ${rIdx + 1} output ${col.name}` : `规则 ${rIdx + 1} 结论 ${col.name}`}
                   value={row.outputs[cIdx] ?? ''}
-                  placeholder={col.typeRef === 'number' ? '如 100' : col.typeRef === 'boolean' ? 'true / false' : "如 'APPROVED'"}
+                  placeholder={col.typeRef === 'number'
+                    ? (isEn ? 'e.g. 100' : '如 100')
+                    : col.typeRef === 'boolean'
+                      ? 'true / false'
+                      : (isEn ? "e.g. 'APPROVED'" : "如 'APPROVED'")}
                   onChange={e => commit({
                     ...model,
                     rules: model.rules.map((item, idx) => idx === rIdx
@@ -324,7 +341,7 @@ export function DmnDecisionTableEditor({
               ),
             })),
             ...(editable ? [{
-              title: '操作',
+              title: isEn ? 'Actions' : '操作',
               key: 'actions',
               width: 64,
               render: (_val: unknown, _row: DmnRuleRow, rIdx: number) => (
@@ -334,7 +351,7 @@ export function DmnDecisionTableEditor({
                   size="small"
                   disabled={model.rules.length <= 1}
                   icon={<DeleteOutlined />}
-                  aria-label={`删除规则行 ${rIdx + 1}`}
+                  aria-label={isEn ? `Delete rule row ${rIdx + 1}` : `删除规则行 ${rIdx + 1}`}
                   onClick={() => commit({
                     ...model,
                     rules: model.rules.filter((_, idx) => idx !== rIdx),

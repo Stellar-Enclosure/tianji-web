@@ -5,22 +5,124 @@ import {
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {Alert, Button, Card, Form, Input, Modal, Space, Tag, Timeline, Typography} from 'antd'
-import {useCallback, useEffect, useReducer, useRef, useState} from 'react'
+import {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react'
 import {Link, useNavigate, useParams} from 'react-router-dom'
 import {casesApi, type ActOnPlanItemCommand, type CaseInstance, type CaseOperationResult, type CasePlanItem,
   type CasePlanItemAction} from '../api/cases'
 import {useAuth} from '../auth/AuthContext'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 import {actionReducer} from './orchestrationAction'
 
 const LOOKUP = 'tianji.page.cases'
 const DETAIL = 'tianji.page.caseDetail'
 const ACT = 'tianji.button.caseDetail.actPlanItem'
-const labels: Record<CasePlanItemAction, string> = {
-  DISABLE: '停用计划项', ENABLE: '启用计划项', START: '启动计划项', TERMINATE: '终止计划项',
-}
+
+const I18N = {
+  'zh-CN': {
+    denied: '当前身份不能访问此案件。',
+    lookupTitle: '案件查询',
+    detailTitle: '案件详情',
+    subtitle: '按已获授权的案件标识读取当前事实；实际动作资格由服务器再次核对。',
+    backToLookup: '返回案件查询',
+    refreshStatus: '刷新当前状态',
+    lookupCardTitle: '案件标识查询',
+    caseIdLabel: '案件标识',
+    invalidCaseId: '请输入有效案件标识',
+    queryCase: '查询案件',
+    factsCardTitle: '案件当前事实',
+    caseIdField: '案件标识：{id}',
+    definitionReleaseField: '定义：{definitionKey}；发布版本：{releaseVersion}',
+    businessCorrelationField: '业务标识：{businessKey}；关联标识：{correlationId}',
+    partialHistoryNotice: '当前接口不提供完整案件历史；这里只显示当前状态和真实提交、结束时间。',
+    caseSubmitted: '案件已提交',
+    caseActive: '案件当前进行中',
+    caseFinished: '案件已结束（{status}）',
+    emptyPlanItems: '暂无当前计划项',
+    colPlanItem: '计划项',
+    colKind: '类型',
+    kindMilestone: '里程碑',
+    kindHumanTask: '人工任务',
+    colState: '当前状态',
+    colActions: '允许操作',
+    actionDisable: '停用计划项',
+    actionEnable: '启用计划项',
+    actionStart: '启动计划项',
+    actionTerminate: '终止计划项',
+    readingCase: '正在读取当前案件…',
+    submittingAction: '正在提交案件操作…',
+    retryOriginal: '重试原请求',
+    receiptsCardTitle: '本页操作回执',
+    receiptsNotice: '本页操作回执可能为重放；不是完整历史或最新状态。',
+    receiptAccepted: '本次操作已接受',
+    receiptPlanItemAction: '计划项：{key}；操作：{action}',
+    receiptTransition: '状态：{prev} → {next}',
+    receiptOccurredAt: '发生时间：',
+    confirmModalTitle: '确认案件操作',
+    confirmOk: '确认执行',
+    confirmCancel: '返回检查',
+    confirmBody: '确认{action}：{key}（{id}）。实际后续状态以刷新结果为准。',
+    terminateWarning: '只终止所选计划项，不表示终止整个案件或完成流程。',
+    errAcceptedStale: '操作已接受，当前状态暂不可用，请重新读取当前案件。',
+    errNotFound: '该案件当前不可见、状态已变化或入口尚未启用，请重新查询核对。',
+    errLoadFailed: '无法读取当前案件状态，请核对连接、当前权限或服务配置后重试。',
+    errNoCrypto: '当前环境无法生成安全的请求标识。',
+    errDefinitiveConflict: '案件、计划项或当前权限已变化，请重新读取并审阅后再操作。',
+    errUncertain: '操作结果暂时未知。请重试原请求，暂不能更改案件标识、刷新或执行其他动作。离开页面不代表撤回操作。',
+  },
+  'en-US': {
+    denied: 'Current identity cannot access this case.',
+    lookupTitle: 'Case Lookup',
+    detailTitle: 'Case Details',
+    subtitle: '',
+    backToLookup: 'Back to Case Lookup',
+    refreshStatus: 'Refresh Status',
+    lookupCardTitle: 'Look Up by Case ID',
+    caseIdLabel: 'Case ID',
+    invalidCaseId: 'Please enter a valid case ID',
+    queryCase: 'Look Up Case',
+    factsCardTitle: 'Current Case Facts',
+    caseIdField: 'Case ID: {id}',
+    definitionReleaseField: 'Definition: {definitionKey}; Release: {releaseVersion}',
+    businessCorrelationField: 'Business Key: {businessKey}; Correlation ID: {correlationId}',
+    partialHistoryNotice: 'This endpoint does not return full case history; only current state and actual submission/completion times are shown.',
+    caseSubmitted: 'Case submitted',
+    caseActive: 'Case is currently active',
+    caseFinished: 'Case ended ({status})',
+    emptyPlanItems: 'No current plan items',
+    colPlanItem: 'Plan Item',
+    colKind: 'Kind',
+    kindMilestone: 'Milestone',
+    kindHumanTask: 'Human Task',
+    colState: 'State',
+    colActions: 'Allowed Actions',
+    actionDisable: 'Disable Plan Item',
+    actionEnable: 'Enable Plan Item',
+    actionStart: 'Start Plan Item',
+    actionTerminate: 'Terminate Plan Item',
+    readingCase: 'Loading current case…',
+    submittingAction: 'Submitting case action…',
+    retryOriginal: 'Retry Original Request',
+    receiptsCardTitle: 'Operation Receipts (This Session)',
+    receiptsNotice: 'Receipts shown here may be replays and do not represent full history or latest state.',
+    receiptAccepted: 'Action Accepted',
+    receiptPlanItemAction: 'Plan Item: {key}; Action: {action}',
+    receiptTransition: 'State: {prev} → {next}',
+    receiptOccurredAt: 'Occurred At: ',
+    confirmModalTitle: 'Confirm Case Action',
+    confirmOk: 'Confirm',
+    confirmCancel: 'Back',
+    confirmBody: 'Confirm {action}: {key} ({id}). Subsequent state will reflect the refreshed server snapshot.',
+    terminateWarning: 'Terminates only the selected plan item; does not terminate the entire case or complete the process.',
+    errAcceptedStale: 'Action accepted, but current state is temporarily unavailable. Please reload the case.',
+    errNotFound: 'Case is not visible, has changed state, or the entry is not enabled. Please verify and query again.',
+    errLoadFailed: 'Unable to load case state. Check connection, permissions, or service configuration and retry.',
+    errNoCrypto: 'Unable to generate a secure request ID in this environment.',
+    errDefinitiveConflict: 'Case, plan item, or permissions changed. Reload and review before acting again.',
+    errUncertain: 'Action outcome is unknown. Retry the original request; do not change the case ID, refresh, or execute other actions. Leaving does not cancel the action.',
+  },
+} as const satisfies BilingualDictionary
+
 type Operation = Readonly<{command: ActOnPlanItemCommand; source: CaseInstance}>
-const utc = new Intl.DateTimeFormat('zh-CN', {timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'})
 
 const javaWhitespace = (codePoint: number): boolean => codePoint >= 0x9 && codePoint <= 0xd || codePoint >= 0x1c && codePoint <= 0x20
   || codePoint === 0x1680 || codePoint >= 0x2000 && codePoint <= 0x2006 || codePoint >= 0x2008 && codePoint <= 0x200a
@@ -45,9 +147,10 @@ const freezeCase = (value: CaseInstance): CaseInstance => Object.freeze({...valu
 
 export default function CaseDetailPage() {
   const {authorization, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('cases', I18N)
   const {caseInstanceId} = useParams()
   const readResource = caseInstanceId === undefined ? LOOKUP : DETAIL
-  if (!authorization || !allows(readResource)) return <Alert type="warning" showIcon title="当前身份不能访问此案件。" />
+  if (!authorization || !allows(readResource)) return <Alert type="warning" showIcon title={t('denied')} />
   const {identity, binding} = authorization
   return <CaseDetailContent key={JSON.stringify([identity.issuer, identity.tenantId, identity.subject,
     binding.requestEpoch, readResource, caseInstanceId ?? null])} tenant={identity.tenantId}
@@ -56,6 +159,20 @@ export default function CaseDetailPage() {
 
 function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: string; caseInstanceId?: string; readResource: string}) {
   const {allows} = useAuth()
+  const {locale, t} = useTianjiPageI18n('cases', I18N)
+  const tRef = useRef(t)
+  useEffect(() => { tRef.current = t }, [t])
+  const utc = useMemo(() => new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }), [locale])
+  const actionLabels: Record<CasePlanItemAction, string> = useMemo(() => ({
+    DISABLE: t('actionDisable'),
+    ENABLE: t('actionEnable'),
+    START: t('actionStart'),
+    TERMINATE: t('actionTerminate'),
+  }), [t])
+
   const navigate = useNavigate()
   const [form] = Form.useForm<{caseInstanceId: string}>()
   const currentAllows = useRef(allows)
@@ -81,10 +198,10 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
     } catch (failure) {
       if (!controller.signal.aborted && serial === sequence.current) {
         setCurrent(undefined)
-        setError(accepted ? '操作已接受，当前状态暂不可用，请重新读取当前案件。'
+        setError(accepted ? tRef.current('errAcceptedStale')
           : failure instanceof ApiError && failure.status === 404
-            ? '该案件当前不可见、状态已变化或入口尚未启用，请重新查询核对。'
-            : '无法读取当前案件状态，请核对连接、当前权限或服务配置后重试。')
+            ? tRef.current('errNotFound')
+            : tRef.current('errLoadFailed'))
       }
     } finally {
       if (read.current === controller) read.current = null
@@ -108,7 +225,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const propose = (item: CasePlanItem, action: CasePlanItemAction) => {
     if (!current || current.status !== 'ACTIVE' || state.phase !== 'idle' || read.current || write.current
       || !currentAllows.current(readResource) || !currentAllows.current(ACT) || !item.availableActions.includes(action)) return
-    if (!globalThis.crypto?.randomUUID) { setError('当前环境无法生成安全的请求标识。'); return }
+    if (!globalThis.crypto?.randomUUID) { setError(t('errNoCrypto')); return }
     const source = freezeCase(current), selected = source.planItems.find(value => value.planItemInstanceId === item.planItemInstanceId)
     if (!selected || !selected.availableActions.includes(action)) return
     const command: ActOnPlanItemCommand = Object.freeze({commandId: crypto.randomUUID(), caseInstanceId: source.caseInstanceId,
@@ -136,10 +253,10 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
           && failure.status !== 408 && failure.status !== 429
         if (definitive) {
           setCurrent(undefined); dispatch({type: 'settled'})
-          setError('案件、计划项或当前权限已变化，请重新读取并审阅后再操作。')
+          setError(t('errDefinitiveConflict'))
         } else {
           dispatch({type: 'uncertain'})
-          setError('操作结果暂时未知。请重试原请求，暂不能更改案件标识、刷新或执行其他动作。离开页面不代表撤回操作。')
+          setError(t('errUncertain'))
         }
       }
     } finally {
@@ -152,10 +269,10 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const pending = state.phase === 'unknown' ? state.command : undefined
   const selected = proposed?.source.planItems.find(item => item.planItemInstanceId === proposed.command.planItemInstanceId)
   const timeline = current ? [
-    {content: <Space wrap><Typography.Text>案件已提交</Typography.Text><time dateTime={current.submittedAt}>{utc.format(new Date(current.submittedAt))} UTC</time></Space>},
+    {content: <Space wrap><Typography.Text>{t('caseSubmitted')}</Typography.Text><time dateTime={current.submittedAt}>{utc.format(new Date(current.submittedAt))} UTC</time></Space>},
     current.finishedAt === null
-      ? {content: <Typography.Text>案件当前进行中</Typography.Text>}
-      : {content: <Space wrap><Typography.Text>{`案件已结束（${current.status}）`}</Typography.Text>
+      ? {content: <Typography.Text>{t('caseActive')}</Typography.Text>}
+      : {content: <Space wrap><Typography.Text>{t('caseFinished', {status: current.status})}</Typography.Text>
         <time dateTime={current.finishedAt}>{utc.format(new Date(current.finishedAt))} UTC</time></Space>},
   ] : []
 
@@ -165,57 +282,61 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
     pendingMutation: state.phase === 'submitting' || state.phase === 'unknown',
   })
 
-  return <section aria-labelledby={embedded ? undefined : 'case-detail-title'} aria-label={embedded ? (caseInstanceId === undefined ? '案件查询' : '案件详情') : undefined} className="page-stack">
+  const headingTitle = caseInstanceId === undefined ? t('lookupTitle') : t('detailTitle')
+
+  return <section aria-labelledby={embedded ? undefined : 'case-detail-title'} aria-label={embedded ? headingTitle : undefined} className="page-stack">
     <div className="page-heading">
       {!embedded && (
-        <div><Typography.Title id="case-detail-title" level={2}>{caseInstanceId === undefined ? '案件查询' : '案件详情'}</Typography.Title>
-          <Typography.Text type="secondary">按已获授权的案件标识读取当前事实；实际动作资格由服务器再次核对。</Typography.Text></div>
+        <div>
+          <Typography.Title id="case-detail-title" level={2}>{headingTitle}</Typography.Title>
+          {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
+        </div>
       )}
       <Space>
-        {!frozen && caseInstanceId !== undefined && allows(LOOKUP) && <Link to="/cases">返回案件查询</Link>}
+        {!frozen && caseInstanceId !== undefined && allows(LOOKUP) && <Link to="/cases">{t('backToLookup')}</Link>}
         <Button disabled={caseInstanceId === undefined || reading || frozen} onClick={() => {
           if (!read.current && !write.current && state.phase === 'idle' && currentAllows.current(readResource)) void load()
-        }}>刷新当前状态</Button>
+        }}>{t('refreshStatus')}</Button>
       </Space>
     </div>
-    <Card variant="borderless" className="surface-card" title="案件标识查询">
+    <Card variant="borderless" className="surface-card" title={t('lookupCardTitle')}>
       <Form form={form} layout="vertical" initialValues={{caseInstanceId: caseInstanceId ?? ''}} disabled={reading || frozen}
         onFinish={lookup} className="full-width">
-        <Form.Item name="caseInstanceId" label="案件标识" rules={[{validator: (_, value: unknown) => validCaseId(value)
-          ? Promise.resolve() : Promise.reject(new Error('请输入有效案件标识'))}]}>
+        <Form.Item name="caseInstanceId" label={t('caseIdLabel')} rules={[{validator: (_, value: unknown) => validCaseId(value)
+          ? Promise.resolve() : Promise.reject(new Error(t('invalidCaseId')))}]}>
           <Input autoComplete="off" />
         </Form.Item>
-        <Form.Item><Button type="primary" htmlType="submit" disabled={reading || frozen}>查询案件</Button></Form.Item>
+        <Form.Item><Button type="primary" htmlType="submit" disabled={reading || frozen}>{t('queryCase')}</Button></Form.Item>
       </Form>
     </Card>
-    {current && <Card variant="borderless" className="surface-card" title="案件当前事实">
+    {current && <Card variant="borderless" className="surface-card" title={t('factsCardTitle')}>
       <Space orientation="vertical" className="full-width">
         <Space wrap><Tag color={current.status === 'ACTIVE' ? 'processing' : current.status === 'COMPLETED' ? 'success' : 'default'}>{current.status}</Tag>
-          <Typography.Text>案件标识：{current.caseInstanceId}</Typography.Text></Space>
-        <Typography.Text>定义：{current.definitionKey}；发布版本：{current.releaseVersion}</Typography.Text>
-        <Typography.Text>业务标识：{current.businessKey}；关联标识：{current.correlationId}</Typography.Text>
-        <Alert type="info" showIcon title="当前接口不提供完整案件历史；这里只显示当前状态和真实提交、结束时间。" />
+          <Typography.Text>{t('caseIdField', {id: current.caseInstanceId})}</Typography.Text></Space>
+        <Typography.Text>{t('definitionReleaseField', {definitionKey: current.definitionKey, releaseVersion: current.releaseVersion})}</Typography.Text>
+        <Typography.Text>{t('businessCorrelationField', {businessKey: current.businessKey, correlationId: current.correlationId})}</Typography.Text>
+        <Alert type="info" showIcon title={t('partialHistoryNotice')} />
         <Timeline items={timeline} />
         <WorkspaceTable<CasePlanItem>
           rowKey="planItemInstanceId"
           dataSource={[...current.planItems]}
-          locale={{emptyText: '暂无当前计划项'}}
+          locale={{emptyText: t('emptyPlanItems')}}
           columns={[
-            {title: '计划项', dataIndex: 'planItemDefinitionKey', fieldType: 'text', strong: true, width: 200},
+            {title: t('colPlanItem'), dataIndex: 'planItemDefinitionKey', fieldType: 'text', strong: true, width: 200},
             {
-              title: '类型',
+              title: t('colKind'),
               dataIndex: 'kind',
               fieldType: 'enum',
               filterOptions: [
-                {value: 'MILESTONE', label: '里程碑'},
-                {value: 'HUMAN_TASK', label: '人工任务'},
+                {value: 'MILESTONE', label: t('kindMilestone')},
+                {value: 'HUMAN_TASK', label: t('kindHumanTask')},
               ],
               width: 120,
-              render: (kind: CasePlanItem['kind']) => <Tag style={{margin: 0}}>{kind === 'MILESTONE' ? '里程碑' : '人工任务'}</Tag>,
+              render: (kind: CasePlanItem['kind']) => <Tag style={{margin: 0}}>{kind === 'MILESTONE' ? t('kindMilestone') : t('kindHumanTask')}</Tag>,
             },
-            {title: '当前状态', dataIndex: 'state', fieldType: 'enum', width: 130},
+            {title: t('colState'), dataIndex: 'state', fieldType: 'enum', width: 130},
             {
-              title: '允许操作',
+              title: t('colActions'),
               key: 'actions',
               isAction: true,
               width: 240,
@@ -223,7 +344,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
                 ? <>
                   {item.availableActions.map(action => (
                     <Button key={action} size="small" disabled={reading || frozen} onClick={() => propose(item, action)}>
-                      {labels[action]}
+                      {actionLabels[action]}
                     </Button>
                   ))}
                 </> : null,
@@ -232,30 +353,33 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
         />
       </Space>
     </Card>}
-    {reading && <Typography.Text role="status" type="secondary">正在读取当前案件…</Typography.Text>}
-    {state.phase === 'submitting' && <Typography.Text role="status" type="secondary">正在提交案件操作…</Typography.Text>}
+    {reading && <Typography.Text role="status" type="secondary">{t('readingCase')}</Typography.Text>}
+    {state.phase === 'submitting' && <Typography.Text role="status" type="secondary">{t('submittingAction')}</Typography.Text>}
     {error && <Alert type="warning" showIcon title={error} action={pending ? <Button disabled={!allows(ACT)}
-      onClick={() => void send(pending)}>重试原请求</Button> : undefined} />}
-    {receipts.length > 0 && <Card variant="borderless" className="surface-card" title="本页操作回执">
+      onClick={() => void send(pending)}>{t('retryOriginal')}</Button> : undefined} />}
+    {receipts.length > 0 && <Card variant="borderless" className="surface-card" title={t('receiptsCardTitle')}>
       <Space orientation="vertical" className="full-width">
-        <Alert type="info" showIcon title="本页操作回执可能为重放；不是完整历史或最新状态。" />
-        {receipts.map(receipt => <Card key={receipt.commandId} size="small" title="本次操作已接受">
+        <Alert type="info" showIcon title={t('receiptsNotice')} />
+        {receipts.map(receipt => <Card key={receipt.commandId} size="small" title={t('receiptAccepted')}>
           <Space orientation="vertical">
-            <Typography.Text>计划项：{receipt.planItemDefinitionKey}；操作：{labels[receipt.action]}</Typography.Text>
-            <Typography.Text>状态：{receipt.previousState} → {receipt.resultingState}</Typography.Text>
-            <Typography.Text>发生时间：<time dateTime={receipt.occurredAt}>{utc.format(new Date(receipt.occurredAt))} UTC</time></Typography.Text>
+            <Typography.Text>{t('receiptPlanItemAction', {key: receipt.planItemDefinitionKey, action: actionLabels[receipt.action]})}</Typography.Text>
+            <Typography.Text>{t('receiptTransition', {prev: receipt.previousState, next: receipt.resultingState})}</Typography.Text>
+            <Typography.Text>{t('receiptOccurredAt')}<time dateTime={receipt.occurredAt}>{utc.format(new Date(receipt.occurredAt))} UTC</time></Typography.Text>
           </Space>
         </Card>)}
       </Space>
     </Card>}
-    <Modal open={!!proposed} title="确认案件操作" okText="确认执行" cancelText="返回检查"
+    <Modal open={!!proposed} title={t('confirmModalTitle')} okText={t('confirmOk')} cancelText={t('confirmCancel')}
       okButtonProps={{disabled: !proposed || !allows(ACT)}} onCancel={() => { if (!write.current) dispatch({type: 'cancelProposal'}) }}
       onOk={() => { if (proposed) void send(proposed) }}>
       {proposed && selected && <Space orientation="vertical" className="full-width">
-        <Typography.Paragraph>确认{labels[proposed.command.action]}：{selected.planItemDefinitionKey}（{selected.planItemInstanceId}）。
-          实际后续状态以刷新结果为准。</Typography.Paragraph>
+        <Typography.Paragraph>{t('confirmBody', {
+          action: actionLabels[proposed.command.action],
+          key: selected.planItemDefinitionKey,
+          id: selected.planItemInstanceId,
+        })}</Typography.Paragraph>
         {proposed.command.action === 'TERMINATE' && <Alert type="warning" showIcon
-          title="只终止所选计划项，不表示终止整个案件或完成流程。" />}
+          title={t('terminateWarning')} />}
       </Space>}
     </Modal>
   </section>

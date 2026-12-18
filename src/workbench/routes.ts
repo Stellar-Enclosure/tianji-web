@@ -1,12 +1,15 @@
 import type { AppPageDescriptor } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import type { TianjiLocale } from '../i18n/tianshuI18n'
 
 export interface TianjiWorkbenchRoute {
   readonly id: string
   readonly resourceKey?: string
   readonly pattern: string
   readonly title: string
+  readonly titleEn: string
   readonly groupKey?: string
   readonly groupLabel?: string
+  readonly groupLabelEn?: string
   readonly navVisible: boolean
   readonly legacyHandoff?: boolean
   readonly identityParams: readonly string[]
@@ -28,8 +31,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processDefinitions',
     pattern: '/process-definitions',
     title: '流程设计',
+    titleEn: 'Process Design',
     groupKey: 'design',
     groupLabel: '编排设计',
+    groupLabelEn: 'Orchestration Design',
     navVisible: true,
     identityParams: [],
     queryKeys: ['tab'],
@@ -39,8 +44,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processDefinitions',
     pattern: '/process-definitions/new',
     title: '新建流程草稿',
+    titleEn: 'New Process Draft',
     groupKey: 'design',
     groupLabel: '编排设计',
+    groupLabelEn: 'Orchestration Design',
     navVisible: false,
     identityParams: [],
     queryKeys: [],
@@ -50,8 +57,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processDraftEditor',
     pattern: '/process-definitions/drafts/:draftId',
     title: '流程草稿编辑器',
+    titleEn: 'Process Draft Editor',
     groupKey: 'design',
     groupLabel: '编排设计',
+    groupLabelEn: 'Orchestration Design',
     navVisible: false,
     identityParams: ['draftId'],
     queryKeys: [],
@@ -61,8 +70,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processInstances',
     pattern: '/process-instances',
     title: '流程实例查找',
+    titleEn: 'Process Instance Lookup',
     groupKey: 'runtime',
     groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
     navVisible: true,
     identityParams: [],
     queryKeys: [],
@@ -72,8 +83,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processInstance',
     pattern: '/process-instances/:instanceId',
     title: '流程实例详情',
+    titleEn: 'Process Instance Details',
     groupKey: 'runtime',
     groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
     navVisible: false,
     identityParams: ['instanceId'],
     queryKeys: [],
@@ -83,8 +96,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.runs',
     pattern: '/runs',
     title: '运行记录',
+    titleEn: 'Agent Runs',
     groupKey: 'runtime',
     groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
     navVisible: true,
     identityParams: [],
     queryKeys: ['status'],
@@ -94,8 +109,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.runDetail',
     pattern: '/runs/:runId',
     title: '运行详情',
+    titleEn: 'Run Details',
     groupKey: 'runtime',
     groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
     navVisible: false,
     identityParams: ['runId'],
     queryKeys: [],
@@ -105,8 +122,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.cases',
     pattern: '/cases',
     title: '案件查询',
+    titleEn: 'Case Lookup',
     groupKey: 'runtime',
     groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
     navVisible: true,
     identityParams: [],
     queryKeys: ['caseInstanceId'],
@@ -116,8 +135,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.caseDetail',
     pattern: '/cases/:caseInstanceId',
     title: '案件详情',
+    titleEn: 'Case Details',
     groupKey: 'runtime',
     groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
     navVisible: false,
     identityParams: ['caseInstanceId'],
     queryKeys: [],
@@ -127,8 +148,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.workerFailures',
     pattern: '/operations/worker-failures',
     title: 'Worker 失败观察',
+    titleEn: 'Worker Failure Observations',
     groupKey: 'operations',
     groupLabel: '运维诊断',
+    groupLabelEn: 'Operations & Diagnostics',
     navVisible: true,
     identityParams: [],
     queryKeys: ['status'],
@@ -138,8 +161,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processReleases',
     pattern: '/operations/process-releases',
     title: '流程发布元数据',
+    titleEn: 'Process Release Metadata',
     groupKey: 'operations',
     groupLabel: '运维诊断',
+    groupLabelEn: 'Operations & Diagnostics',
     navVisible: true,
     identityParams: [],
     queryKeys: [],
@@ -149,8 +174,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     resourceKey: 'tianji.page.processCorrelations',
     pattern: '/operations/process-correlations',
     title: '流程关联查询',
+    titleEn: 'Process Correlation Lookup',
     groupKey: 'operations',
     groupLabel: '运维诊断',
+    groupLabelEn: 'Operations & Diagnostics',
     navVisible: true,
     identityParams: [],
     queryKeys: [],
@@ -159,6 +186,7 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     id: 'tianji.legacy.tasks',
     pattern: '/tasks',
     title: '此能力由业务平台提供',
+    titleEn: 'Provided by the Business Platform',
     navVisible: false,
     legacyHandoff: true,
     identityParams: [],
@@ -168,6 +196,7 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     id: 'tianji.legacy.taskDetail',
     pattern: '/tasks/:taskId',
     title: '此能力由业务平台提供',
+    titleEn: 'Provided by the Business Platform',
     navVisible: false,
     legacyHandoff: true,
     identityParams: ['taskId'],
@@ -177,6 +206,7 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     id: 'tianji.legacy.memory',
     pattern: '/memory',
     title: '此能力由业务平台提供',
+    titleEn: 'Provided by the Business Platform',
     navVisible: false,
     legacyHandoff: true,
     identityParams: [],
@@ -205,7 +235,9 @@ export const canAccessTianjiRoute = (
 
 export const buildTianjiCatalogPages = (
   checker: TianjiPermissionChecker,
+  locale: TianjiLocale = 'zh-CN',
 ): AppPageDescriptor[] => {
+  const isEn = locale === 'en-US'
   const byId = new Map(tianjiWorkbenchRoutes.map((route) => [route.id, route]))
   const descriptors: AppPageDescriptor[] = []
   for (const id of catalogOrder) {
@@ -214,8 +246,10 @@ export const buildTianjiCatalogPages = (
     descriptors.push({
       pageId: route.id,
       pattern: route.pattern,
-      label: route.title,
-      ...(route.groupKey ? { groupKey: route.groupKey, groupLabel: route.groupLabel } : {}),
+      label: isEn ? route.titleEn : route.title,
+      ...(route.groupKey
+        ? { groupKey: route.groupKey, groupLabel: isEn ? route.groupLabelEn : route.groupLabel }
+        : {}),
       identityParams: route.identityParams,
       queryKeys: route.queryKeys,
     })

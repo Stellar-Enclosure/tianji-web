@@ -8,6 +8,7 @@ import {processActivationsApi, type ActivationCommand, type ActivationPageDTO,
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
 import {useSyncNotify, useTianjiNotify} from '../components/GlobalNotify'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 
 const ACTIVATE_BUTTON = 'tianji.button.processActivation.activate'
 const READ_REQUIREMENT = {mode: 'ALL', codes: ['TIANJI_PROCESS_RELEASE_READ']} as const
@@ -17,9 +18,121 @@ const ACTIVATE_REQUIREMENT = {
 const STORAGE_PREFIX = 'tianji.process-activation.v1'
 const KNOWN_REJECTIONS = new Set(['TIANJI_PROCESS_VERSION_CONFLICT', 'TIANJI_PROCESS_ACTIVATION_CONFLICT'])
 const MAX_REVISION = 999_999_999_999_999
-const displayTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23',
-})
+
+const I18N = {
+  'zh-CN': {
+    title: '流程生效状态',
+    subtitle: '发布版本与当前生效版本分别确认。',
+    cannotView: '当前无法查看流程生效状态。',
+    cannotViewRecords: '当前无法查看流程生效记录。',
+    unavailableCurrent: '暂时无法读取当前生效版本。',
+    unavailableConfirm: '暂时无法确认原生效命令。',
+    errMismatch: '原命令回执与已保存的生效意图不一致，仍需核查。',
+    errMissingReceipt: '原生效命令尚无可见回执。可以再次查证，或用同一命令重试。',
+    errLookupFailed: '原命令仍待确认。查询失败没有改变原命令。',
+    errCheckingConflict: '当前生效版本已变化，正在查证原命令。',
+    errConflictReloaded: '当前生效版本已变化。已重新读取当前状态，请再次确认后使用新命令。',
+    errConflictLookupFailed: '冲突后原命令仍待确认。请保留并查证原命令。',
+    errUnknown: '生效结果尚未确认。请查证原命令，不要创建第二条生效命令。',
+    errUnknownMissing: '原命令尚无回执。可以查证或使用同一命令重试。',
+    errConfirmChanged: '当前生效版本或目标发布已变化。请重新读取并再次确认。',
+    errStorageFailed: '无法安全保留生效命令。没有发送生效请求。',
+    colRevision: '生效修订',
+    revisionPrefix: '修订 {rev}',
+    colReleaseVersion: '发布版本',
+    colActivatedAt: '命令时间（上海）',
+    colCommandId: '命令',
+    notifyStatusHint: '生效状态提示',
+    notifyCannotActivate: '无法设为生效版本',
+    notifyUnknownTitle: '生效结果尚未确认',
+    notifyUnknownDesc: '请先查证原生效命令或使用同一命令重试。',
+    btnVerifyOriginal: '查证原命令',
+    btnRetryOriginal: '用同一命令重试',
+    notifySuccessTitle: '此命令已生效',
+    notifySuccessVersion: '命令生效版本',
+    btnActivate: '设为生效',
+    btnReload: '重新读取',
+    descPublishedVersion: '已发布版本',
+    descPendingVersion: '待生效发布版本',
+    descCurrentVersion: '当前生效版本',
+    noActivationYet: '尚无生效修订',
+    unconfirmed: '尚未确认',
+    descCurrentRevision: '当前生效修订',
+    descActivatedAt: '生效时间（上海）',
+    baseDiffersWarning: '当前生效版本与此草稿的来源版本不同，请确认切换影响。',
+    loadingCurrent: '正在读取当前生效状态',
+    notActiveTag: '当前未生效',
+    notActiveHint: '尚无可见的流程生效修订。',
+    checkingOriginal: '正在查证原生效命令',
+    sendingOriginal: '正在提交原生效命令',
+    emptyHistory: '暂无可见的生效历史记录',
+    historyFirstPage: '历史首页',
+    historyMore: '更多生效历史',
+    modalTitle: '确认设为当前生效版本',
+    modalOk: '确认生效',
+    modalCancel: '返回',
+    modalTargetRelease: '目标发布版本：{version}',
+    modalExpectedRev: '确认时的当前生效修订：{rev}',
+    modalBaseDiffers: '当前生效版本已与此稿来源版本不同。确认后会替换当前指针。',
+    modalStaleConfirm: '当前生效版本或目标已变化，请返回并重新确认。',
+  },
+  'en-US': {
+    title: 'Process Activation Status',
+    subtitle: '',
+    cannotView: 'Unable to view process activation status.',
+    cannotViewRecords: 'Unable to view process activation records.',
+    unavailableCurrent: 'Temporarily unable to read current active release.',
+    unavailableConfirm: 'Temporarily unable to verify original activation command.',
+    errMismatch: 'Original command receipt does not match saved activation intent. Verification required.',
+    errMissingReceipt: 'No visible receipt for the original activation command yet. Verify again or retry with the same command.',
+    errLookupFailed: 'Original command is still unconfirmed. Lookup failure did not alter the original command.',
+    errCheckingConflict: 'Current active release changed; verifying the original command.',
+    errConflictReloaded: 'Current active release changed. Latest state reloaded; re-confirm to send a new command.',
+    errConflictLookupFailed: 'Original command remains unconfirmed after conflict. Keep and verify the original command.',
+    errUnknown: 'Activation outcome is unconfirmed. Verify the original command instead of creating a second one.',
+    errUnknownMissing: 'No receipt yet for the original command. Verify or retry using the same command.',
+    errConfirmChanged: 'Current active release or target release changed. Reload and confirm again.',
+    errStorageFailed: 'Unable to safely persist activation command. No request was sent.',
+    colRevision: 'Activation Rev',
+    revisionPrefix: 'Rev {rev}',
+    colReleaseVersion: 'Release Version',
+    colActivatedAt: 'Command Time (Shanghai)',
+    colCommandId: 'Command',
+    notifyStatusHint: 'Activation Status Notice',
+    notifyCannotActivate: 'Unable to Activate Release',
+    notifyUnknownTitle: 'Activation Outcome Unconfirmed',
+    notifyUnknownDesc: 'Verify the original activation command or retry using the same command.',
+    btnVerifyOriginal: 'Verify Original Command',
+    btnRetryOriginal: 'Retry Same Command',
+    notifySuccessTitle: 'Activation Applied',
+    notifySuccessVersion: 'Activated Release',
+    btnActivate: 'Set Active',
+    btnReload: 'Reload',
+    descPublishedVersion: 'Published Release',
+    descPendingVersion: 'Release to Activate',
+    descCurrentVersion: 'Current Active Release',
+    noActivationYet: 'No active revision yet',
+    unconfirmed: 'Unconfirmed',
+    descCurrentRevision: 'Current Active Revision',
+    descActivatedAt: 'Activated At (Shanghai)',
+    baseDiffersWarning: 'Current active release differs from this draft\'s base release. Verify impact before switching.',
+    loadingCurrent: 'Loading current activation status',
+    notActiveTag: 'Not Active',
+    notActiveHint: 'No visible process activation revisions yet.',
+    checkingOriginal: 'Verifying original activation command',
+    sendingOriginal: 'Submitting original activation command',
+    emptyHistory: 'No visible activation history records',
+    historyFirstPage: 'First Page',
+    historyMore: 'Load More History',
+    modalTitle: 'Confirm Set as Active Release',
+    modalOk: 'Confirm Activation',
+    modalCancel: 'Back',
+    modalTargetRelease: 'Target Release Version: {version}',
+    modalExpectedRev: 'Current Active Revision at Confirmation: {rev}',
+    modalBaseDiffers: 'Current active release differs from this draft\'s source release. Confirming will replace the active pointer.',
+    modalStaleConfirm: 'Current active release or target changed. Go back and confirm again.',
+  },
+} as const satisfies BilingualDictionary
 
 type ActivationIntent = Readonly<{
   version: 1
@@ -73,10 +186,6 @@ function isDenied(failure: unknown): boolean {
     || failure.status === 409 && failure.code === 'TIANJI_TENANT_CONTEXT_CHANGED')
 }
 
-function ActivationTime({value}: {value: string}) {
-  return <time dateTime={value} title={value}>{displayTime.format(new Date(value))}</time>
-}
-
 export type ProcessActivationPanelProps = Readonly<{
   definitionKey: string
   releaseVersion: string
@@ -85,11 +194,12 @@ export type ProcessActivationPanelProps = Readonly<{
 
 export function ProcessActivationPanel({definitionKey, releaseVersion, baseReleaseVersion}: ProcessActivationPanelProps) {
   const {status, authorization, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('processActivation', I18N)
   const canRead = status === 'ready' && !!authorization
     && allowsSnapshotRequirement(authorization.snapshot, authorization.binding, READ_REQUIREMENT)
   if (!canRead || !authorization) {
-    return <section aria-label="流程生效状态">
-      <Alert type="warning" showIcon title="当前无法查看流程生效状态。" />
+    return <section aria-label={t('title')}>
+      <Alert type="warning" showIcon title={t('cannotView')} />
     </section>
   }
   const {identity, binding} = authorization
@@ -115,6 +225,13 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
   canActivate: boolean
 }) {
   const {allows} = useAuth()
+  const {locale, t} = useTianjiPageI18n('processActivation', I18N)
+  const tRef = useRef(t)
+  useLayoutEffect(() => { tRef.current = t }, [t])
+  const displayTime = useMemo(() => new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23',
+  }), [locale])
+
   const storeKey = storageKey(tenantId, definitionKey)
   const [actorHash, setActorHash] = useState<string>()
   const [readState, setReadState] = useState<ReadState>({phase: 'loading'})
@@ -179,7 +296,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     if (!receipt) return 'missing'
     if (receipt.releaseVersion !== pending.releaseVersion
         || receipt.expectedActivationRevision !== pending.expectedActivationRevision) {
-      setWriteError('原命令回执与已保存的生效意图不一致，仍需核查。')
+      setWriteError(tRef.current('errMismatch'))
       return 'mismatch'
     }
     setCommandReceipt(receipt)
@@ -214,8 +331,8 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     } catch (failure) {
       if (!isCurrent(request, serial)) return
       setReadState(isDenied(failure)
-        ? {phase: 'denied', message: '当前无法查看流程生效记录。'}
-        : {phase: 'unavailable', message: '暂时无法读取当前生效版本。'})
+        ? {phase: 'denied', message: tRef.current('cannotViewRecords')}
+        : {phase: 'unavailable', message: tRef.current('unavailableCurrent')})
     } finally {
       if (readController.current === request) readController.current = null
     }
@@ -237,15 +354,15 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       const result = applyCommandPage(page, pending, fingerprint)
       if (result !== 'applied') {
         setIntentState('unknown')
-        if (result === 'missing') setWriteError('原生效命令尚无可见回执。可以再次查证，或用同一命令重试。')
+        if (result === 'missing') setWriteError(tRef.current('errMissingReceipt'))
       }
     } catch (failure) {
       if (!isCurrent(request, serial)) return
       setReadState(isDenied(failure)
-        ? {phase: 'denied', message: '当前无法查看流程生效记录。'}
-        : {phase: 'unavailable', message: '暂时无法确认原生效命令。'})
+        ? {phase: 'denied', message: tRef.current('cannotViewRecords')}
+        : {phase: 'unavailable', message: tRef.current('unavailableConfirm')})
       setIntentState('unknown')
-      setWriteError('原命令仍待确认。查询失败没有改变原命令。')
+      setWriteError(tRef.current('errLookupFailed'))
     } finally {
       if (readController.current === request) readController.current = null
     }
@@ -314,11 +431,9 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     } catch (failure) {
       if (!isCurrent(request)) return
       if (failure instanceof ApiError && failure.status === 409 && KNOWN_REJECTIONS.has(failure.code)) {
-        // The write endpoint reports a known CAS conflict only after checking
-        // the idempotency receipt. Query that same command before deciding.
         setIntent(pending)
         setIntentState('checking')
-        setWriteError('当前生效版本已变化，正在查证原命令。')
+        setWriteError(tRef.current('errCheckingConflict'))
         const serial = ++sequence.current
         try {
           const page = await processActivationsApi.list(tenantId, definitionKey,
@@ -334,19 +449,19 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
           setIntent(undefined)
           setIntentState(undefined)
           setReadState({phase: 'loaded', page})
-          setWriteError('当前生效版本已变化。已重新读取当前状态，请再次确认后使用新命令。')
+          setWriteError(tRef.current('errConflictReloaded'))
         } catch (lookupFailure) {
           if (!isCurrent(request)) return
           setIntentState('unknown')
           setReadState(isDenied(lookupFailure)
-            ? {phase: 'denied', message: '当前无法查看流程生效记录。'}
-            : {phase: 'unavailable', message: '暂时无法读取当前生效版本。'})
-          setWriteError('冲突后原命令仍待确认。请保留并查证原命令。')
+            ? {phase: 'denied', message: tRef.current('cannotViewRecords')}
+            : {phase: 'unavailable', message: tRef.current('unavailableCurrent')})
+          setWriteError(tRef.current('errConflictLookupFailed'))
         }
       } else {
         setIntent(pending)
         setIntentState('unknown')
-        setWriteError('生效结果尚未确认。请查证原命令，不要创建第二条生效命令。')
+        setWriteError(tRef.current('errUnknown'))
         try {
           const page = await processActivationsApi.list(tenantId, definitionKey,
             {commandId: pending.commandId}, request.signal)
@@ -355,7 +470,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
           if (result !== 'applied') {
             setIntent(pending)
             setIntentState('unknown')
-            if (result === 'missing') setWriteError('原命令尚无回执。可以查证或使用同一命令重试。')
+            if (result === 'missing') setWriteError(tRef.current('errUnknownMissing'))
           }
         } catch {
           if (!isCurrent(request)) return
@@ -375,7 +490,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     const currentRevision = readState.page.current?.revision ?? 0
     if (confirmed.releaseVersion !== releaseVersion || confirmed.expectedActivationRevision !== currentRevision) {
       setDialogOpen(false)
-      setWriteError('当前生效版本或目标发布已变化。请重新读取并再次确认。')
+      setWriteError(t('errConfirmChanged'))
       return
     }
     const pending: ActivationIntent = {
@@ -392,7 +507,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       sessionStorage.setItem(storeKey, JSON.stringify(pending))
     } catch {
       setStorageError(true)
-      setWriteError('无法安全保留生效命令。没有发送生效请求。')
+      setWriteError(t('errStorageFailed'))
       return
     }
     setIntent(pending)
@@ -435,26 +550,26 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
   const visibleHistory = page && (historyPage ?? page)
   const columns: WorkspaceTableColumn<AutomationActivationDTO>[] = useMemo(() => [
     {
-      title: '生效修订',
+      title: t('colRevision'),
       dataIndex: 'revision',
       key: 'revision',
       fieldType: 'number',
       align: 'right',
       mono: true,
       width: 110,
-      render: (value: number) => '修订 ' + value,
+      render: (value: number) => t('revisionPrefix', {rev: value}),
     },
-    {title: '发布版本', dataIndex: 'releaseVersion', key: 'releaseVersion', fieldType: 'text', strong: true, width: 160},
+    {title: t('colReleaseVersion'), dataIndex: 'releaseVersion', key: 'releaseVersion', fieldType: 'text', strong: true, width: 160},
     {
-      title: '命令时间（上海）',
+      title: t('colActivatedAt'),
       dataIndex: 'activatedAt',
       key: 'activatedAt',
       fieldType: 'datetime',
       width: 200,
-      render: (value: string) => <ActivationTime value={value} />,
+      render: (value: string) => <time dateTime={value} title={value}>{displayTime.format(new Date(value))}</time>,
     },
     {
-      title: '命令',
+      title: t('colCommandId'),
       dataIndex: 'commandId',
       key: 'commandId',
       fieldType: 'text',
@@ -462,7 +577,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       width: 220,
       render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
     },
-  ], [])
+  ], [displayTime, t])
 
   useSyncNotify(
     'activation-write-error',
@@ -470,7 +585,7 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       ? {
         level: intentState ? 'warning' : 'error',
         signature: `${intentState ?? 'none'}:${writeError}`,
-        title: intentState ? '生效状态提示' : '无法设为生效版本',
+        title: intentState ? t('notifyStatusHint') : t('notifyCannotActivate'),
         description: writeError,
       }
       : null,
@@ -483,14 +598,14 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       ? {
         level: 'warning',
         signature: `${intent.commandId}:${posting}:${readState.phase}`,
-        title: '生效结果尚未确认',
-        description: '请先查证原生效命令或使用同一命令重试。',
+        title: t('notifyUnknownTitle'),
+        description: t('notifyUnknownDesc'),
         duration: 0,
         actions: (
           <Space wrap>
-            <Button size="small" onClick={checkOriginal} disabled={posting || readState.phase === 'loading'}>查证原命令</Button>
+            <Button size="small" onClick={checkOriginal} disabled={posting || readState.phase === 'loading'}>{t('btnVerifyOriginal')}</Button>
             <Button size="small" type="primary" onClick={retryOriginal} disabled={!canActivate || posting || readState.phase === 'loading'}>
-              用同一命令重试
+              {t('btnRetryOriginal')}
             </Button>
           </Space>
         ),
@@ -505,12 +620,12 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
       ? {
         level: 'success',
         signature: `${commandReceipt.commandId}:${commandReceipt.revision}`,
-        title: '此命令已生效',
+        title: t('notifySuccessTitle'),
         description: (
           <Space wrap>
-            <span>命令生效版本</span>
+            <span>{t('notifySuccessVersion')}</span>
             <Tag color="success">{commandReceipt.releaseVersion}</Tag>
-            <span>修订 {commandReceipt.revision}</span>
+            <span>{t('revisionPrefix', {rev: commandReceipt.revision})}</span>
           </Space>
         ),
       }
@@ -522,69 +637,69 @@ function ActivationObservation({tenantId, issuer, subject, epoch, definitionKey,
     {notifyHolder}
     <header className="page-heading">
       <div>
-        <Typography.Title level={3} id="process-activation-title">流程生效状态</Typography.Title>
-        <Typography.Text type="secondary">发布版本与当前生效版本分别确认。</Typography.Text>
+        <Typography.Title level={3} id="process-activation-title">{t('title')}</Typography.Title>
+        {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
       </div>
       <Space wrap>
         {canActivate && <Button type="primary" onClick={openConfirmation} disabled={!mutationAllowed}>
-          设为生效
+          {t('btnActivate')}
         </Button>}
         <Button onClick={() => { void readCurrent() }}
           disabled={readState.phase === 'loading' || intentState === 'checking' || posting}>
-          重新读取
+          {t('btnReload')}
         </Button>
       </Space>
     </header>
 
     <Descriptions size="small" bordered column={{xs: 1, sm: 2}}>
-      <Descriptions.Item label="已发布版本">{releaseVersion}</Descriptions.Item>
-      <Descriptions.Item label="待生效发布版本">{releaseVersion}</Descriptions.Item>
-      <Descriptions.Item label="当前生效版本">{current ? current.releaseVersion : page ? '尚无生效修订' : '尚未确认'}</Descriptions.Item>
-      {current && <Descriptions.Item label="当前生效修订">修订 {current.revision}</Descriptions.Item>}
-      {current && <Descriptions.Item label="生效时间（上海）"><ActivationTime value={current.activatedAt} /></Descriptions.Item>}
+      <Descriptions.Item label={t('descPublishedVersion')}>{releaseVersion}</Descriptions.Item>
+      <Descriptions.Item label={t('descPendingVersion')}>{releaseVersion}</Descriptions.Item>
+      <Descriptions.Item label={t('descCurrentVersion')}>{current ? current.releaseVersion : page ? t('noActivationYet') : t('unconfirmed')}</Descriptions.Item>
+      {current && <Descriptions.Item label={t('descCurrentRevision')}>{t('revisionPrefix', {rev: current.revision})}</Descriptions.Item>}
+      {current && <Descriptions.Item label={t('descActivatedAt')}><time dateTime={current.activatedAt} title={current.activatedAt}>{displayTime.format(new Date(current.activatedAt))}</time></Descriptions.Item>}
     </Descriptions>
 
     {baseDiffersFromCurrent && <Tag color="warning" style={{justifySelf: 'start', margin: 0}}>
-      当前生效版本与此草稿的来源版本不同，请确认切换影响。
+      {t('baseDiffersWarning')}
     </Tag>}
-    {readState.phase === 'loading' && <div role="status">正在读取当前生效状态</div>}
+    {readState.phase === 'loading' && <div role="status">{t('loadingCurrent')}</div>}
     {readState.phase === 'denied' && <Alert type="warning" showIcon title={readState.message} />}
     {readState.phase === 'unavailable' && <Alert type="warning" showIcon title={readState.message} />}
     {readState.phase === 'loaded' && !current && page?.items.length === 0 && (
       <Space size={6} wrap>
-        <Tag style={{margin: 0}}>当前未生效</Tag>
-        <Typography.Text type="secondary" style={{fontSize: 12}}>尚无可见的流程生效修订。</Typography.Text>
+        <Tag style={{margin: 0}}>{t('notActiveTag')}</Tag>
+        <Typography.Text type="secondary" style={{fontSize: 12}}>{t('notActiveHint')}</Typography.Text>
       </Space>
     )}
-    {intent && intentState === 'checking' && <div role="status">正在查证原生效命令</div>}
-    {intent && intentState === 'sending' && <div role="status">正在提交原生效命令</div>}
+    {intent && intentState === 'checking' && <div role="status">{t('checkingOriginal')}</div>}
+    {intent && intentState === 'sending' && <div role="status">{t('sendingOriginal')}</div>}
 
     {visibleHistory?.items.length ? <WorkspaceTable<AutomationActivationDTO> rowKey="commandId" columns={columns}
       dataSource={[...visibleHistory.items]} />
-      : visibleHistory && <Empty description="暂无可见的生效历史记录" />}
+      : visibleHistory && <Empty description={t('emptyHistory')} />}
     {visibleHistory && (historyCursor || visibleHistory.nextCursor) && <Space wrap>
-      {historyCursor && <Button disabled={posting || intentState === 'checking'} onClick={() => { void readCurrent() }}>历史首页</Button>}
+      {historyCursor && <Button disabled={posting || intentState === 'checking'} onClick={() => { void readCurrent() }}>{t('historyFirstPage')}</Button>}
       {visibleHistory.nextCursor && <Button disabled={posting || intentState === 'checking'}
-        onClick={() => { void readCurrent(visibleHistory.nextCursor ?? undefined) }}>更多生效历史</Button>}
+        onClick={() => { void readCurrent(visibleHistory.nextCursor ?? undefined) }}>{t('historyMore')}</Button>}
     </Space>}
 
-    <Modal title="确认设为当前生效版本" open={dialogOpen} okText="确认生效" cancelText="返回"
+    <Modal title={t('modalTitle')} open={dialogOpen} okText={t('modalOk')} cancelText={t('modalCancel')}
       confirmLoading={posting} destroyOnHidden onCancel={() => setDialogOpen(false)}
       okButtonProps={{disabled: !mutationAllowed || !confirmationIsCurrent}} onOk={() => {
         if (!confirmation || !confirmationIsCurrent) {
           setDialogOpen(false)
-          setWriteError('当前生效版本或目标发布已变化。请重新读取并再次确认。')
+          setWriteError(t('errConfirmChanged'))
           return
         }
         confirmNew(confirmation)
       }}>
       {page && <Space orientation="vertical" className="full-width">
-        <Typography.Text>目标发布版本：{confirmation?.releaseVersion ?? releaseVersion}</Typography.Text>
-        <Typography.Text>确认时的当前生效修订：{confirmation?.expectedActivationRevision ?? current?.revision ?? 0}</Typography.Text>
+        <Typography.Text>{t('modalTargetRelease', {version: confirmation?.releaseVersion ?? releaseVersion})}</Typography.Text>
+        <Typography.Text>{t('modalExpectedRev', {rev: confirmation?.expectedActivationRevision ?? current?.revision ?? 0})}</Typography.Text>
         {baseDiffersFromCurrent && <Alert type="warning" showIcon
-          message="当前生效版本已与此稿来源版本不同。确认后会替换当前指针。" />}
+          message={t('modalBaseDiffers')} />}
       </Space>}
-      {!confirmationIsCurrent && <Alert type="warning" showIcon title="当前生效版本或目标已变化，请返回并重新确认。" />}
+      {!confirmationIsCurrent && <Alert type="warning" showIcon title={t('modalStaleConfirm')} />}
     </Modal>
   </section>
 }

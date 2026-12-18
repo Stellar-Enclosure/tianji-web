@@ -7,6 +7,7 @@ import {isRunId} from '../api/agent'
 import {processAutomationApi, type NodeExecutionDTO, type NodeExecutionPageDTO, type NodeRetryCommand} from '../api/processAutomation'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 
 const PAGE = 'tianji.page.processInstance'
 const RETRY = 'tianji.button.processNode.retry'
@@ -16,14 +17,162 @@ const DATA_READ = {mode: 'ALL', codes: ['TIANJI_PROCESS_DATA_READ']} as const
 const DIAGNOSTIC_READ = {mode: 'ALL', codes: ['TIANJI_PROCESS_DIAGNOSTIC_READ']} as const
 const TERMINAL = new Set<NodeExecutionDTO['state']>(['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'])
 
-const stateLabels: Record<NodeExecutionDTO['state'], string> = {
-  SCHEDULED: '已安排', RUNNING: '运行中', WAITING: '等待中', RESULT_ACCEPTED: '已接收结果',
-  WAIT_RECOVERY: '等待恢复核验', COMPLETED: '已完成', FAILED: '失败', TIMED_OUT: '已超时', CANCELLED: '已取消',
-}
-const kindLabels: Record<NodeExecutionDTO['kind'], string> = {
-  HUMAN: '人工任务', SERVICE: '服务任务', RULE: '规则', AGENT: 'Agent', EVENT_WAIT: '事件等待',
-  TIMER: '计时器', SUBPROCESS: '子流程', LOOP: '循环', MULTI_INSTANCE: '多实例', AND_JOIN: '并行汇合',
-}
+const I18N = {
+  'zh-CN': {
+    denied: '当前身份不能观察此流程实例。',
+    heading: '节点执行',
+    pinnedRelease: '执行版本固定为 {version}',
+    staleTag: '实例观察结果可能已过期',
+    loading: '正在读取节点执行记录',
+    loadError: '暂时无法读取节点执行记录。',
+    reloadNodes: '重新读取节点',
+    empty: '暂无节点执行记录',
+    colNode: '节点',
+    colOccurrence: '发生序号',
+    colAttempt: '尝试',
+    colKind: '类型',
+    colState: '状态',
+    colStartedAt: '开始时间（UTC）',
+    colDeadlineAt: '截止时间（UTC）',
+    retryUnconfirmedTitle: '重试结果尚未确认',
+    retryOriginalTarget: '原请求对应 {nodeId} · {occurrenceId} · 尝试 {attempt}',
+    retrySameBtn: '使用同一请求重试',
+    retryStateChangedTitle: '节点恢复状态已变化',
+    reloadCurrentNode: '重新读取当前节点',
+    selectedDetailAria: '所选节点执行详情',
+    selectedHeading: '{nodeId} · {occurrenceId} · 尝试 {attempt}',
+    descState: '执行状态',
+    descKind: '类型',
+    descVersion: '执行版本',
+    descInputSha: '输入摘要',
+    descOutputSchemaSha: '输出结构摘要',
+    descSideEffect: '副作用状态',
+    descErrorCode: '执行代码',
+    descDeadline: '截止时间',
+    nodeOutputTitle: '节点输出',
+    noNodeOutput: '该节点没有已记录的输出。',
+    noDataPerm: '无数据读取权限',
+    nodeObsUnavailable: '节点观察结果暂不可用',
+    noDataPermDesc: '当前身份可以查看节点状态和摘要，但不能读取节点输出。',
+    staleOutputDesc: '重新读取实例并确认状态后，才可读取本次节点输出。',
+    viewAgentRun: '查看 Agent 执行',
+    linkedReceiptsTitle: '关联事件回执',
+    unknownSideEffectAlert: '副作用结果未知，需核验后恢复',
+    maxAttemptsReached: '已达到节点尝试次数上限。',
+    retryNodeBtn: '重试节点',
+    retryModalTitle: '安排节点重试',
+    retryModalOk: '确认安排重试',
+    retryModalCancel: '返回',
+    retryModalWarning: '仅在业务副作用已核验后安排新尝试。截止时间不会延长流程期限。',
+    retryModalStale: '节点执行状态或版本已变化，请返回并重新确认重试。',
+    reasonLabel: '恢复原因',
+    receiptRefLabel: '业务回执定位（可选）',
+    receiptRefHint: '此定位仅供服务端查询核验，不代表副作用已成功。',
+    errInvalidReason: '请填写有效的恢复原因和业务回执定位。',
+    errNoNewAttempt: '服务端没有确认新的节点尝试，请使用原请求核验。',
+    errRetryRejected: '服务端拒绝了本次恢复请求。请先重新读取当前节点状态，再决定是否使用修正后的回执定位重新安排。',
+    errRetryUnknown: '重试结果尚未确认，请使用同一请求核验结果。',
+    sideEffectNone: '无副作用',
+    sideEffectConfirmed: '已确认',
+    sideEffectUnknown: '未知',
+    stateScheduled: '已安排',
+    stateRunning: '运行中',
+    stateWaiting: '等待中',
+    stateResultAccepted: '已接收结果',
+    stateWaitRecovery: '等待恢复核验',
+    stateCompleted: '已完成',
+    stateFailed: '失败',
+    stateTimedOut: '已超时',
+    stateCancelled: '已取消',
+    kindHuman: '人工任务',
+    kindService: '服务任务',
+    kindRule: '规则',
+    kindAgent: 'Agent',
+    kindEventWait: '事件等待',
+    kindTimer: '计时器',
+    kindSubprocess: '子流程',
+    kindLoop: '循环',
+    kindMultiInstance: '多实例',
+    kindAndJoin: '并行汇合',
+  },
+  'en-US': {
+    denied: 'Current identity cannot observe this process instance.',
+    heading: 'Node Executions',
+    pinnedRelease: 'Pinned release version: {version}',
+    staleTag: 'Instance observation may be stale',
+    loading: 'Loading node executions',
+    loadError: 'Temporarily unable to load node executions.',
+    reloadNodes: 'Reload Nodes',
+    empty: 'No node execution records',
+    colNode: 'Node',
+    colOccurrence: 'Occurrence',
+    colAttempt: 'Attempt',
+    colKind: 'Kind',
+    colState: 'State',
+    colStartedAt: 'Started At (UTC)',
+    colDeadlineAt: 'Deadline (UTC)',
+    retryUnconfirmedTitle: 'Retry Outcome Unconfirmed',
+    retryOriginalTarget: 'Original request: {nodeId} · {occurrenceId} · Attempt {attempt}',
+    retrySameBtn: 'Retry with Same Request',
+    retryStateChangedTitle: 'Node Recovery State Changed',
+    reloadCurrentNode: 'Reload Current Node',
+    selectedDetailAria: 'Selected node execution details',
+    selectedHeading: '{nodeId} · {occurrenceId} · Attempt {attempt}',
+    descState: 'Execution State',
+    descKind: 'Kind',
+    descVersion: 'Version',
+    descInputSha: 'Input Digest',
+    descOutputSchemaSha: 'Output Schema Digest',
+    descSideEffect: 'Side-Effect State',
+    descErrorCode: 'Error Code',
+    descDeadline: 'Deadline',
+    nodeOutputTitle: 'Node Output',
+    noNodeOutput: 'No recorded output for this node.',
+    noDataPerm: 'No data read permission',
+    nodeObsUnavailable: 'Node observation temporarily unavailable',
+    noDataPermDesc: 'Current identity can view node status and digests, but cannot read node output.',
+    staleOutputDesc: 'Reload the instance and confirm state before reading this node output.',
+    viewAgentRun: 'View Agent Execution',
+    linkedReceiptsTitle: 'Linked Event Receipts',
+    unknownSideEffectAlert: 'Side-effect outcome is unknown; verify before recovery',
+    maxAttemptsReached: 'Maximum node attempt limit reached.',
+    retryNodeBtn: 'Retry Node',
+    retryModalTitle: 'Schedule Node Retry',
+    retryModalOk: 'Confirm Retry',
+    retryModalCancel: 'Back',
+    retryModalWarning: 'Schedule a new attempt only after verifying business side effects. Deadlines will not extend the process deadline.',
+    retryModalStale: 'Node execution state or version changed. Go back and confirm again.',
+    reasonLabel: 'Recovery Reason',
+    receiptRefLabel: 'Business Receipt Ref (Optional)',
+    receiptRefHint: 'Used only for server verification; does not imply side effect succeeded.',
+    errInvalidReason: 'Please enter a valid recovery reason and business receipt reference.',
+    errNoNewAttempt: 'Server did not confirm a new node attempt. Verify using the original request.',
+    errRetryRejected: 'Server rejected this recovery request. Reload the current node state before rescheduling with a corrected receipt ref.',
+    errRetryUnknown: 'Retry outcome is unconfirmed. Verify using the same request.',
+    sideEffectNone: 'No side effect',
+    sideEffectConfirmed: 'Confirmed',
+    sideEffectUnknown: 'Unknown',
+    stateScheduled: 'Scheduled',
+    stateRunning: 'Running',
+    stateWaiting: 'Waiting',
+    stateResultAccepted: 'Result Accepted',
+    stateWaitRecovery: 'Awaiting Recovery',
+    stateCompleted: 'Completed',
+    stateFailed: 'Failed',
+    stateTimedOut: 'Timed Out',
+    stateCancelled: 'Cancelled',
+    kindHuman: 'Human Task',
+    kindService: 'Service Task',
+    kindRule: 'Rule',
+    kindAgent: 'Agent',
+    kindEventWait: 'Event Wait',
+    kindTimer: 'Timer',
+    kindSubprocess: 'Subprocess',
+    kindLoop: 'Loop',
+    kindMultiInstance: 'Multi-Instance',
+    kindAndJoin: 'Parallel Join',
+  },
+} as const satisfies BilingualDictionary
 
 export type ProcessNodeExecutionPanelProps = Readonly<{
   instanceId: string
@@ -65,18 +214,6 @@ function matchSelection(rows: readonly NodeExecutionDTO[], nodeId?: string, occu
   return candidates[0]
 }
 
-function sideEffectLabel(outcome: NodeExecutionDTO['sideEffectOutcome']): string {
-  switch (outcome) {
-    case 'NONE': return '无副作用'
-    case 'CONFIRMED': return '已确认'
-    case 'UNKNOWN': return '未知'
-  }
-}
-
-function outputText(row: NodeExecutionDTO): string {
-  return row.output === null ? '该节点没有已记录的输出。' : JSON.stringify(row.output, null, 2)
-}
-
 function redactNode(row: NodeExecutionDTO): NodeExecutionDTO {
   return {...row, errorCode: null, agentRunId: null, output: null, eventReceiptIds: [], availableActions: []}
 }
@@ -87,8 +224,9 @@ function UtcTime({value}: {value: string}) {
 
 export function ProcessNodeExecutionPanel(props: ProcessNodeExecutionPanelProps) {
   const {status, authorization, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('processNodeExecution', I18N)
   const canObserve = status === 'ready' && !!authorization && allows(PAGE)
-  if (!canObserve || !authorization) return <Alert type="warning" showIcon message="当前身份不能观察此流程实例。" />
+  if (!canObserve || !authorization) return <Alert type="warning" showIcon message={t('denied')} />
   const {identity, binding} = authorization
   const key = JSON.stringify([identity.issuer, identity.subject, identity.tenantId, binding.requestEpoch,
     canObserve, props.instanceId, props.releaseVersion])
@@ -100,6 +238,7 @@ function NodeExecutionObservation({
   onRowsChange, onSelectionChange, onUserSelection, onReceiptSelect, onRefresh, tenant, epoch,
 }: ProcessNodeExecutionPanelProps & {tenant: string; epoch: number}) {
   const {allows, authorization} = useAuth('process')
+  const {t} = useTianjiPageI18n('processNodeExecution', I18N)
   const canRetryPermission = allows(PAGE) && allows(RETRY)
   const dataReadable = isDataReadable(authorization)
   const diagnosticReadable = isDiagnosticReadable(authorization) && allows('tianji.page.runDetail')
@@ -148,6 +287,42 @@ function NodeExecutionObservation({
   const [retryState, setRetryState] = useState<RetryState>('idle')
   const [retryError, setRetryError] = useState<string>()
   const [retryNeedsRefresh, setRetryNeedsRefresh] = useState(false)
+
+  const stateLabels: Record<NodeExecutionDTO['state'], string> = useMemo(() => ({
+    SCHEDULED: t('stateScheduled'),
+    RUNNING: t('stateRunning'),
+    WAITING: t('stateWaiting'),
+    RESULT_ACCEPTED: t('stateResultAccepted'),
+    WAIT_RECOVERY: t('stateWaitRecovery'),
+    COMPLETED: t('stateCompleted'),
+    FAILED: t('stateFailed'),
+    TIMED_OUT: t('stateTimedOut'),
+    CANCELLED: t('stateCancelled'),
+  }), [t])
+
+  const kindLabels: Record<NodeExecutionDTO['kind'], string> = useMemo(() => ({
+    HUMAN: t('kindHuman'),
+    SERVICE: t('kindService'),
+    RULE: t('kindRule'),
+    AGENT: t('kindAgent'),
+    EVENT_WAIT: t('kindEventWait'),
+    TIMER: t('kindTimer'),
+    SUBPROCESS: t('kindSubprocess'),
+    LOOP: t('kindLoop'),
+    MULTI_INSTANCE: t('kindMultiInstance'),
+    AND_JOIN: t('kindAndJoin'),
+  }), [t])
+
+  const sideEffectLabel = (outcome: NodeExecutionDTO['sideEffectOutcome']): string => {
+    switch (outcome) {
+      case 'NONE': return t('sideEffectNone')
+      case 'CONFIRMED': return t('sideEffectConfirmed')
+      case 'UNKNOWN': return t('sideEffectUnknown')
+    }
+  }
+
+  const outputText = (row: NodeExecutionDTO): string =>
+    row.output === null ? t('noNodeOutput') : JSON.stringify(row.output, null, 2)
 
   const isCurrent = useCallback((controller: AbortController, current: number) =>
     alive.current && !controller.signal.aborted && gatewayAuth.context.epoch === epoch
@@ -272,7 +447,7 @@ function NodeExecutionObservation({
     const trimmed = reason.trim()
     if (!trimmed || trimmed.length > 512 || /[\p{Cc}\p{Surrogate}]/u.test(trimmed)
         || businessReceiptRef.length > 255 || /[\p{Cc}\p{Surrogate}]/u.test(businessReceiptRef)) {
-      setReasonError('请填写有效的恢复原因和业务回执定位。')
+      setReasonError(t('errInvalidReason'))
       return undefined
     }
     return {row, command: {
@@ -300,7 +475,7 @@ function NodeExecutionObservation({
           || result.occurrenceId !== intent.row.occurrenceId || result.attempt !== intent.row.attempt + 1
           || result.nodeExecutionRef === intent.row.nodeExecutionRef) {
         setRetryState('unknown')
-        setRetryError('服务端没有确认新的节点尝试，请使用原请求核验。')
+        setRetryError(t('errNoNewAttempt'))
         return
       }
       setPendingRetry(undefined)
@@ -316,10 +491,10 @@ function NodeExecutionObservation({
         setPendingRetry(undefined)
         setRetryState('idle')
         setRetryNeedsRefresh(true)
-        setRetryError('服务端拒绝了本次恢复请求。请先重新读取当前节点状态，再决定是否使用修正后的回执定位重新安排。')
+        setRetryError(t('errRetryRejected'))
       } else {
         setRetryState('unknown')
-        setRetryError('重试结果尚未确认，请使用同一请求核验结果。')
+        setRetryError(t('errRetryUnknown'))
       }
     } finally {
       if (retryRequest.current === controller) retryRequest.current = null
@@ -329,7 +504,7 @@ function NodeExecutionObservation({
 
   const columns: WorkspaceTableColumn<NodeExecutionDTO>[] = useMemo(() => [
     {
-      title: '节点',
+      title: t('colNode'),
       dataIndex: 'nodeId',
       fieldType: 'text',
       width: 160,
@@ -337,10 +512,10 @@ function NodeExecutionObservation({
         <Button size="small" type="link" onClick={() => selectRow(row)} aria-pressed={selectedRow === row}>{value}</Button>
       ),
     },
-    {title: '发生序号', dataIndex: 'occurrenceId', fieldType: 'text', mono: true, width: 130},
-    {title: '尝试', dataIndex: 'attempt', fieldType: 'number', align: 'right', mono: true, width: 80},
+    {title: t('colOccurrence'), dataIndex: 'occurrenceId', fieldType: 'text', mono: true, width: 130},
+    {title: t('colAttempt'), dataIndex: 'attempt', fieldType: 'number', align: 'right', mono: true, width: 80},
     {
-      title: '类型',
+      title: t('colKind'),
       dataIndex: 'kind',
       fieldType: 'enum',
       filterOptions: (Object.keys(kindLabels) as NodeExecutionDTO['kind'][]).map(value => ({
@@ -351,7 +526,7 @@ function NodeExecutionObservation({
       render: (kind: NodeExecutionDTO['kind']) => kindLabels[kind],
     },
     {
-      title: '状态',
+      title: t('colState'),
       dataIndex: 'state',
       fieldType: 'enum',
       filterOptions: (Object.keys(stateLabels) as NodeExecutionDTO['state'][]).map(value => ({
@@ -366,20 +541,20 @@ function NodeExecutionObservation({
       ),
     },
     {
-      title: '开始时间（UTC）',
+      title: t('colStartedAt'),
       dataIndex: 'startedAt',
       fieldType: 'datetime',
       width: 220,
       render: (value: string) => <UtcTime value={value} />,
     },
     {
-      title: '截止时间（UTC）',
+      title: t('colDeadlineAt'),
       dataIndex: 'deadlineAt',
       fieldType: 'datetime',
       width: 220,
       render: (value: string) => <UtcTime value={value} />,
     },
-  ], [selectedRow])
+  ], [kindLabels, selectedRow, stateLabels, t])
 
   const goPrevious = () => {
     if (cursorTrail.length === 0) return
@@ -404,20 +579,20 @@ function NodeExecutionObservation({
   return <section aria-labelledby="process-node-execution-heading" className="page-stack">
     <header className="page-heading">
       <div>
-        <Typography.Title level={4} id="process-node-execution-heading">节点执行</Typography.Title>
-        <Typography.Text type="secondary">执行版本固定为 {releaseVersion}</Typography.Text>
+        <Typography.Title level={4} id="process-node-execution-heading">{t('heading')}</Typography.Title>
+        <Typography.Text type="secondary">{t('pinnedRelease', {version: releaseVersion})}</Typography.Text>
       </div>
-      {stale && <Tag color="warning">实例观察结果可能已过期</Tag>}
+      {stale && <Tag color="warning">{t('staleTag')}</Tag>}
     </header>
 
-    {pageState === 'loading' && <div role="status">正在读取节点执行记录</div>}
-    {pageState === 'error' && <Alert type="error" showIcon title="暂时无法读取节点执行记录。"
-      action={<Button onClick={() => { setErrorPageKey(undefined); setReadTrigger(value => value + 1) }}>重新读取节点</Button>} />}
+    {pageState === 'loading' && <div role="status">{t('loading')}</div>}
+    {pageState === 'error' && <Alert type="error" showIcon title={t('loadError')}
+      action={<Button onClick={() => { setErrorPageKey(undefined); setReadTrigger(value => value + 1) }}>{t('reloadNodes')}</Button>} />}
     {pageState === 'loaded' && currentPage?.page.items.length === 0 && visibleRows.length === 0
-      && <Empty description="暂无节点执行记录" />}
+      && <Empty description={t('empty')} />}
     {currentPage && (
       <WorkspaceList
-        ariaLabel="节点执行"
+        ariaLabel={t('heading')}
         preserveTableOnEmpty
         pageState={{loading: false, error: null, empty: false}}
         pagination={{
@@ -439,75 +614,74 @@ function NodeExecutionObservation({
         )}
       />
     )}
-    {retryError && pendingRetry && <Alert type="warning" showIcon title="重试结果尚未确认"
+    {retryError && pendingRetry && <Alert type="warning" showIcon title={t('retryUnconfirmedTitle')}
       description={<Space orientation="vertical"><span>{retryError}</span><span>
-        原请求对应 {pendingRetry.row.nodeId} · {pendingRetry.row.occurrenceId} · 尝试 {pendingRetry.row.attempt}
+        {t('retryOriginalTarget', {nodeId: pendingRetry.row.nodeId, occurrenceId: pendingRetry.row.occurrenceId, attempt: pendingRetry.row.attempt})}
       </span>
       {retryState === 'unknown' && <Button onClick={() => void submitRetry(pendingRetry)}
-        disabled={stale || !canRetryPermission}>使用同一请求重试</Button>}</Space>} />}
-    {retryNeedsRefresh && <Alert type="warning" showIcon title="节点恢复状态已变化"
+        disabled={stale || !canRetryPermission}>{t('retrySameBtn')}</Button>}</Space>} />}
+    {retryNeedsRefresh && <Alert type="warning" showIcon title={t('retryStateChangedTitle')}
       description={retryError}
       action={<Button onClick={() => { setErrorPageKey(undefined); setReadTrigger(value => value + 1) }}>
-        重新读取当前节点
+        {t('reloadCurrentNode')}
       </Button>} />}
 
-    {selectedRow && <section aria-label="所选节点执行详情" className="surface-card">
-      <Typography.Title level={5}>{selectedRow.nodeId} · {selectedRow.occurrenceId} · 尝试 {selectedRow.attempt}</Typography.Title>
+    {selectedRow && <section aria-label={t('selectedDetailAria')} className="surface-card">
+      <Typography.Title level={5}>{t('selectedHeading', {nodeId: selectedRow.nodeId, occurrenceId: selectedRow.occurrenceId, attempt: selectedRow.attempt})}</Typography.Title>
       <Descriptions size="small" column={{xs: 1, sm: 2}}>
-        <Descriptions.Item label="执行状态">{stateLabels[selectedRow.state]}</Descriptions.Item>
-        <Descriptions.Item label="类型">{kindLabels[selectedRow.kind]}</Descriptions.Item>
-        <Descriptions.Item label="执行版本"><Typography.Text code>{selectedRow.version}</Typography.Text></Descriptions.Item>
-        <Descriptions.Item label="输入摘要"><Typography.Text code>{selectedRow.inputSha256}</Typography.Text></Descriptions.Item>
-        <Descriptions.Item label="输出结构摘要"><Typography.Text code>{selectedRow.outputSchemaSha256}</Typography.Text></Descriptions.Item>
-        <Descriptions.Item label="副作用状态">{sideEffectLabel(selectedRow.sideEffectOutcome)}</Descriptions.Item>
-        {selectedRow.errorCode && <Descriptions.Item label="执行代码">{selectedRow.errorCode}</Descriptions.Item>}
-        <Descriptions.Item label="截止时间"><UtcTime value={selectedRow.deadlineAt} /></Descriptions.Item>
+        <Descriptions.Item label={t('descState')}>{stateLabels[selectedRow.state]}</Descriptions.Item>
+        <Descriptions.Item label={t('descKind')}>{kindLabels[selectedRow.kind]}</Descriptions.Item>
+        <Descriptions.Item label={t('descVersion')}><Typography.Text code>{selectedRow.version}</Typography.Text></Descriptions.Item>
+        <Descriptions.Item label={t('descInputSha')}><Typography.Text code>{selectedRow.inputSha256}</Typography.Text></Descriptions.Item>
+        <Descriptions.Item label={t('descOutputSchemaSha')}><Typography.Text code>{selectedRow.outputSchemaSha256}</Typography.Text></Descriptions.Item>
+        <Descriptions.Item label={t('descSideEffect')}>{sideEffectLabel(selectedRow.sideEffectOutcome)}</Descriptions.Item>
+        {selectedRow.errorCode && <Descriptions.Item label={t('descErrorCode')}>{selectedRow.errorCode}</Descriptions.Item>}
+        <Descriptions.Item label={t('descDeadline')}><UtcTime value={selectedRow.deadlineAt} /></Descriptions.Item>
       </Descriptions>
 
       {dataReadable && !stale && pageState === 'loaded'
-        ? <div><Typography.Text strong>节点输出</Typography.Text><pre className="process-node-output">{outputText(selectedRow)}</pre></div>
-        : <Alert type="info" showIcon title={!dataReadable ? '无数据读取权限'
-          : stale ? '实例观察结果可能已过期' : '节点观察结果暂不可用'}
-          description={!dataReadable ? '当前身份可以查看节点状态和摘要，但不能读取节点输出。'
-            : '重新读取实例并确认状态后，才可读取本次节点输出。'} />}
+        ? <div><Typography.Text strong>{t('nodeOutputTitle')}</Typography.Text><pre className="process-node-output">{outputText(selectedRow)}</pre></div>
+        : <Alert type="info" showIcon title={!dataReadable ? t('noDataPerm')
+          : stale ? t('staleTag') : t('nodeObsUnavailable')}
+          description={!dataReadable ? t('noDataPermDesc')
+            : t('staleOutputDesc')} />}
       {selectedRow.kind === 'AGENT' && selectedRow.agentRunId && isRunId(selectedRow.agentRunId)
         && diagnosticReadable && !stale && pageState === 'loaded'
-        && <p><Link to={'/runs/' + encodeURIComponent(selectedRow.agentRunId)}>查看 Agent 执行</Link></p>}
+        && <p><Link to={'/runs/' + encodeURIComponent(selectedRow.agentRunId)}>{t('viewAgentRun')}</Link></p>}
       {selectedRow.eventReceiptIds.length > 0 && <div>
-        <Typography.Text strong>关联事件回执</Typography.Text>
+        <Typography.Text strong>{t('linkedReceiptsTitle')}</Typography.Text>
         <Space wrap>{selectedRow.eventReceiptIds.map(receiptId => <Button key={receiptId} type="link"
           onClick={() => receiptCallback.current?.(receiptId)}>{receiptId}</Button>)}</Space>
       </div>}
       {selectedRow.state === 'WAIT_RECOVERY' && selectedRow.sideEffectOutcome === 'UNKNOWN'
-        && <Alert type="warning" showIcon title="副作用结果未知，需核验后恢复" />}
+        && <Alert type="warning" showIcon title={t('unknownSideEffectAlert')} />}
       {selectedRow.attempt === 10 && selectedRow.state === 'WAIT_RECOVERY'
-        && <Typography.Text type="secondary">已达到节点尝试次数上限。</Typography.Text>}
+        && <Typography.Text type="secondary">{t('maxAttemptsReached')}</Typography.Text>}
       {canRetry && <Button onClick={() => {
         setReasonError(undefined)
         setRetryTarget({nodeExecutionRef: selectedRow.nodeExecutionRef, version: selectedRow.version})
-      }}>重试节点</Button>}
+      }}>{t('retryNodeBtn')}</Button>}
     </section>}
 
-    <Modal title="安排节点重试" open={retryTarget !== undefined} okText="确认安排重试" cancelText="返回"
+    <Modal title={t('retryModalTitle')} open={retryTarget !== undefined} okText={t('retryModalOk')} cancelText={t('retryModalCancel')}
       confirmLoading={retryState === 'sending'} onCancel={() => setRetryTarget(undefined)}
       okButtonProps={{disabled: !retryTargetIsCurrent}}
       onOk={() => void submitRetry()}>
       <Space orientation="vertical" className="full-width">
-        <Alert type="warning" showIcon title="仅在业务副作用已核验后安排新尝试。截止时间不会延长流程期限。" />
+        <Alert type="warning" showIcon title={t('retryModalWarning')} />
         {retryTarget && !retryTargetIsCurrent && <Alert type="warning" showIcon
-          title="节点执行状态或版本已变化，请返回并重新确认重试。" />}
-        <label htmlFor="node-retry-reason">恢复原因</label>
-        <Input.TextArea id="node-retry-reason" aria-label="恢复原因" maxLength={512} value={reason}
+          title={t('retryModalStale')} />}
+        <label htmlFor="node-retry-reason">{t('reasonLabel')}</label>
+        <Input.TextArea id="node-retry-reason" aria-label={t('reasonLabel')} maxLength={512} value={reason}
           onChange={event => { setReason(event.target.value); setReasonError(undefined) }} />
         {reasonError && <Alert type="error" title={reasonError} />}
-        <label htmlFor="node-business-receipt-ref">业务回执定位（可选）</label>
-        <Input id="node-business-receipt-ref" aria-label="业务回执定位（可选）" maxLength={255}
+        <label htmlFor="node-business-receipt-ref">{t('receiptRefLabel')}</label>
+        <Input id="node-business-receipt-ref" aria-label={t('receiptRefLabel')} maxLength={255}
           value={businessReceiptRef} onChange={event => setBusinessReceiptRef(event.target.value)} />
-        <Typography.Text type="secondary">此定位仅供服务端查询核验，不代表副作用已成功。</Typography.Text>
+        <Typography.Text type="secondary">{t('receiptRefHint')}</Typography.Text>
       </Space>
     </Modal>
   </section>
-
 }
 
 function currentPageKey(refreshToken: number, nodeId: string | undefined, cursor?: string, readTrigger = 0): string {

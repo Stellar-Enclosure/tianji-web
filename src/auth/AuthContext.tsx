@@ -4,6 +4,7 @@ import {PublicOAuthError, type AuthRequestSnapshot, type PublicOAuthIdentity} fr
 import {isPermissionSnapshot, snapshotContext, type PermissionSnapshot,
   type PermissionSnapshotContext} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import {isCanonicalTenant, setAuthFailureHandler} from '../api/client'
+import {readStoredLocale} from '../i18n/tianshuI18n'
 import {permissionResource, resourceRegistry} from '../permissions/registry'
 import {gatewayAuth, permissionPaths, type TianjiResource} from './gatewayAuth'
 import {clearAgentEventCheckpoint} from './agentEventCheckpoint'
@@ -132,7 +133,9 @@ async function loadAuthorization(kind: TianjiResource, identity: PublicOAuthIden
     || snapshot.catalogScope.tenantId !== identity.tenantId || snapshot.catalogScope.businessCode !== 'xingyuan'
     || snapshot.catalogScope.applicationCode !== 'tianji' || snapshot.catalogScope.namespaceCode !== namespace
     || snapshot.catalogScope.environment !== environment || Date.parse(snapshot.snapshotExpiresAt) <= Date.now()) {
-    throw new Error('权限范围或登录身份不匹配')
+    throw new Error(readStoredLocale() === 'en-US'
+      ? 'Permission scope or identity does not match'
+      : '权限范围或登录身份不匹配')
   }
   session.assertCurrent()
   view.assertCurrent()
@@ -229,7 +232,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
     setTianquanSessionActive(false)
     gatewayAuth.invalidate()
     setStatus('error')
-    setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
+    setError(readStoredLocale() === 'en-US'
+      ? 'Unable to verify current identity or permission scope. Check connection and configuration, then retry.'
+      : '无法验证当前身份或权限范围，请检查连接与配置后重试。')
   }, [])
 
   const retry = useCallback(async () => {
@@ -279,7 +284,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
         return
       }
       const captured = gatewayAuth.context.capture(controller.signal)
-      if (!isCanonicalTenant(identity.tenantId)) throw new Error('可信租户上下文不可用')
+      if (!isCanonicalTenant(identity.tenantId)) {
+        throw new Error(readStoredLocale() === 'en-US' ? 'Trusted tenant context is unavailable' : '可信租户上下文不可用')
+      }
       if (agent && process && !sameActor(agent, process)) { rejectActorChange(); return }
       const fingerprints = await recoveryOwnerFingerprints(identity)
       captured.assertCurrent()
@@ -314,7 +321,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
         setStatus('forbidden')
       } else {
         setStatus('error')
-        setError('无法验证当前身份或权限范围，请检查连接与配置后重试。')
+        setError(readStoredLocale() === 'en-US'
+      ? 'Unable to verify current identity or permission scope. Check connection and configuration, then retry.'
+      : '无法验证当前身份或权限范围，请检查连接与配置后重试。')
       }
     } finally {
       if (pending.current === controller) pending.current = null
@@ -392,7 +401,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
       }
       setAuthorizations({})
       setStatus(failure === 'unauthenticated' ? 'signed-out' : 'forbidden')
-      setError(failure === 'tenant-changed' ? '租户会话已变化，请重新验证。' : undefined)
+      setError(failure === 'tenant-changed'
+        ? (readStoredLocale() === 'en-US' ? 'Tenant session changed. Please re-verify.' : '租户会话已变化，请重新验证。')
+        : undefined)
     })
     queueMicrotask(() => { if (active) void retry() })
     return () => {
@@ -511,8 +522,14 @@ export function AuthProvider({children}: {children: ReactNode}) {
         if (dualResources && gatewayAuth.context.epoch !== epoch) void retry()
         if (failure instanceof PublicOAuthError && failure.code === 'POPUP_UNAVAILABLE' && !gatewayAuth.standaloneUrl()) {
           setPopupUnavailable(kind)
-          setError('授权窗口未完成。可重试或在当前页面授权。')
-        } else setError('无法完成登录。请重试或从独立入口授权。')
+          setError(readStoredLocale() === 'en-US'
+            ? 'Authorization window did not complete. Retry or authorize in this tab.'
+            : '授权窗口未完成。可重试或在当前页面授权。')
+        } else {
+          setError(readStoredLocale() === 'en-US'
+            ? 'Unable to complete sign-in. Retry or authorize from the standalone entry.'
+            : '无法完成登录。请重试或从独立入口授权。')
+        }
       }
     }).finally(() => {
       if (pendingLogin.current === controller) pendingLogin.current = null
@@ -531,7 +548,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
       await result
       if (isCurrent()) clearRecoveryPointers()
     } catch {
-      if (isCurrent()) setError('退出操作未完成，请重试。')
+      if (isCurrent()) {
+        setError(readStoredLocale() === 'en-US' ? 'Sign-out did not complete. Please retry.' : '退出操作未完成，请重试。')
+      }
     }
   }, [])
   const allows = useCallback((resource: string) => {
@@ -543,7 +562,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
   const visibleStatus = status === 'ready' && !canOpenConsole(authorizations, dualResources)
     ? refreshStates.some(state => state === 'expired' || state === 'checking') ? 'expired' : 'forbidden'
     : status
-  const visibleError = error ?? (refreshStates.includes('expired') ? '部分权限已过期，请重新验证。' : undefined)
+  const visibleError = error ?? (refreshStates.includes('expired')
+    ? (readStoredLocale() === 'en-US' ? 'Some permissions have expired. Please re-verify.' : '部分权限已过期，请重新验证。')
+    : undefined)
   const value = useMemo(() => ({status: visibleStatus, authorization: authorizations.agent ?? authorizations.process, authorizations,
     dualResources, error: visibleError, allows, login, logout, retry, popupUnavailable, standaloneUrl: gatewayAuth.standaloneUrl(),
     missingResources: dualResources && !embedded ? resourceKinds.filter(kind => !authorizations[kind] && !permissionRefreshes[kind]) : undefined,

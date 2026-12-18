@@ -5,7 +5,7 @@ import {
   type PublicOAuthIdentity,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {Alert, Button, Card, Descriptions, Empty, Space, Spin, Tag, Typography} from 'antd'
-import {useCallback, useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {Link, useParams} from 'react-router-dom'
 import {agentApi, isRunId, isTerminal, type AgentEvent, type AgentResult, type AgentRun, type CancelCommand} from '../api/agent'
 import {AgentStreamError, observeAgentRun} from '../api/agentEvents'
@@ -13,6 +13,7 @@ import {agentRecoveryApi, type RecoveryDisposition} from '../api/agentRecovery'
 import {isProcessCorrelationUtc} from '../api/processCorrelations'
 import {useAuth} from '../auth/AuthContext'
 import {openAgentEventCheckpoint} from '../auth/agentEventCheckpoint'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 import {StatusTag} from './AgentRunsPage'
 
 type VisibleToolEvent = Readonly<{toolKey: string; version: number; state: ToolEventState;
@@ -26,12 +27,183 @@ const TOOL_STATES = {
   FAILED_KNOWN: '已报告失败', UNKNOWN: '结果未知，需核对', UNAVAILABLE: '工具结果暂不可用',
 } as const
 type ToolEventState = keyof typeof TOOL_STATES
+
+const TOOL_STATES_EN: Record<ToolEventState, string> = {
+  REQUESTED: 'Requested',
+  PREPARED: 'Prepared',
+  DISPATCHING: 'Dispatching',
+  AWAITING_APPROVAL: 'Awaiting Approval',
+  SUCCEEDED: 'Reported Succeeded',
+  REJECTED: 'Reported Rejected',
+  FAILED_KNOWN: 'Reported Failed',
+  UNKNOWN: 'Outcome Unknown, Review Required',
+  UNAVAILABLE: 'Tool Result Unavailable',
+}
+
+const I18N = {
+  'zh-CN': {
+    breadcrumbRuns: '运行记录',
+    breadcrumbDetail: '详情',
+    title: '运行详情',
+    refreshRun: '刷新运行',
+    refresh: '刷新',
+    retryCancel: '重试取消请求',
+    cancelRun: '取消运行',
+    loadingRun: '正在读取运行',
+    errServiceUnavailable: '运行服务暂时不可用，请稍后刷新。',
+    errNotFound: '运行不存在，或当前身份无权查看。',
+    errLoadFailed: '无法读取运行，请检查连接后重试。',
+    errInvalidId: '运行标识无效。',
+    errCursorExpired: '部分历史事件已过期，可重新读取事件记录。',
+    errEventsFailed: '无法读取事件记录，可点击重试。',
+    cancelDone: '运行已取消。',
+    cancelAccepted: '取消请求已记录，正在等待执行停止。',
+    cancelRejected: '取消未被接受，运行可能已经结束。',
+    refreshNoticeFailed: '状态更新暂时不可用，可手动刷新。',
+    cancelRevisionConflict: '运行状态已变化，请刷新后再决定是否取消。',
+    cancelUnknown: '取消结果暂时未知，可重试同一请求或刷新状态。',
+    cancelNoCrypto: '当前环境无法生成安全的请求标识。',
+    cancelReason: '用户请求取消',
+    retryEvents: '重试读取事件',
+    continueEvents: '继续读取事件',
+    readEvents: '读取事件记录',
+    descStatus: '状态',
+    descDefinition: 'Agent 定义',
+    descVersion: '定义版本',
+    descRunId: '运行 ID',
+    descCreatedAt: '创建时间',
+    descAttempt: '执行次数',
+    waitReasonAlert: '等待或核对原因：{reason}',
+    outputCardTitle: '执行输出',
+    unknownSideEffect: '外部操作结果待核对，请勿直接重复执行。',
+    runErrorAlert: '运行错误：{code}',
+    usageTitle: '用量与费用',
+    usageKind: '用量口径',
+    usageActual: '已报告实测',
+    usageEstimated: '已报告估算',
+    usageUnknown: '用量未知',
+    inputTokens: '输入 Token',
+    outputTokens: '输出 Token',
+    totalTokens: '总 Token',
+    unknownValue: '未知',
+    costLabel: '费用',
+    costUnverifiable: '暂无可核验金额',
+    costUnknown: '费用未知',
+    noOutput: '暂无输出',
+    eventsCardTitle: '事件记录',
+    noEvents: '暂无事件',
+    clickToReadEvents: '点击读取事件记录',
+    toolEventTitle: '工具事件',
+    toolTimeUnverified: '工具事件时间未验证',
+    toolDetailUnverified: '工具事件详情未验证',
+    versionLabel: ' 版本 {version} ',
+    accountingSettled: '记账已结算',
+    accountingPending: '记账待确认',
+    recentEventsCap: '仅展示最近 200 条事件。',
+    recoveryTitle: '恢复证据',
+    recoveryBtn: '读取恢复证据',
+    recoverySource: '来源：Agent 运行账本与本地工具证据',
+    recoveryConflict: '运行账本与工具证据不一致，需要人工核对。',
+    recoveryNotFound: '当前无法读取该运行的恢复证据。',
+    recoveryFailed: '暂时无法读取恢复证据。',
+    recObservedAt: '观察时间',
+    recLifecycle: '运行状态',
+    recReason: '记录原因',
+    recEffect: '副作用记录',
+    recCoverage: '工具证据覆盖',
+    recDispatching: '工具派发中',
+    recUnknown: '工具结果未知',
+    recUnresolved: '写入结果待核对',
+    recLocalReceipt: '本地工具回执',
+    flagUnconfirmed: '未能确认',
+    flagObserved: '已观察到',
+    flagNotObserved: '未观察到',
+  },
+  'en-US': {
+    breadcrumbRuns: 'Agent Runs',
+    breadcrumbDetail: 'Details',
+    title: 'Run Details',
+    refreshRun: 'Refresh Run',
+    refresh: 'Refresh',
+    retryCancel: 'Retry Cancellation',
+    cancelRun: 'Cancel Run',
+    loadingRun: 'Loading run details',
+    errServiceUnavailable: 'Run service is temporarily unavailable. Please refresh later.',
+    errNotFound: 'Run does not exist or current identity cannot view it.',
+    errLoadFailed: 'Unable to load run. Check connection and retry.',
+    errInvalidId: 'Invalid run ID.',
+    errCursorExpired: 'Some historical events have expired. Read events again to reload.',
+    errEventsFailed: 'Unable to read event log. Click to retry.',
+    cancelDone: 'Run cancelled.',
+    cancelAccepted: 'Cancellation requested; waiting for execution to stop.',
+    cancelRejected: 'Cancellation was not accepted; the run may have already finished.',
+    refreshNoticeFailed: 'Status update is temporarily unavailable. You can refresh manually.',
+    cancelRevisionConflict: 'Run state changed. Refresh before deciding whether to cancel.',
+    cancelUnknown: 'Cancellation outcome is unknown. Retry the same request or refresh status.',
+    cancelNoCrypto: 'Unable to generate a secure request ID in this environment.',
+    cancelReason: 'Cancelled by user request',
+    retryEvents: 'Retry Reading Events',
+    continueEvents: 'Continue Reading Events',
+    readEvents: 'Read Event Log',
+    descStatus: 'Status',
+    descDefinition: 'Agent Definition',
+    descVersion: 'Definition Version',
+    descRunId: 'Run ID',
+    descCreatedAt: 'Created At',
+    descAttempt: 'Attempt',
+    waitReasonAlert: 'Wait or review reason: {reason}',
+    outputCardTitle: 'Execution Output',
+    unknownSideEffect: 'External side-effect outcome requires verification. Do not blindly retry.',
+    runErrorAlert: 'Run error: {code}',
+    usageTitle: 'Usage & Cost',
+    usageKind: 'Usage Basis',
+    usageActual: 'Reported Actual',
+    usageEstimated: 'Reported Estimated',
+    usageUnknown: 'Usage Unknown',
+    inputTokens: 'Input Tokens',
+    outputTokens: 'Output Tokens',
+    totalTokens: 'Total Tokens',
+    unknownValue: 'Unknown',
+    costLabel: 'Cost',
+    costUnverifiable: 'No verifiable amount',
+    costUnknown: 'Cost Unknown',
+    noOutput: 'No output',
+    eventsCardTitle: 'Event Log',
+    noEvents: 'No events',
+    clickToReadEvents: 'Click to read event log',
+    toolEventTitle: 'Tool Event',
+    toolTimeUnverified: 'Tool event timestamp unverified',
+    toolDetailUnverified: 'Tool event details unverified',
+    versionLabel: ' v{version} ',
+    accountingSettled: 'Accounting settled',
+    accountingPending: 'Accounting pending',
+    recentEventsCap: 'Showing only the latest 200 events.',
+    recoveryTitle: 'Recovery Evidence',
+    recoveryBtn: 'Load Recovery Evidence',
+    recoverySource: 'Source: Agent run ledger and local tool evidence',
+    recoveryConflict: 'Run ledger and tool evidence conflict; manual review is required.',
+    recoveryNotFound: 'Unable to load recovery evidence for this run.',
+    recoveryFailed: 'Temporarily unable to load recovery evidence.',
+    recObservedAt: 'Observed At',
+    recLifecycle: 'Run Lifecycle',
+    recReason: 'Recorded Reason',
+    recEffect: 'Side-Effect Record',
+    recCoverage: 'Tool Evidence Coverage',
+    recDispatching: 'Tool Dispatching',
+    recUnknown: 'Unknown Tool Result',
+    recUnresolved: 'Unresolved Write',
+    recLocalReceipt: 'Local Tool Receipt',
+    flagUnconfirmed: 'Unconfirmed',
+    flagObserved: 'Observed',
+    flagNotObserved: 'Not Observed',
+  },
+} as const satisfies BilingualDictionary
+
 const TOOL_FIELDS = ['toolRef', 'hostInvocationId', 'state', 'dispatchEpoch', 'accountingState', 'errorCode']
 const TOOL_KEY = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}(?![\s\S])/
 const TOOL_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\s\S])/
 const TOOL_HASH = /^[0-9a-f]{64}(?![\s\S])/
 const TOOL_ERROR = /^[A-Z][A-Z0-9_]{0,63}(?![\s\S])/
-
 
 export default function AgentRunDetailPage() {
   const {runId = ''} = useParams()
@@ -44,6 +216,9 @@ export default function AgentRunDetailPage() {
 
 function AgentRunDetailContent({runId, identity}: {runId: string; identity: PublicOAuthIdentity}) {
   const {embedded, active, activeTabKey} = useEmbeddedWorkbench()
+  const {isEn, t} = useTianjiPageI18n('runDetail', I18N)
+  const tRef = useRef(t)
+  useEffect(() => { tRef.current = t }, [t])
   const tenant = identity.tenantId
   const {allows} = useAuth()
   const [run, setRun] = useState<AgentRun>()
@@ -90,9 +265,9 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
       if (controller.signal.aborted) return
       void refresh(controller.signal).catch(failure => {
         if (controller.signal.aborted || isAbort(failure)) return
-        if (failure instanceof ApiError && failure.status === 503) setError('运行服务暂时不可用，请稍后刷新。')
-        else if (failure instanceof ApiError && failure.status === 404) setError('运行不存在，或当前身份无权查看。')
-        else setError('无法读取运行，请检查连接后重试。')
+        if (failure instanceof ApiError && failure.status === 503) setError(tRef.current('errServiceUnavailable'))
+        else if (failure instanceof ApiError && failure.status === 404) setError(tRef.current('errNotFound'))
+        else setError(tRef.current('errLoadFailed'))
       })
     })
     return () => {
@@ -146,9 +321,9 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
       if (failure instanceof AgentStreamError && failure.code === 'AUTH_CHANGED') return
       if (failure instanceof AgentStreamError && failure.code === 'CURSOR_EXPIRED') {
         checkpoint?.clear()
-        setEventNotice('部分历史事件已过期，可重新读取事件记录。')
+        setEventNotice(tRef.current('errCursorExpired'))
       } else {
-        setEventNotice('无法读取事件记录，可点击重试。')
+        setEventNotice(tRef.current('errEventsFailed'))
       }
     } finally {
       if (eventRequest.current === controller || eventRequest.current === null) {
@@ -173,23 +348,23 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
           cancelRequested: response.accepted || current.cancelRequested}
         : current)
       setCancelMessage(response.accepted
-        ? response.status === 'CANCELLED' ? '运行已取消。' : '取消请求已记录，正在等待执行停止。'
-        : '取消未被接受，运行可能已经结束。')
+        ? response.status === 'CANCELLED' ? tRef.current('cancelDone') : tRef.current('cancelAccepted')
+        : tRef.current('cancelRejected'))
       if (lifetime.current) {
         const signal = lifetime.current.signal
         void refresh(signal).catch(failure => {
-          if (!signal.aborted && !isAbort(failure)) setNotice('状态更新暂时不可用，可手动刷新。')
+          if (!signal.aborted && !isAbort(failure)) setNotice(tRef.current('refreshNoticeFailed'))
         })
       }
     } catch (failure) {
       if (controller.signal.aborted || isAbort(failure)) return
       if (failure instanceof ApiError && failure.code === 'TIANJI_REVISION_CONFLICT') {
         setCancelPending(undefined)
-        setCancelMessage('运行状态已变化，请刷新后再决定是否取消。')
+        setCancelMessage(tRef.current('cancelRevisionConflict'))
         if (lifetime.current) void refresh(lifetime.current.signal).catch(() => {})
       } else {
         setCancelPending(command)
-        setCancelMessage('取消结果暂时未知，可重试同一请求或刷新状态。')
+        setCancelMessage(tRef.current('cancelUnknown'))
       }
     } finally {
       if (mutation.current === controller) mutation.current = null
@@ -200,8 +375,8 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
   const cancel = () => {
     if (!run || run.runId !== runId || cancelling || mutation.current) return
     if (cancelPending) { void sendCancellation(cancelPending); return }
-    if (!globalThis.crypto?.randomUUID) { setCancelMessage('当前环境无法生成安全的请求标识。'); return }
-    const command: CancelCommand = {runId, commandId: crypto.randomUUID(), expectedRevision: run.revision, reason: '用户请求取消'}
+    if (!globalThis.crypto?.randomUUID) { setCancelMessage(t('cancelNoCrypto')); return }
+    const command: CancelCommand = {runId, commandId: crypto.randomUUID(), expectedRevision: run.revision, reason: t('cancelReason')}
     setCancelPending(command)
     void sendCancellation(command)
   }
@@ -213,65 +388,66 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
     setNotice(undefined)
     setReload(value => value + 1)
   }
-  const displayError = isRunId(runId) ? error : '运行标识无效。'
-  const eventAction = eventNotice ? '重试读取事件' : eventsRead ? '继续读取事件' : '读取事件记录'
+  const displayError = isRunId(runId) ? error : t('errInvalidId')
+  const eventAction = eventNotice ? t('retryEvents') : eventsRead ? t('continueEvents') : t('readEvents')
+  const toolStateLabels = isEn ? TOOL_STATES_EN : TOOL_STATES
 
-  return <section aria-labelledby={embedded ? undefined : 'detail-title'} aria-label={embedded ? '运行详情' : undefined} className="page-stack">
+  return <section aria-labelledby={embedded ? undefined : 'detail-title'} aria-label={embedded ? t('title') : undefined} className="page-stack">
     <div className="page-heading">
       {!embedded && (
-        <div><Typography.Text type="secondary"><Link to="/runs">运行记录</Link> / 详情</Typography.Text>
-          <Typography.Title id="detail-title" level={2}>运行详情</Typography.Title></div>
+        <div><Typography.Text type="secondary"><Link to="/runs">{t('breadcrumbRuns')}</Link> / {t('breadcrumbDetail')}</Typography.Text>
+          <Typography.Title id="detail-title" level={2}>{t('title')}</Typography.Title></div>
       )}
-      <Space><Button onClick={reloadDetails} aria-label="刷新运行" disabled={cancelling || (!run && !displayError)}>刷新</Button>
+      <Space><Button onClick={reloadDetails} aria-label={t('refreshRun')} disabled={cancelling || (!run && !displayError)}>{t('refresh')}</Button>
         {run && run.runId === runId && !isTerminal(run.status) && allows('tianji.button.runDetail.cancel') &&
           <Button danger onClick={cancel} loading={cancelling} disabled={run.cancelRequested && !cancelPending}>
-            {cancelPending && cancelMessage ? '重试取消请求' : '取消运行'}
+            {cancelPending && cancelMessage ? t('retryCancel') : t('cancelRun')}
           </Button>}</Space>
     </div>
     {displayError && <Alert type="error" showIcon message={displayError} />}
     {notice && <Alert type="warning" showIcon message={notice} />}
     {cancelMessage && <Alert type="info" showIcon message={cancelMessage} />}
-    {!run && !displayError && <Spin description="正在读取运行" />}
+    {!run && !displayError && <Spin description={t('loadingRun')} />}
     {run && run.runId === runId && <>
       <Card variant="borderless" className="surface-card">
         <Descriptions column={{xs: 1, sm: 2, lg: 3}} items={[
-          {key: 'status', label: '状态', children: <StatusTag status={run.status} />},
-          {key: 'definition', label: 'Agent 定义', children: run.definitionKey},
-          {key: 'version', label: '定义版本', children: run.definitionVersion},
-          {key: 'id', label: '运行 ID', children: <Typography.Text copyable>{run.runId}</Typography.Text>},
-          {key: 'created', label: '创建时间', children: new Date(run.createdAt).toLocaleString()},
-          {key: 'attempt', label: '执行次数', children: run.attempt},
+          {key: 'status', label: t('descStatus'), children: <StatusTag status={run.status} />},
+          {key: 'definition', label: t('descDefinition'), children: run.definitionKey},
+          {key: 'version', label: t('descVersion'), children: run.definitionVersion},
+          {key: 'id', label: t('descRunId'), children: <Typography.Text copyable>{run.runId}</Typography.Text>},
+          {key: 'created', label: t('descCreatedAt'), children: new Date(run.createdAt).toLocaleString()},
+          {key: 'attempt', label: t('descAttempt'), children: run.attempt},
         ]} />
-        {run.waitReason && <Alert type="warning" showIcon message={`等待或核对原因：${run.waitReason}`} />}
-        {run.cancelRequested && !isTerminal(run.status) && <Alert type="info" showIcon message="取消请求已记录，正在等待执行停止。" />}
+        {run.waitReason && <Alert type="warning" showIcon message={t('waitReasonAlert', {reason: run.waitReason})} />}
+        {run.cancelRequested && !isTerminal(run.status) && <Alert type="info" showIcon message={t('cancelAccepted')} />}
       </Card>
       {allows('tianji.page.runDetail') && <RecoveryEvidenceCard key={reload} runId={runId} tenant={tenant} />}
       <div className="detail-grid">
-        <Card title="执行输出" variant="borderless" className="surface-card">
-          {result?.sideEffectOutcome === 'UNKNOWN' && <Alert type="warning" showIcon message="外部操作结果待核对，请勿直接重复执行。" className="form-alert" />}
-          {result?.errorCode && <Alert type="error" showIcon message={`运行错误：${result.errorCode}`} className="form-alert" />}
+        <Card title={t('outputCardTitle')} variant="borderless" className="surface-card">
+          {result?.sideEffectOutcome === 'UNKNOWN' && <Alert type="warning" showIcon message={t('unknownSideEffect')} className="form-alert" />}
+          {result?.errorCode && <Alert type="error" showIcon message={t('runErrorAlert', {code: result.errorCode})} className="form-alert" />}
           {result ? <>
             <pre className="output-text">{formatOutput(result.output)}</pre>
             {isTerminal(run.status) && isTerminal(result.status) && result.runId === run.runId &&
-              <Descriptions title="用量与费用" column={{xs: 1, sm: 2}} items={[
-                {key: 'usage-kind', label: '用量口径', children: result.usage?.kind === 'ACTUAL' ? '已报告实测'
-                  : result.usage?.kind === 'ESTIMATED' ? '已报告估算' : '用量未知'},
-                {key: 'input-tokens', label: '输入 Token', children: result.usage?.inputTokens ?? '未知'},
-                {key: 'output-tokens', label: '输出 Token', children: result.usage?.outputTokens ?? '未知'},
-                {key: 'total-tokens', label: '总 Token', children: result.usage?.totalTokens ?? '未知'},
-                {key: 'cost', label: '费用', children: result.usage?.costReported ? '暂无可核验金额' : '费用未知'},
+              <Descriptions title={t('usageTitle')} column={{xs: 1, sm: 2}} items={[
+                {key: 'usage-kind', label: t('usageKind'), children: result.usage?.kind === 'ACTUAL' ? t('usageActual')
+                  : result.usage?.kind === 'ESTIMATED' ? t('usageEstimated') : t('usageUnknown')},
+                {key: 'input-tokens', label: t('inputTokens'), children: result.usage?.inputTokens ?? t('unknownValue')},
+                {key: 'output-tokens', label: t('outputTokens'), children: result.usage?.outputTokens ?? t('unknownValue')},
+                {key: 'total-tokens', label: t('totalTokens'), children: result.usage?.totalTokens ?? t('unknownValue')},
+                {key: 'cost', label: t('costLabel'), children: result.usage?.costReported ? t('costUnverifiable') : t('costUnknown')},
               ]} />}
           </> : partials.size ? [...partials].map(([author, text]) => <div key={author} className="partial-output">
               <Typography.Text strong>{author}</Typography.Text><pre className="output-text">{text}</pre></div>)
-              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无输出" />}
+              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noOutput')} />}
         </Card>
-        <Card title="事件记录" extra={<Button onClick={() => void readEvents()} aria-label={eventAction} loading={readingEvents} disabled={!active || readingEvents}>
+        <Card title={t('eventsCardTitle')} extra={<Button onClick={() => void readEvents()} aria-label={eventAction} loading={readingEvents} disabled={!active || readingEvents}>
           {eventAction}
         </Button>} variant="borderless" className="surface-card">
           {eventNotice && <Alert type="warning" showIcon title={eventNotice} />}
-          {events.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={eventsRead ? '暂无事件' : '点击读取事件记录'} />
+          {events.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={eventsRead ? t('noEvents') : t('clickToReadEvents')} />
             : <ol className="event-list">{events.map(event => <li key={event.sequence}>
-              <div><Typography.Text strong>#{event.sequence} {event.tool === undefined ? event.type : '工具事件'}</Typography.Text>
+              <div><Typography.Text strong>#{event.sequence} {event.tool === undefined ? event.type : t('toolEventTitle')}</Typography.Text>
                 {event.author && <Typography.Text type="secondary"> · {event.author}</Typography.Text>}</div>
               {event.tool === undefined ? <>
                 <Typography.Text type="secondary">{new Date(event.occurredAt).toLocaleTimeString()}</Typography.Text>
@@ -279,18 +455,18 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
               </> : <>
                 {isProcessCorrelationUtc(event.occurredAt)
                   ? <Typography.Text type="secondary"><time dateTime={event.occurredAt}>{event.occurredAt} UTC</time></Typography.Text>
-                  : <Typography.Text type="secondary">工具事件时间未验证</Typography.Text>}
-                {event.tool === null ? <div>工具事件详情未验证</div> : <div>
+                  : <Typography.Text type="secondary">{t('toolTimeUnverified')}</Typography.Text>}
+                {event.tool === null ? <div>{t('toolDetailUnverified')}</div> : <div>
                   <Typography.Text code>{event.tool.toolKey}</Typography.Text>
-                  <Typography.Text> 版本 {event.tool.version} </Typography.Text>
-                  <Tag>{TOOL_STATES[event.tool.state]}</Tag>
+                  <Typography.Text>{t('versionLabel', {version: event.tool.version})}</Typography.Text>
+                  <Tag>{toolStateLabels[event.tool.state]}</Tag>
                   {event.tool.accounting !== null && <Typography.Text type="secondary">
-                    {event.tool.accounting === 'SETTLED' ? '记账已结算' : '记账待确认'}
+                    {event.tool.accounting === 'SETTLED' ? t('accountingSettled') : t('accountingPending')}
                   </Typography.Text>}
                 </div>}
               </>}
             </li>)}</ol>}
-          {events.length >= 200 && <Typography.Text type="secondary">仅展示最近 200 条事件。</Typography.Text>}
+          {events.length >= 200 && <Typography.Text type="secondary">{t('recentEventsCap')}</Typography.Text>}
         </Card>
       </div>
     </>}
@@ -337,10 +513,13 @@ function toolEvidence(event: AgentEvent): VisibleToolEvent | null {
   return {toolKey: toolRef.key, version: toolRef.version, state, accounting}
 }
 
-const recoveryLifecycleLabels: Record<RecoveryDisposition['lifecycle'], string> = {
+const recoveryLifecycleLabelsZh: Record<RecoveryDisposition['lifecycle'], string> = {
   QUEUED: '排队中', ACTIVE: '执行中', STALLED: '需要核对', TERMINAL: '已记录终态', UNVERIFIED: '未核验',
 }
-const recoveryReasonLabels: Record<RecoveryDisposition['reason'], string> = {
+const recoveryLifecycleLabelsEn: Record<RecoveryDisposition['lifecycle'], string> = {
+  QUEUED: 'Queued', ACTIVE: 'Active', STALLED: 'Review Required', TERMINAL: 'Terminal Recorded', UNVERIFIED: 'Unverified',
+}
+const recoveryReasonLabelsZh: Record<RecoveryDisposition['reason'], string> = {
   QUEUE_DISCOVERY: '等待调度发现', CURRENT_LEASE: '当前租约有效', CANCEL_REQUESTED: '已记录取消请求',
   DEADLINE_DUE: '运行截止时间已到', LEASE_MISSING: '未找到当前租约', LEASE_EXPIRED: '运行租约已过期',
   AUTHORIZATION_DENIED: '运行授权被拒绝', AUTHORIZATION_UNAVAILABLE: '运行授权不可用',
@@ -348,22 +527,43 @@ const recoveryReasonLabels: Record<RecoveryDisposition['reason'], string> = {
   LEGACY_WAIT_UNVERIFIED: '既有等待状态未核验', TERMINAL_RECORDED: '已记录终态',
   SOURCE_UNAVAILABLE: '恢复证据源不可用',
 }
-const recoveryEffectLabels: Record<RecoveryDisposition['agentEffect'], string> = {
+const recoveryReasonLabelsEn: Record<RecoveryDisposition['reason'], string> = {
+  QUEUE_DISCOVERY: 'Awaiting queue discovery', CURRENT_LEASE: 'Current lease valid', CANCEL_REQUESTED: 'Cancellation requested',
+  DEADLINE_DUE: 'Run deadline reached', LEASE_MISSING: 'No active lease found', LEASE_EXPIRED: 'Run lease expired',
+  AUTHORIZATION_DENIED: 'Run authorization denied', AUTHORIZATION_UNAVAILABLE: 'Run authorization unavailable',
+  FENCE_UNVERIFIED: 'Execution fence unverified', SUSPENSION_UNVERIFIED: 'Suspension reason unverified',
+  LEGACY_WAIT_UNVERIFIED: 'Legacy wait state unverified', TERMINAL_RECORDED: 'Terminal state recorded',
+  SOURCE_UNAVAILABLE: 'Recovery evidence source unavailable',
+}
+const recoveryEffectLabelsZh: Record<RecoveryDisposition['agentEffect'], string> = {
   RECORDED_NONE: '运行账本记录为无', RECORDED_CONFIRMED: '运行账本记录为已确认',
   UNKNOWN: '结果未知，需核对', UNVERIFIED: '未核验',
 }
-const recoveryCoverageLabels: Record<RecoveryDisposition['toolEvidence']['coverage'], string> = {
+const recoveryEffectLabelsEn: Record<RecoveryDisposition['agentEffect'], string> = {
+  RECORDED_NONE: 'Ledger recorded none', RECORDED_CONFIRMED: 'Ledger recorded confirmed',
+  UNKNOWN: 'Outcome unknown, review required', UNVERIFIED: 'Unverified',
+}
+const recoveryCoverageLabelsZh: Record<RecoveryDisposition['toolEvidence']['coverage'], string> = {
   COMPLETE: '本地工具证据已读完', TRUNCATED: '本地工具证据已截断', UNAVAILABLE: '本地工具证据不可用',
 }
-const evidenceFlag = (value: boolean | null) => value === null ? '未能确认' : value ? '已观察到' : '未观察到'
+const recoveryCoverageLabelsEn: Record<RecoveryDisposition['toolEvidence']['coverage'], string> = {
+  COMPLETE: 'Local tool evidence complete', TRUNCATED: 'Local tool evidence truncated', UNAVAILABLE: 'Local tool evidence unavailable',
+}
 
 function RecoveryEvidenceCard({runId, tenant}: {runId: string; tenant: string}) {
+  const {isEn, t} = useTianjiPageI18n('runDetail', I18N)
   const pending = useRef<AbortController | null>(null)
   const [loading, setLoading] = useState(false)
   const [evidence, setEvidence] = useState<RecoveryDisposition>()
   const [error, setError] = useState<string>()
 
   useEffect(() => () => pending.current?.abort(), [])
+
+  const recoveryLifecycleLabels = useMemo(() => (isEn ? recoveryLifecycleLabelsEn : recoveryLifecycleLabelsZh), [isEn])
+  const recoveryReasonLabels = useMemo(() => (isEn ? recoveryReasonLabelsEn : recoveryReasonLabelsZh), [isEn])
+  const recoveryEffectLabels = useMemo(() => (isEn ? recoveryEffectLabelsEn : recoveryEffectLabelsZh), [isEn])
+  const recoveryCoverageLabels = useMemo(() => (isEn ? recoveryCoverageLabelsEn : recoveryCoverageLabelsZh), [isEn])
+  const evidenceFlag = (value: boolean | null) => value === null ? t('flagUnconfirmed') : value ? t('flagObserved') : t('flagNotObserved')
 
   const load = async () => {
     if (pending.current) return
@@ -378,30 +578,30 @@ function RecoveryEvidenceCard({runId, tenant}: {runId: string; tenant: string}) 
     } catch (failure) {
       if (request.signal.aborted || isAbort(failure)) return
       setError(failure instanceof ApiError && failure.status === 404
-        ? '当前无法读取该运行的恢复证据。' : '暂时无法读取恢复证据。')
+        ? t('recoveryNotFound') : t('recoveryFailed'))
     } finally {
       if (pending.current === request) pending.current = null
       if (!request.signal.aborted) setLoading(false)
     }
   }
 
-  return <Card title="恢复证据" variant="borderless" className="surface-card">
-    <Button onClick={() => void load()} loading={loading} disabled={loading}>读取恢复证据</Button>
+  return <Card title={t('recoveryTitle')} variant="borderless" className="surface-card">
+    <Button onClick={() => void load()} loading={loading} disabled={loading}>{t('recoveryBtn')}</Button>
     {error && <Alert type="warning" showIcon message={error} />}
     {evidence && <>
-      <Typography.Paragraph type="secondary">来源：Agent 运行账本与本地工具证据</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{t('recoverySource')}</Typography.Paragraph>
       {evidence.evidenceConflict && <Alert type="warning" showIcon
-        message="运行账本与工具证据不一致，需要人工核对。" />}
+        message={t('recoveryConflict')} />}
       <Descriptions column={{xs: 1, sm: 2, lg: 3}} items={[
-        {key: 'time', label: '观察时间', children: <time dateTime={evidence.observedAt}>{evidence.observedAt} UTC</time>},
-        {key: 'lifecycle', label: '运行状态', children: recoveryLifecycleLabels[evidence.lifecycle]},
-        {key: 'reason', label: '记录原因', children: recoveryReasonLabels[evidence.reason]},
-        {key: 'effect', label: '副作用记录', children: recoveryEffectLabels[evidence.agentEffect]},
-        {key: 'coverage', label: '工具证据覆盖', children: recoveryCoverageLabels[evidence.toolEvidence.coverage]},
-        {key: 'dispatching', label: '工具派发中', children: evidenceFlag(evidence.toolEvidence.hasDispatching)},
-        {key: 'unknown', label: '工具结果未知', children: evidenceFlag(evidence.toolEvidence.hasUnknownResult)},
-        {key: 'unresolved', label: '写入结果待核对', children: evidenceFlag(evidence.toolEvidence.hasUnresolvedWrite)},
-        {key: 'receipt', label: '本地工具回执', children: evidenceFlag(evidence.toolEvidence.hasLocalReceipt)},
+        {key: 'time', label: t('recObservedAt'), children: <time dateTime={evidence.observedAt}>{evidence.observedAt} UTC</time>},
+        {key: 'lifecycle', label: t('recLifecycle'), children: recoveryLifecycleLabels[evidence.lifecycle]},
+        {key: 'reason', label: t('recReason'), children: recoveryReasonLabels[evidence.reason]},
+        {key: 'effect', label: t('recEffect'), children: recoveryEffectLabels[evidence.agentEffect]},
+        {key: 'coverage', label: t('recCoverage'), children: recoveryCoverageLabels[evidence.toolEvidence.coverage]},
+        {key: 'dispatching', label: t('recDispatching'), children: evidenceFlag(evidence.toolEvidence.hasDispatching)},
+        {key: 'unknown', label: t('recUnknown'), children: evidenceFlag(evidence.toolEvidence.hasUnknownResult)},
+        {key: 'unresolved', label: t('recUnresolved'), children: evidenceFlag(evidence.toolEvidence.hasUnresolvedWrite)},
+        {key: 'receipt', label: t('recLocalReceipt'), children: evidenceFlag(evidence.toolEvidence.hasLocalReceipt)},
       ]} />
     </>}
   </Card>

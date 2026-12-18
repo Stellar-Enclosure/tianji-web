@@ -35,6 +35,242 @@ import {
 import {useSyncNotify, useTianjiNotify} from '../components/GlobalNotify'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {useAuth} from '../auth/AuthContext'
+import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
+
+const I18N = {
+  'zh-CN': {
+    title: '流程设计',
+    subtitle: '查看和恢复当前身份创建的流程草稿。',
+    denied: '当前身份不能访问草稿工作区。',
+    backToWorkspace: '返回工作区',
+    newDraftHeading: '新建草稿',
+    groupRequired: '所属分组（必选）',
+    groupLabel: '所属分组',
+    newGroup: '新建分组',
+    typeRequired: '流程类型（必选）',
+    typeLabel: '流程类型',
+    newType: '新建类型',
+    selectTypePlaceholder: '请选择流程类型',
+    noTypesPlaceholder: '该分组下暂无类型，请点击右上方新建类型',
+    definitionKeyLabel: '流程定义标识',
+    draftTitleLabel: '草稿标题',
+    copyFromReleaseLabel: '复制自发布版本（可选）',
+    createBlankBtn: '创建空稿',
+    copyToDraftBtn: '复制为草稿',
+    draftListAria: '流程草稿列表',
+    filterDefinitionLabel: '流程定义',
+    filterDefinitionPlaceholder: '流程定义标识',
+    filterStateLabel: '状态',
+    filterBtnAria: '筛选',
+    filterBtn: '查询',
+    resetBtn: '重置',
+    newDraftBtn: '新建草稿',
+    refreshBtn: '刷新',
+    techStartBtn: '技术启动',
+    currentCategory: '当前分类：{label}',
+    listLoadError: '暂时无法读取草稿列表。',
+    loadingText: '加载中…',
+    emptyDrafts: '还没有草稿',
+    colTitle: '草稿名称',
+    colDefinitionKey: '定义标识',
+    colGroup: '所属分组',
+    colType: '流程类型',
+    colState: '状态',
+    colRevision: '修订',
+    colCreatedAt: '创建时间（UTC）',
+    colReleaseVersion: '发布版本',
+    colActions: '操作',
+    actionDesign: '设计',
+    actionEditInfo: '编辑信息',
+    actionEditInfoAria: '编辑 {key} 基本信息',
+    errInvalidTitle: '请输入有效的流程名称（1–128 字符，不含控制字符）。',
+    errSelectClassification: '请选择所属分组和流程类型。',
+    notifyBasicInfoSavedTitle: '流程基本信息已保存',
+    notifyBasicInfoSavedDesc: '已更新“{title}”的基本信息。',
+    errBasicInfoConflict: '草稿修订已变化，请刷新列表后重新编辑。',
+    errBasicInfoFailed: '保存流程基本信息失败，请稍后重试。',
+    errStorageNotify: '无法安全保存本次创建请求，请检查浏览器会话存储设置。',
+    notifyFilterInvalid: '筛选条件无效',
+    errFilterInvalid: '请输入有效的流程定义标识。',
+    notifyCreateFailed: '无法创建流程草稿',
+    notifyCopyFromTitle: '已选择发布版作为草稿来源',
+    notifyCopyFromDesc: '{key} · {version}。提交后服务器会从此精确发布版创建草稿。',
+    recoveryDispatchingTitle: '正在创建草稿',
+    recoveryCheckingTitle: '正在查证创建结果',
+    recoveryUnknownTitle: '创建结果尚未确认',
+    recoveryUnknownDesc: '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。',
+    recoveryCheckingDesc: '正在使用原命令键核对服务器记录。',
+    btnVerifyCreate: '查证创建结果',
+    btnDiscardAbsent: '放弃未落库记录',
+    notifyStartFormErrorTitle: '技术启动校验未通过',
+    notifyStartSuccessTitle: '流程实例已启动',
+    notifyStartSuccessMeta: '{version} · 生效修订 {rev}',
+    openStartedInstance: '打开已启动实例',
+    startCheckingTitle: '正在查证原 START 回执',
+    startSendingTitle: '正在提交 START',
+    startUnknownTitle: '启动结果尚未确认',
+    startPendingTitle: '原 START 已保留待核对',
+    startPendingInMemoryDesc: '原始请求仍在本页内存。请重放同一请求或查证 APPLIED 回执。',
+    startPendingReloadedDesc: '刷新后不再保留业务正文，只能查证原命令的 APPLIED 回执。',
+    btnVerifyStart: '查证原 START 回执',
+    btnReplayStart: '重放原 START 请求',
+    errStartReceiptMissing: '服务尚未提供原 START 的 APPLIED 回执。请稍后查证，或在本页重放原请求。',
+    errStartDigestMismatch: '原 START 请求摘要与内存请求不一致。仅可查证回执。',
+    errStartNotActivated: '此流程定义当前没有生效版本。完成发布和生效后，可提交新的启动请求。',
+    errStartActivationConflict: '启动期间生效版本发生变化。请重新确认当前生效版本后，再提交新的启动请求。',
+    errStartRejected: 'START 请求未被接受。请检查字段后重新提交。',
+    errStartUnknown: 'START 结果尚未确认。请使用原命令查证，或重放仍保存在本页的原请求。',
+    errStartTypedJson: '启动变量或节点覆盖必须是符合限制的类型化 JSON。',
+    errStartInvalidJson: '启动变量或节点覆盖 JSON 格式无效。',
+    errStartCheckFields: '请检查启动定义、业务标识及关联标识。',
+    errRecoveryMismatch: '上次创建结果与原请求不一致，请联系流程管理员核查。',
+    errRecoveryVerifyFailed: '暂时无法核对创建结果，请稍后重试。',
+    errSessionChanged: '登录状态已变化，请重新打开草稿工作区后重试。',
+    errCreateInvalidFields: '请填写有效的流程定义标识、草稿标题和精确发布版本。',
+    errCreateInvalidClass: '请选择有效的所属分组和流程类型。',
+    errCreateBindFailed: '绑定流程分组与类型失败，请确认所选分组和类型处于启用状态后重试。',
+    errCreateStorage: '无法安全保存本次创建请求，草稿尚未提交。',
+    errCreateMismatch: '创建结果与原请求不一致，请使用原命令键查证。',
+    errCreateForbidden: '当前无权创建草稿，或服务端尚未开启流程草稿写准入。',
+    errCreateRejected: '无法创建此草稿。请检查流程标识、标题和发布版本权限后重试。',
+    startModalClose: '关闭',
+    startModalSubmit: '立即启动',
+    startModalHint: '输入已激活流程的定义标识、业务标识、关联标识与类型化 JSON 变量，服务器将按当前已生效发布版启动流程实例。',
+    startModalPreparing: '正在计算请求摘要并安全保存原命令指针…',
+    startDefKeyLabel: '启动定义标识',
+    startDefKeyPlaceholder: '例如：expense_approval',
+    startBizKeyLabel: '业务标识',
+    startBizKeyPlaceholder: '例如：biz-order-1001',
+    startCorrIdLabel: '关联标识',
+    startCorrIdPlaceholder: '例如：corr-order-1001',
+    startVarsLabel: '启动变量 JSON',
+    startOverridesLabel: 'Agent 节点覆盖 JSON（可选）',
+    basicInfoTitle: '编辑流程基本信息',
+    basicInfoOk: '保存基本信息',
+    basicInfoCancel: '取消',
+    basicInfoKeyFixed: '流程定义标识（创建后固定）',
+    basicInfoNameLabel: '流程名称',
+    basicInfoSealedHint: '当前草稿已封存，仅可调整所属分组与流程类型。',
+    basicInfoEditGroupAria: '编辑所属分组',
+    basicInfoEditTypeAria: '编辑流程类型',
+  },
+  'en-US': {
+    title: 'Process Design',
+    subtitle: '',
+    denied: 'Current identity cannot access the process draft workspace.',
+    backToWorkspace: 'Back to Workspace',
+    newDraftHeading: 'New Draft',
+    groupRequired: 'Group (Required)',
+    groupLabel: 'Group',
+    newGroup: 'New Group',
+    typeRequired: 'Process Type (Required)',
+    typeLabel: 'Process Type',
+    newType: 'New Type',
+    selectTypePlaceholder: 'Select a process type',
+    noTypesPlaceholder: 'No types in this group yet; click New Type above',
+    definitionKeyLabel: 'Process Definition Key',
+    draftTitleLabel: 'Draft Title',
+    copyFromReleaseLabel: 'Copy from Release Version (Optional)',
+    createBlankBtn: 'Create Blank Draft',
+    copyToDraftBtn: 'Copy as Draft',
+    draftListAria: 'Process draft list',
+    filterDefinitionLabel: 'Process Definition',
+    filterDefinitionPlaceholder: 'Definition key',
+    filterStateLabel: 'State',
+    filterBtnAria: 'Filter',
+    filterBtn: 'Search',
+    resetBtn: 'Reset',
+    newDraftBtn: 'New Draft',
+    refreshBtn: 'Refresh',
+    techStartBtn: 'Technical Start',
+    currentCategory: 'Category: {label}',
+    listLoadError: 'Temporarily unable to load draft list.',
+    loadingText: 'Loading…',
+    emptyDrafts: 'No drafts yet',
+    colTitle: 'Draft Name',
+    colDefinitionKey: 'Definition Key',
+    colGroup: 'Group',
+    colType: 'Type',
+    colState: 'State',
+    colRevision: 'Rev',
+    colCreatedAt: 'Created At (UTC)',
+    colReleaseVersion: 'Release Version',
+    colActions: 'Actions',
+    actionDesign: 'Design',
+    actionEditInfo: 'Edit Info',
+    actionEditInfoAria: 'Edit basic info for {key}',
+    errInvalidTitle: 'Please enter a valid process name (1–128 characters, no control characters).',
+    errSelectClassification: 'Please select a group and process type.',
+    notifyBasicInfoSavedTitle: 'Process Info Saved',
+    notifyBasicInfoSavedDesc: 'Updated basic info for "{title}".',
+    errBasicInfoConflict: 'Draft revision changed. Refresh the list and edit again.',
+    errBasicInfoFailed: 'Failed to save process info. Please retry later.',
+    errStorageNotify: 'Unable to safely persist creation request. Check browser session storage settings.',
+    notifyFilterInvalid: 'Invalid Filter',
+    errFilterInvalid: 'Please enter a valid process definition key.',
+    notifyCreateFailed: 'Unable to Create Process Draft',
+    notifyCopyFromTitle: 'Release Selected as Draft Source',
+    notifyCopyFromDesc: '{key} · {version}. Submitting will create a draft from this exact release.',
+    recoveryDispatchingTitle: 'Creating Draft',
+    recoveryCheckingTitle: 'Verifying Draft Creation',
+    recoveryUnknownTitle: 'Creation Outcome Unconfirmed',
+    recoveryUnknownDesc: 'Creation outcome is still unknown. Verify with the original command; no duplicate creation will be submitted.',
+    recoveryCheckingDesc: 'Verifying server records with the original command key.',
+    btnVerifyCreate: 'Verify Creation',
+    btnDiscardAbsent: 'Discard Unpersisted Record',
+    notifyStartFormErrorTitle: 'Technical Start Validation Failed',
+    notifyStartSuccessTitle: 'Process Instance Started',
+    notifyStartSuccessMeta: '{version} · Activation Rev {rev}',
+    openStartedInstance: 'Open Started Instance',
+    startCheckingTitle: 'Verifying Original START Receipt',
+    startSendingTitle: 'Submitting START',
+    startUnknownTitle: 'Start Outcome Unconfirmed',
+    startPendingTitle: 'Original START Preserved for Verification',
+    startPendingInMemoryDesc: 'Original request is still in memory. Replay the same request or verify the APPLIED receipt.',
+    startPendingReloadedDesc: 'Request payload is not kept after reload; you can only verify the original APPLIED receipt.',
+    btnVerifyStart: 'Verify START Receipt',
+    btnReplayStart: 'Replay START Request',
+    errStartReceiptMissing: 'Server has not returned an APPLIED receipt for the original START yet. Verify later or replay on this page.',
+    errStartDigestMismatch: 'Original START request digest mismatches in-memory request. Receipt verification only.',
+    errStartNotActivated: 'This process definition has no active release. Publish and activate a release before starting.',
+    errStartActivationConflict: 'Active release changed during start. Confirm the active release and submit a new start request.',
+    errStartRejected: 'START request was rejected. Check fields and resubmit.',
+    errStartUnknown: 'START outcome is unconfirmed. Verify with the original command or replay the preserved request.',
+    errStartTypedJson: 'Start variables or node overrides must be valid typed JSON within limits.',
+    errStartInvalidJson: 'Invalid JSON syntax in start variables or node overrides.',
+    errStartCheckFields: 'Please check definition key, business key, and correlation ID.',
+    errRecoveryMismatch: 'Previous creation result does not match the original request. Contact a process administrator.',
+    errRecoveryVerifyFailed: 'Temporarily unable to verify creation result. Please retry later.',
+    errSessionChanged: 'Session state changed. Reopen the draft workspace and retry.',
+    errCreateInvalidFields: 'Please enter a valid process definition key, draft title, and exact release version.',
+    errCreateInvalidClass: 'Please select a valid group and process type.',
+    errCreateBindFailed: 'Failed to bind group and process type. Ensure both are enabled and retry.',
+    errCreateStorage: 'Unable to safely persist creation request; draft was not submitted.',
+    errCreateMismatch: 'Creation result does not match the original request. Verify using the original command key.',
+    errCreateForbidden: 'Not authorized to create drafts, or draft writes are not enabled on the server.',
+    errCreateRejected: 'Unable to create this draft. Check definition key, title, and release permissions.',
+    startModalClose: 'Close',
+    startModalSubmit: 'Start Now',
+    startModalHint: 'Enter an activated process definition key, business key, correlation ID, and typed JSON variables to start an instance from the active release.',
+    startModalPreparing: 'Computing request digest and safely saving command pointer…',
+    startDefKeyLabel: 'Definition Key',
+    startDefKeyPlaceholder: 'e.g. expense_approval',
+    startBizKeyLabel: 'Business Key',
+    startBizKeyPlaceholder: 'e.g. biz-order-1001',
+    startCorrIdLabel: 'Correlation ID',
+    startCorrIdPlaceholder: 'e.g. corr-order-1001',
+    startVarsLabel: 'Start Variables JSON',
+    startOverridesLabel: 'Agent Node Overrides JSON (Optional)',
+    basicInfoTitle: 'Edit Process Basic Info',
+    basicInfoOk: 'Save Info',
+    basicInfoCancel: 'Cancel',
+    basicInfoKeyFixed: 'Process Definition Key (immutable)',
+    basicInfoNameLabel: 'Process Name',
+    basicInfoSealedHint: 'This draft is sealed; only group and process type can be changed.',
+    basicInfoEditGroupAria: 'Edit group',
+    basicInfoEditTypeAria: 'Edit process type',
+  },
+} as const satisfies BilingualDictionary
 
 const PAGE = 'tianji.page.processDefinitions'
 const CREATE = 'tianji.button.processDefinitions.create'
@@ -180,6 +416,9 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const {locale, t} = useTianjiPageI18n('processDefinitions', I18N)
+  const tRef = useRef(t)
+  useLayoutEffect(() => { tRef.current = t }, [t])
   const isNew = location.pathname === '/process-definitions/new'
   const isWorkspace = location.pathname === '/process-definitions' || isNew
   const copyFrom = canCopy && isNew && isRecord(location.state)
@@ -284,7 +523,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     }
   }, [reloadTaxonomy])
 
-  const availableGroups = useMemo(() => buildFallbackGroups(taxonomyTree), [taxonomyTree])
+  const availableGroups = useMemo(() => buildFallbackGroups(taxonomyTree, locale), [locale, taxonomyTree])
   const effectiveNewGroupCode = useMemo(() => {
     if (!userTouchedClassification) {
       const existing = definitionInput && taxonomyTree?.definitions.find(item => item.definitionKey === definitionInput)
@@ -390,7 +629,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     } catch {
       if (!isStartScopeCurrent() || request.signal.aborted) return
       setStartState('unknown')
-      setStartError('服务尚未提供原 START 的 APPLIED 回执。请稍后查证，或在本页重放原请求。')
+      setStartError(tRef.current('errStartReceiptMissing'))
     } finally {
       if (startController.current === request) startController.current = null
     }
@@ -440,7 +679,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       if (!isStartScopeCurrent() || request.signal.aborted) return
       if (digest !== intent.requestSha256) {
         setStartState('unknown')
-        setStartError('原 START 请求摘要与内存请求不一致。仅可查证回执。')
+        setStartError(tRef.current('errStartDigestMismatch'))
         return
       }
       const result = await processAutomationApi.start(tenant, body, request.signal)
@@ -459,14 +698,14 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         setPendingStartBody(undefined)
         setStartState(undefined)
         setStartFormError(failure.code === 'TIANJI_PROCESS_NOT_ACTIVATED'
-          ? '此流程定义当前没有生效版本。完成发布和生效后，可提交新的启动请求。'
+          ? tRef.current('errStartNotActivated')
           : failure.code === 'TIANJI_PROCESS_ACTIVATION_CONFLICT'
-            ? '启动期间生效版本发生变化。请重新确认当前生效版本后，再提交新的启动请求。'
-            : 'START 请求未被接受。请检查字段后重新提交。')
+            ? tRef.current('errStartActivationConflict')
+            : tRef.current('errStartRejected'))
       } else {
         setStartPointer(intent)
         setStartState('unknown')
-        setStartError('START 结果尚未确认。请使用原命令查证，或重放仍保存在本页的原请求。')
+        setStartError(tRef.current('errStartUnknown'))
       }
     } finally {
       if (startController.current === request) startController.current = null
@@ -516,9 +755,9 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       }
       if (failure instanceof DOMException && failure.name === 'SecurityError') setStorageError(true)
       setStartFormError(failure instanceof Error && failure.message === '流程类型化数据无效'
-        ? '启动变量或节点覆盖必须是符合限制的类型化 JSON。'
-        : failure instanceof SyntaxError ? '启动变量或节点覆盖 JSON 格式无效。'
-          : '请检查启动定义、业务标识及关联标识。')
+        ? t('errStartTypedJson')
+        : failure instanceof SyntaxError ? t('errStartInvalidJson')
+          : t('errStartCheckFields'))
       setStartState(undefined)
     } finally {
       startInFlight.current = false
@@ -556,7 +795,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       }
       if (!isExactRecovery(found, intent)) {
         setRecoveryConfirmedAbsent(false)
-        setRecoveryError('上次创建结果与原请求不一致，请联系流程管理员核查。')
+        setRecoveryError(tRef.current('errRecoveryMismatch'))
         setRecoveryState('unknown')
         return
       }
@@ -567,7 +806,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       if (!isCurrent() || request.signal.aborted) return
       setRecoveryConfirmedAbsent(false)
       setRecoveryState('unknown')
-      setRecoveryError('暂时无法核对创建结果，请稍后重试。')
+      setRecoveryError(tRef.current('errRecoveryVerifyFailed'))
     } finally {
       if (recoveryController.current === request) recoveryController.current = null
     }
@@ -655,7 +894,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
   const submitCreate = async (copy: boolean) => {
     if (!isCurrent()) {
-      setFormError('登录状态已变化，请重新打开草稿工作区后重试。')
+      setFormError(t('errSessionChanged'))
       return
     }
     if (createController.current || !canCreate || copy && !canCopy || recovery || recoveryState !== undefined
@@ -667,11 +906,11 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     const invalidTitle = !isTitle(capturedTitle)
     const invalidRelease = copy && !isProcessReleaseVersion(sourceVersion)
     if (invalidDefinition || invalidTitle || invalidRelease) {
-      setFormError('请填写有效的流程定义标识、草稿标题和精确发布版本。')
+      setFormError(t('errCreateInvalidFields'))
       return
     }
     if (!effectiveNewGroupCode || !effectiveNewTypeCode) {
-      setFormError('请选择有效的所属分组和流程类型。')
+      setFormError(t('errCreateInvalidClass'))
       return
     }
     setFormError(undefined)
@@ -686,7 +925,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         if (!isCurrent()) return
       } catch {
         if (!isCurrent()) return
-        setFormError('绑定流程分组与类型失败，请确认所选分组和类型处于启用状态后重试。')
+        setFormError(t('errCreateBindFailed'))
         return
       }
     }
@@ -698,7 +937,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       sessionStorage.setItem(RECOVERY_KEY, JSON.stringify(intent))
     } catch {
       setStorageError(true)
-      setFormError('无法安全保存本次创建请求，草稿尚未提交。')
+      setFormError(t('errCreateStorage'))
       return
     }
     setRecovery(intent)
@@ -712,7 +951,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       if (!isCurrent() || request.signal.aborted) return
       if (!isExactRecovery(result, intent)) {
         setRecoveryState('unknown')
-        setRecoveryError('创建结果与原请求不一致，请使用原命令键查证。')
+        setRecoveryError(t('errCreateMismatch'))
         void verifyRecovery(intent)
         return
       }
@@ -726,8 +965,8 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         setRecoveryState(undefined)
         setRecoveryConfirmedAbsent(false)
         setFormError(failure.status === 403
-          ? '当前无权创建草稿，或服务端尚未开启流程草稿写准入。'
-          : '无法创建此草稿。请检查流程标识、标题和发布版本权限后重试。')
+          ? t('errCreateForbidden')
+          : t('errCreateRejected'))
       } else {
         void verifyRecovery(intent)
       }
@@ -738,7 +977,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
   const applyFilters = () => {
     if (filterDefinition && !DEFINITION_KEY.test(filterDefinition)) {
-      setFilterError('请输入有效的流程定义标识。')
+      setFilterError(t('errFilterInvalid'))
       return
     }
     setFilterError(undefined)
@@ -813,7 +1052,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
   const columns: WorkspaceTableColumn<DraftSummaryDTO>[] = useMemo(() => [
     {
-      title: '草稿名称',
+      title: t('colTitle'),
       dataIndex: 'title',
       key: 'title',
       fieldType: 'text',
@@ -823,9 +1062,9 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>{draft.title}</Link>
       ),
     },
-    {title: '定义标识', dataIndex: 'definitionKey', fieldType: 'text', code: true, width: 170},
+    {title: t('colDefinitionKey'), dataIndex: 'definitionKey', fieldType: 'text', code: true, width: 170},
     {
-      title: '所属分组',
+      title: t('colGroup'),
       key: 'groupName',
       fieldType: 'text',
       width: 130,
@@ -835,7 +1074,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       },
     },
     {
-      title: '流程类型',
+      title: t('colType'),
       key: 'typeName',
       fieldType: 'text',
       width: 140,
@@ -845,7 +1084,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       },
     },
     {
-      title: '状态',
+      title: t('colState'),
       dataIndex: 'state',
       key: 'state',
       fieldType: 'enum',
@@ -853,9 +1092,9 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       width: 120,
       render: (_, draft) => <Tag style={{margin: 0}}>{draft.state}</Tag>,
     },
-    {title: '修订', dataIndex: 'revision', fieldType: 'number', align: 'right', mono: true, width: 90},
+    {title: t('colRevision'), dataIndex: 'revision', fieldType: 'number', align: 'right', mono: true, width: 90},
     {
-      title: '创建时间（UTC）',
+      title: t('colCreatedAt'),
       dataIndex: 'createdAt',
       key: 'createdAt',
       fieldType: 'datetime',
@@ -863,7 +1102,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       render: (_, draft) => <time dateTime={draft.createdAt}>{draft.createdAt}</time>,
     },
     {
-      title: '发布版本',
+      title: t('colReleaseVersion'),
       dataIndex: 'publishedReleaseVersion',
       key: 'publishedReleaseVersion',
       fieldType: 'text',
@@ -872,7 +1111,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       render: (_, draft) => draft.publishedReleaseVersion ?? '—',
     },
     {
-      title: '操作',
+      title: t('colActions'),
       key: 'actions',
       isAction: true,
       width: 156,
@@ -881,14 +1120,14 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         const canEditMeta = canCreate || canSaveDraft
         return (
           <Space size="small">
-            <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>设计</Link>
+            <Link to={'/process-definitions/drafts/' + encodeURIComponent(draft.draftId)}>{t('actionDesign')}</Link>
             {canEditMeta && (
               <Button
                 type="link"
                 size="small"
                 style={{padding: 0}}
                 icon={<EditOutlined aria-hidden="true" />}
-                aria-label={`编辑 ${draft.definitionKey} 基本信息`}
+                aria-label={t('actionEditInfoAria', {key: draft.definitionKey})}
                 onClick={() => {
                   setEditTitle(draft.title)
                   setEditGroupCode(resolved.groupCode)
@@ -900,14 +1139,14 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                   })
                 }}
               >
-                编辑信息
+                {t('actionEditInfo')}
               </Button>
             )}
           </Space>
         )
       },
     },
-  ], [canCreate, canSaveDraft, taxonomyTree])
+  ], [canCreate, canSaveDraft, t, taxonomyTree])
 
   const openEditGroup = useMemo(
     () => availableGroups.find(item => item.groupCode === editGroupCode),
@@ -923,11 +1162,11 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     const classificationChanged = canCreate && (editGroupCode !== initialGroupCode || editTypeCode !== initialTypeCode)
 
     if (canEditTitle && !isTitle(trimmedTitle)) {
-      notify.warning('请输入有效的流程名称（1–128 字符，不含控制字符）。')
+      notify.warning(t('errInvalidTitle'))
       return
     }
     if (canCreate && (!editGroupCode || !editTypeCode)) {
-      notify.warning('请选择所属分组和流程类型。')
+      notify.warning(t('errSelectClassification'))
       return
     }
     if (!titleChanged && !classificationChanged) {
@@ -954,15 +1193,15 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         })
       }
       notify.success({
-        title: '流程基本信息已保存',
-        description: `已更新“${canEditTitle ? trimmedTitle : draft.title}”的基本信息。`,
+        title: t('notifyBasicInfoSavedTitle'),
+        description: t('notifyBasicInfoSavedDesc', {title: canEditTitle ? trimmedTitle : draft.title}),
       })
       setBasicInfoModal(null)
       refreshDrafts()
     } catch (failure) {
       notify.error(failure instanceof ApiError && failure.status === 409
-        ? '草稿修订已变化，请刷新列表后重新编辑。'
-        : '保存流程基本信息失败，请稍后重试。')
+        ? t('errBasicInfoConflict')
+        : t('errBasicInfoFailed'))
     } finally {
       setBasicInfoSaving(false)
     }
@@ -980,7 +1219,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   useSyncNotify(
     'workspace-storage-error',
     canView && storageError
-      ? {level: 'error', signature: 'storage', title: '无法安全保存本次创建请求，请检查浏览器会话存储设置。', duration: 0}
+      ? {level: 'error', signature: 'storage', title: t('errStorageNotify'), duration: 0}
       : null,
     notify,
   )
@@ -988,7 +1227,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   useSyncNotify(
     'workspace-filter-error',
     canView && !isNew && filterError
-      ? {level: 'warning', signature: filterError, title: '筛选条件无效', description: filterError}
+      ? {level: 'warning', signature: filterError, title: t('notifyFilterInvalid'), description: filterError}
       : null,
     notify,
   )
@@ -996,7 +1235,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   useSyncNotify(
     'workspace-create-form-error',
     canView && isNew && formError
-      ? {level: 'error', signature: formError, title: '无法创建流程草稿', description: formError}
+      ? {level: 'error', signature: formError, title: t('notifyCreateFailed'), description: formError}
       : null,
     notify,
   )
@@ -1007,8 +1246,8 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       ? {
         level: 'info',
         signature: `${copyFrom.definitionKey}:${copyFrom.releaseVersion}`,
-        title: '已选择发布版作为草稿来源',
-        description: `${copyFrom.definitionKey} · ${copyFrom.releaseVersion}。提交后服务器会从此精确发布版创建草稿。`,
+        title: t('notifyCopyFromTitle'),
+        description: t('notifyCopyFromDesc', {key: copyFrom.definitionKey, version: copyFrom.releaseVersion}),
       }
       : null,
     notify,
@@ -1021,22 +1260,22 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         level: recoveryState === 'unknown' ? 'warning' : 'info',
         signature: `${recovery.commandId}:${recoveryState ?? 'none'}:${recoveryError ?? ''}:${recoveryConfirmedAbsent}`,
         title: recoveryState === 'dispatching'
-          ? '正在创建草稿'
+          ? t('recoveryDispatchingTitle')
           : recoveryState === 'checking'
-            ? '正在查证创建结果'
-            : '创建结果尚未确认',
+            ? t('recoveryCheckingTitle')
+            : t('recoveryUnknownTitle'),
         description: recoveryError ?? (recoveryState === 'unknown'
-          ? '创建结果仍未知。请使用原创建命令查证结果，系统不会再次提交创建请求。'
-          : '正在使用原命令键核对服务器记录。'),
+          ? t('recoveryUnknownDesc')
+          : t('recoveryCheckingDesc')),
         duration: 0,
         actions: recoveryState === 'unknown' ? (
           <Space wrap>
             <Button size="small" type="primary" onClick={() => void verifyRecovery(recovery)}>
-              查证创建结果
+              {t('btnVerifyCreate')}
             </Button>
             {recoveryConfirmedAbsent && (
               <Button size="small" onClick={() => discardUncreatedRecovery(recovery)}>
-                放弃未落库记录
+                {t('btnDiscardAbsent')}
               </Button>
             )}
           </Space>
@@ -1049,7 +1288,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   useSyncNotify(
     'workspace-start-form-error',
     canView && canStart && !isNew && startFormError
-      ? {level: 'error', signature: startFormError, title: '技术启动校验未通过', description: startFormError}
+      ? {level: 'error', signature: startFormError, title: t('notifyStartFormErrorTitle'), description: startFormError}
       : null,
     notify,
   )
@@ -1060,11 +1299,11 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       ? {
         level: 'success',
         signature: `${started.instanceId}:${started.releaseVersion}:${started.activationRevision}`,
-        title: '流程实例已启动',
+        title: t('notifyStartSuccessTitle'),
         description: (
           <Space orientation="vertical" size={4}>
-            <span>{started.releaseVersion} · 生效修订 {started.activationRevision}</span>
-            <Link to={'/process-instances/' + encodeURIComponent(started.instanceId)}>打开已启动实例</Link>
+            <span>{t('notifyStartSuccessMeta', {version: started.releaseVersion, rev: started.activationRevision})}</span>
+            <Link to={'/process-instances/' + encodeURIComponent(started.instanceId)}>{t('openStartedInstance')}</Link>
           </Space>
         ),
         duration: 8,
@@ -1080,15 +1319,15 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         level: startState === 'unknown' ? 'warning' : 'info',
         signature: `${startPointer.commandId}:${startState ?? 'none'}:${startError ?? ''}:${Boolean(pendingStartBody)}`,
         title: startState === 'checking'
-          ? '正在查证原 START 回执'
+          ? t('startCheckingTitle')
           : startState === 'sending'
-            ? '正在提交 START'
+            ? t('startSendingTitle')
             : startState === 'unknown'
-              ? '启动结果尚未确认'
-              : '原 START 已保留待核对',
+              ? t('startUnknownTitle')
+              : t('startPendingTitle'),
         description: startError ?? (pendingStartBody
-          ? '原始请求仍在本页内存。请重放同一请求或查证 APPLIED 回执。'
-          : '刷新后不再保留业务正文，只能查证原命令的 APPLIED 回执。'),
+          ? t('startPendingInMemoryDesc')
+          : t('startPendingReloadedDesc')),
         duration: 0,
         actions: (
           <Space wrap>
@@ -1097,7 +1336,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               disabled={startState === 'checking' || startState === 'sending'}
               onClick={() => void verifyStartReceipt(startPointer)}
             >
-              查证原 START 回执
+              {t('btnVerifyStart')}
             </Button>
             {pendingStartBody && (
               <Button
@@ -1106,7 +1345,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                 disabled={startState === 'checking' || startState === 'sending'}
                 onClick={() => void transmitStart(startPointer, pendingStartBody)}
               >
-                重放原 START 请求
+                {t('btnReplayStart')}
               </Button>
             )}
           </Space>
@@ -1116,7 +1355,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
     notify,
   )
 
-  if (!canView) return <Alert type="warning" showIcon title="当前身份不能访问草稿工作区。" />
+  if (!canView) return <Alert type="warning" showIcon title={t('denied')} />
   if (!isWorkspace) return null
 
   const startBusy = startState === 'preparing' || startState === 'sending' || startState === 'checking'
@@ -1130,7 +1369,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
   const draftListView = (
     <WorkspaceList
-      ariaLabel="流程草稿列表"
+      ariaLabel={t('draftListAria')}
       preserveTableOnEmpty
       filters={(
         <div className="se-tl-search-layout" onKeyDown={event => {
@@ -1140,21 +1379,21 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         }}>
           <div className="se-tl-search-grid">
             <div style={{minWidth: 0, display: 'flex', alignItems: 'center', gap: 6}}>
-              <label htmlFor="draft-filter-definition" style={{whiteSpace: 'nowrap', fontSize: 13}}>流程定义</label>
+              <label htmlFor="draft-filter-definition" style={{whiteSpace: 'nowrap', fontSize: 13}}>{t('filterDefinitionLabel')}</label>
               <Input
                 id="draft-filter-definition"
                 autoComplete="off"
                 maxLength={128}
-                placeholder="流程定义标识"
+                placeholder={t('filterDefinitionPlaceholder')}
                 value={filterDefinition}
                 onChange={event => setFilterDefinition(event.target.value)}
               />
             </div>
             <div style={{minWidth: 0, display: 'flex', alignItems: 'center', gap: 6}}>
-              <label htmlFor="draft-filter-state" style={{whiteSpace: 'nowrap', fontSize: 13}}>状态</label>
+              <label htmlFor="draft-filter-state" style={{whiteSpace: 'nowrap', fontSize: 13}}>{t('filterStateLabel')}</label>
               <Select
                 id="draft-filter-state"
-                aria-label="状态"
+                aria-label={t('filterStateLabel')}
                 value={filterState}
                 style={{width: '100%', minWidth: 130}}
                 options={STATES.map(state => ({value: state, label: state}))}
@@ -1166,12 +1405,12 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
             <Button
               type="primary"
               icon={<SearchOutlined aria-hidden="true" />}
-              aria-label="筛选"
+              aria-label={t('filterBtnAria')}
               onClick={applyFilters}
             >
-              查询
+              {t('filterBtn')}
             </Button>
-            <Button onClick={resetFilters}>重置</Button>
+            <Button onClick={resetFilters}>{t('resetBtn')}</Button>
           </div>
         </div>
       )}
@@ -1181,29 +1420,29 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
             <Button
               type="primary"
               icon={<PlusOutlined aria-hidden="true" />}
-              aria-label="新建草稿"
+              aria-label={t('newDraftBtn')}
               onClick={() => navigate(
                 '/process-definitions/new',
                 selectedTaxonomy.groupCode ? {state: {selectedTaxonomy}} : undefined,
               )}
             >
-              新建草稿
+              {t('newDraftBtn')}
             </Button>
           )}
-          <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label="刷新" onClick={refreshDrafts}>
-            刷新
+          <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label={t('refreshBtn')} onClick={refreshDrafts}>
+            {t('refreshBtn')}
           </Button>
           {canStart && (
             <Badge dot={Boolean(startPointer)} offset={[-2, 2]}>
               <Button
                 icon={<PlayCircleOutlined aria-hidden="true" />}
-                aria-label="技术启动"
+                aria-label={t('techStartBtn')}
                 onClick={() => {
                   setDismissedStartCommandId(undefined)
                   setStartModalOpen(true)
                 }}
               >
-                技术启动
+                {t('techStartBtn')}
               </Button>
             </Badge>
           )}
@@ -1217,14 +1456,14 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                 selectTaxonomyNode({})
               }}
             >
-              当前分类：{selectedTaxonomyLabel}
+              {t('currentCategory', {label: selectedTaxonomyLabel})}
             </Tag>
           )}
         </Space>
       )}
       pageState={{
         loading: false,
-        error: listFailure ? new Error('暂时无法读取草稿列表。') : null,
+        error: listFailure ? new Error(t('listLoadError')) : null,
         empty: false,
         onRetry: refreshDrafts,
       }}
@@ -1233,7 +1472,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           rowKey="draftId"
           loading={loading}
           dataSource={draftPage?.items ? [...draftPage.items] : []}
-          locale={{emptyText: loading ? '加载中…' : '还没有草稿'}}
+          locale={{emptyText: loading ? t('loadingText') : t('emptyDrafts')}}
           columns={columns}
         />
       )}
@@ -1250,7 +1489,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   return (
     <section
       aria-labelledby={embedded ? undefined : 'process-definition-workspace-heading'}
-      aria-label={embedded ? '流程设计' : undefined}
+      aria-label={embedded ? t('title') : undefined}
       className={isNew ? 'page-stack' : 'workspace-list-page'}
     >
       {notifyHolder}
@@ -1258,35 +1497,35 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         <header className="page-heading" style={{flex: '0 0 auto'}}>
           {!embedded && (
             <div>
-              <Typography.Title level={2} id="process-definition-workspace-heading">流程设计</Typography.Title>
-              <Typography.Text type="secondary">查看和恢复当前身份创建的流程草稿。</Typography.Text>
+              <Typography.Title level={2} id="process-definition-workspace-heading">{t('title')}</Typography.Title>
+              {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
             </div>
           )}
           {isNew && (
             <Space>
-              <Button onClick={() => { setLoading(true); navigate('/process-definitions') }}>返回工作区</Button>
+              <Button onClick={() => { setLoading(true); navigate('/process-definitions') }}>{t('backToWorkspace')}</Button>
             </Space>
           )}
         </header>
       )}
 
       {isNew ? recovery ? null : <section aria-labelledby="new-draft-heading">
-        <Typography.Title level={3} id="new-draft-heading">新建草稿</Typography.Title>
+        <Typography.Title level={3} id="new-draft-heading">{t('newDraftHeading')}</Typography.Title>
         <div className="surface-card" style={{padding: 20, background: '#fff', borderRadius: 8, border: '1px solid #e3e8f1'}}>
           <Space orientation="vertical" size="middle" className="full-width">
             <div className="taxonomy-select-grid">
               <div>
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
-                  <label htmlFor="draft-group-select">所属分组（必选）</label>
+                  <label htmlFor="draft-group-select">{t('groupRequired')}</label>
                   {canCreate && (
                     <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setGroupModal({mode: 'create'})}>
-                      新建分组
+                      {t('newGroup')}
                     </Button>
                   )}
                 </div>
                 <Select
                   id="draft-group-select"
-                  aria-label="所属分组"
+                  aria-label={t('groupLabel')}
                   className="full-width"
                   disabled={!!recovery || !canCreate}
                   value={effectiveNewGroupCode || undefined}
@@ -1304,7 +1543,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               </div>
               <div>
                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6}}>
-                  <label htmlFor="draft-type-select">流程类型（必选）</label>
+                  <label htmlFor="draft-type-select">{t('typeRequired')}</label>
                   {canCreate && selectedNewGroup && (
                     <Button
                       type="link"
@@ -1312,17 +1551,17 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                       icon={<PlusOutlined />}
                       onClick={() => setTypeModal({mode: 'create', group: selectedNewGroup})}
                     >
-                      新建类型
+                      {t('newType')}
                     </Button>
                   )}
                 </div>
                 <Select
                   id="draft-type-select"
-                  aria-label="流程类型"
+                  aria-label={t('typeLabel')}
                   className="full-width"
                   disabled={!!recovery || !canCreate}
                   value={effectiveNewTypeCode || undefined}
-                  placeholder={selectedNewGroup?.types.length ? '请选择流程类型' : '该分组下暂无类型，请点击右上方新建类型'}
+                  placeholder={selectedNewGroup?.types.length ? t('selectTypePlaceholder') : t('noTypesPlaceholder')}
                   options={(selectedNewGroup?.types ?? [])
                     .filter(item => item.enabled || item.typeCode === effectiveNewTypeCode)
                     .map(item => ({value: item.typeCode, label: item.name}))}
@@ -1333,25 +1572,25 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                 />
               </div>
             </div>
-            <label htmlFor="draft-definition-key">流程定义标识</label>
+            <label htmlFor="draft-definition-key">{t('definitionKeyLabel')}</label>
             <Input id="draft-definition-key" autoComplete="off" maxLength={128} value={definitionInput}
               onChange={event => setDefinitionInput(event.target.value)} disabled={!!recovery || !canCreate} />
-            <label htmlFor="draft-title">草稿标题</label>
+            <label htmlFor="draft-title">{t('draftTitleLabel')}</label>
             <Input id="draft-title" autoComplete="off" maxLength={256} value={title}
               onChange={event => setTitle(event.target.value)} disabled={!!recovery || !canCreate} />
             {canCopy && <>
-              <label htmlFor="draft-base-release">复制自发布版本（可选）</label>
+              <label htmlFor="draft-base-release">{t('copyFromReleaseLabel')}</label>
               <Input id="draft-base-release" autoComplete="off" maxLength={128} value={baseReleaseVersion}
                 onChange={event => setBaseReleaseVersion(event.target.value)} disabled={!!recovery} />
             </>}
             <Space wrap>
               {canCreate && <Button type="primary" onClick={() => void submitCreate(false)}
                 disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
-                创建空稿
+                {t('createBlankBtn')}
               </Button>}
               {canCopy && <Button onClick={() => void submitCreate(true)}
                 disabled={!storageReady || storageError || !!recovery || recoveryState !== undefined}>
-                复制为草稿
+                {t('copyToDraftBtn')}
               </Button>}
             </Space>
           </Space>
@@ -1378,7 +1617,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
       {canStart && !isNew && (
         <Modal
-          title="技术启动"
+          title={t('techStartBtn')}
           open={isStartModalVisible}
           width={600}
           closable={!startBusy}
@@ -1387,36 +1626,36 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           footer={(
             <Space>
               <Button onClick={closeStartModal} disabled={startBusy}>
-                关闭
+                {t('startModalClose')}
               </Button>
               <Button
                 type="primary"
-                aria-label="立即启动"
+                aria-label={t('startModalSubmit')}
                 loading={startState === 'preparing' || startState === 'sending'}
                 disabled={!startPointerReady || storageError || !!startPointer || startState !== undefined}
                 onClick={() => void submitStart()}
               >
-                立即启动
+                {t('startModalSubmit')}
               </Button>
             </Space>
           )}
         >
           <Space orientation="vertical" size="small" className="full-width">
             <Typography.Text type="secondary" style={{fontSize: 13}}>
-              输入已激活流程的定义标识、业务标识、关联标识与类型化 JSON 变量，服务器将按当前已生效发布版启动流程实例。
+              {t('startModalHint')}
             </Typography.Text>
             {startState === 'preparing' && (
               <Typography.Text role="status" type="secondary" style={{display: 'block'}}>
-                正在计算请求摘要并安全保存原命令指针…
+                {t('startModalPreparing')}
               </Typography.Text>
             )}
             <div>
-              <label htmlFor="start-definition-key">启动定义标识</label>
+              <label htmlFor="start-definition-key">{t('startDefKeyLabel')}</label>
               <Input
                 id="start-definition-key"
                 autoComplete="off"
                 maxLength={128}
-                placeholder="例如：expense_approval"
+                placeholder={t('startDefKeyPlaceholder')}
                 value={startDefinitionKey}
                 disabled={!!startPointer || !startPointerReady || storageError}
                 onChange={event => setStartDefinitionKey(event.target.value)}
@@ -1424,24 +1663,24 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
             </div>
             <div className="taxonomy-select-grid">
               <div>
-                <label htmlFor="start-business-key">业务标识</label>
+                <label htmlFor="start-business-key">{t('startBizKeyLabel')}</label>
                 <Input
                   id="start-business-key"
                   autoComplete="off"
                   maxLength={255}
-                  placeholder="例如：biz-order-1001"
+                  placeholder={t('startBizKeyPlaceholder')}
                   value={startBusinessKey}
                   disabled={!!startPointer || !startPointerReady || storageError}
                   onChange={event => setStartBusinessKey(event.target.value)}
                 />
               </div>
               <div>
-                <label htmlFor="start-correlation-id">关联标识</label>
+                <label htmlFor="start-correlation-id">{t('startCorrIdLabel')}</label>
                 <Input
                   id="start-correlation-id"
                   autoComplete="off"
                   maxLength={128}
-                  placeholder="例如：corr-order-1001"
+                  placeholder={t('startCorrIdPlaceholder')}
                   value={startCorrelationId}
                   disabled={!!startPointer || !startPointerReady || storageError}
                   onChange={event => setStartCorrelationId(event.target.value)}
@@ -1449,10 +1688,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               </div>
             </div>
             <div>
-              <label htmlFor="start-variables-json">启动变量 JSON</label>
+              <label htmlFor="start-variables-json">{t('startVarsLabel')}</label>
               <Input.TextArea
                 id="start-variables-json"
-                aria-label="启动变量 JSON"
+                aria-label={t('startVarsLabel')}
                 rows={4}
                 className="process-editor-source"
                 spellCheck={false}
@@ -1462,10 +1701,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               />
             </div>
             <div>
-              <label htmlFor="start-overrides-json">Agent 节点覆盖 JSON（可选）</label>
+              <label htmlFor="start-overrides-json">{t('startOverridesLabel')}</label>
               <Input.TextArea
                 id="start-overrides-json"
-                aria-label="Agent 节点覆盖 JSON（可选）"
+                aria-label={t('startOverridesLabel')}
                 rows={3}
                 className="process-editor-source"
                 spellCheck={false}
@@ -1480,10 +1719,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
       {basicInfoModal !== null && (
         <Modal
-          title="编辑流程基本信息"
+          title={t('basicInfoTitle')}
           open
-          okText="保存基本信息"
-          cancelText="取消"
+          okText={t('basicInfoOk')}
+          cancelText={t('basicInfoCancel')}
           confirmLoading={basicInfoSaving}
           onCancel={() => { if (!basicInfoSaving) setBasicInfoModal(null) }}
           onOk={() => void submitBasicInfo()}
@@ -1492,15 +1731,15 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           <Space orientation="vertical" size="middle" className="full-width">
             <div>
               <Typography.Text type="secondary" style={{fontSize: 12, display: 'block', marginBottom: 4}}>
-                流程定义标识（创建后固定）
+                {t('basicInfoKeyFixed')}
               </Typography.Text>
               <Typography.Text code>{basicInfoModal.draft.definitionKey}</Typography.Text>
             </div>
             <div>
-              <label htmlFor="edit-draft-title" style={{display: 'block', marginBottom: 4}}>流程名称</label>
+              <label htmlFor="edit-draft-title" style={{display: 'block', marginBottom: 4}}>{t('basicInfoNameLabel')}</label>
               <Input
                 id="edit-draft-title"
-                aria-label="流程名称"
+                aria-label={t('basicInfoNameLabel')}
                 autoComplete="off"
                 maxLength={256}
                 value={editTitle}
@@ -1509,7 +1748,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               />
               {basicInfoModal.draft.state !== 'EDITING' && (
                 <Typography.Text type="secondary" style={{fontSize: 12}}>
-                  当前草稿已封存，仅可调整所属分组与流程类型。
+                  {t('basicInfoSealedHint')}
                 </Typography.Text>
               )}
             </div>
@@ -1517,14 +1756,14 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
               <div className="taxonomy-select-grid">
                 <div>
                   <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4}}>
-                    <label htmlFor="edit-draft-group">所属分组</label>
+                    <label htmlFor="edit-draft-group">{t('groupLabel')}</label>
                     <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setGroupModal({mode: 'create'})}>
-                      新建分组
+                      {t('newGroup')}
                     </Button>
                   </div>
                   <Select
                     id="edit-draft-group"
-                    aria-label="编辑所属分组"
+                    aria-label={t('basicInfoEditGroupAria')}
                     className="full-width"
                     disabled={basicInfoSaving}
                     value={editGroupCode || undefined}
@@ -1541,22 +1780,22 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                 </div>
                 <div>
                   <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4}}>
-                    <label htmlFor="edit-draft-type">流程类型</label>
+                    <label htmlFor="edit-draft-type">{t('typeLabel')}</label>
                     {openEditGroup && (
                       <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setTypeModal({mode: 'create', group: openEditGroup})}>
-                        新建类型
+                        {t('newType')}
                       </Button>
                     )}
                   </div>
                   <Select
                     id="edit-draft-type"
-                    aria-label="编辑流程类型"
+                    aria-label={t('basicInfoEditTypeAria')}
                     className="full-width"
                     disabled={basicInfoSaving}
                     value={editTypeCode || undefined}
                     options={(openEditGroup?.types ?? [])
-                      .filter(t => t.enabled || t.typeCode === editTypeCode)
-                      .map(t => ({value: t.typeCode, label: t.name}))}
+                      .filter(tItem => tItem.enabled || tItem.typeCode === editTypeCode)
+                      .map(tItem => ({value: tItem.typeCode, label: tItem.name}))}
                     onChange={(val: string) => setEditTypeCode(val)}
                   />
                 </div>
@@ -1620,9 +1859,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
 
 export default function ProcessDefinitionWorkspacePage() {
   const {status, authorization: current, allows} = useAuth('process')
+  const {t} = useTianjiPageI18n('processDefinitions', I18N)
   const location = useLocation()
   if (status !== 'ready' && status !== 'forbidden' || !current || !isCanonicalTenant(current.identity.tenantId)) {
-    return <Alert type="warning" showIcon message="当前身份不能访问草稿工作区。" />
+    return <Alert type="warning" showIcon message={t('denied')} />
   }
   const {identity, binding} = current
   const canView = status === 'ready' && allows(PAGE)

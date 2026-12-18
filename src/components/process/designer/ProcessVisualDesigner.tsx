@@ -17,6 +17,7 @@ import '@xyflow/react/dist/style.css'
 import {Alert, Button, Popover, Select, Space, Tag, Typography} from 'antd'
 import {useCallback, useMemo, useState} from 'react'
 import type {DraftContentVO, DraftModelSourceVO} from '../../../api/processDrafts'
+import {useTianjiLocale} from '../../../i18n/tianshuI18n'
 import {useTianjiNotify} from '../../GlobalNotify'
 import {
   computeAutoLayout,
@@ -31,7 +32,7 @@ import {
   type VisualNodeKind,
   type VisualProcessDocument,
 } from './bpmnCodec'
-import {NODE_KIND_LABELS, ProcessInspectorPanel} from './ProcessInspectorPanel'
+import {getNodeKindMeta, ProcessInspectorPanel} from './ProcessInspectorPanel'
 
 type FlowCardData = {
   id: string
@@ -41,7 +42,8 @@ type FlowCardData = {
 }
 
 function FlowCardNode({data, selected}: NodeProps<Node<FlowCardData>>) {
-  const meta = NODE_KIND_LABELS[data.kind]
+  const {isEn} = useTianjiLocale()
+  const meta = getNodeKindMeta(data.kind, isEn)
   return (
     <div className={`visual-flow-node${selected ? ' is-selected' : ''}`}>
       {data.kind !== 'START' && (
@@ -72,35 +74,41 @@ function FlowCardNode({data, selected}: NodeProps<Node<FlowCardData>>) {
 
 const NODE_TYPES = {tianjiCard: FlowCardNode}
 
-const PALETTE_GROUPS: ReadonlyArray<{
-  groupLabel: string
-  items: ReadonlyArray<{kind: VisualNodeKind; label: string; defaultPrefix: string}>
-}> = [
+interface PaletteGroup {
+  readonly groupLabel: string
+  readonly groupLabelEn: string
+  readonly items: ReadonlyArray<{kind: VisualNodeKind; label: string; labelEn: string; defaultPrefix: string}>
+}
+
+const PALETTE_GROUPS: readonly PaletteGroup[] = [
   {
     groupLabel: '任务与智能体',
+    groupLabelEn: 'Tasks & Agents',
     items: [
-      {kind: 'HUMAN', label: '人工审批任务', defaultPrefix: 'human_task'},
-      {kind: 'SERVICE', label: '服务调用任务', defaultPrefix: 'service_task'},
-      {kind: 'AGENT', label: 'Agent 智能任务', defaultPrefix: 'agent_task'},
-      {kind: 'RULE', label: 'DMN 规则决策', defaultPrefix: 'rule_task'},
+      {kind: 'HUMAN', label: '人工审批任务', labelEn: 'Human Approval', defaultPrefix: 'human_task'},
+      {kind: 'SERVICE', label: '服务调用任务', labelEn: 'Service Task', defaultPrefix: 'service_task'},
+      {kind: 'AGENT', label: 'Agent 智能任务', labelEn: 'Agent Task', defaultPrefix: 'agent_task'},
+      {kind: 'RULE', label: 'DMN 规则决策', labelEn: 'DMN Rule Task', defaultPrefix: 'rule_task'},
     ],
   },
   {
     groupLabel: '网关与路由控制',
+    groupLabelEn: 'Gateways & Routing',
     items: [
-      {kind: 'XOR_GATEWAY', label: '排他网关 (XOR)', defaultPrefix: 'xor_gw'},
-      {kind: 'AND_SPLIT', label: '并行分支 (Split)', defaultPrefix: 'and_split'},
-      {kind: 'AND_JOIN', label: '并行汇合 (Join)', defaultPrefix: 'and_join'},
+      {kind: 'XOR_GATEWAY', label: '排他网关 (XOR)', labelEn: 'Exclusive Gateway (XOR)', defaultPrefix: 'xor_gw'},
+      {kind: 'AND_SPLIT', label: '并行分支 (Split)', labelEn: 'Parallel Split (AND)', defaultPrefix: 'and_split'},
+      {kind: 'AND_JOIN', label: '并行汇合 (Join)', labelEn: 'Parallel Join (AND)', defaultPrefix: 'and_join'},
     ],
   },
   {
     groupLabel: '事件与子流程编排',
+    groupLabelEn: 'Events & Subprocesses',
     items: [
-      {kind: 'TIMER', label: '定时等待事件', defaultPrefix: 'timer_wait'},
-      {kind: 'EVENT_WAIT', label: '消息等待事件', defaultPrefix: 'event_wait'},
-      {kind: 'SUBPROCESS', label: '调用子流程', defaultPrefix: 'call_sub'},
-      {kind: 'LOOP', label: '循环子流程', defaultPrefix: 'loop_scope'},
-      {kind: 'MULTI_INSTANCE', label: '多实例子流程', defaultPrefix: 'mi_scope'},
+      {kind: 'TIMER', label: '定时等待事件', labelEn: 'Timer Event', defaultPrefix: 'timer_wait'},
+      {kind: 'EVENT_WAIT', label: '消息等待事件', labelEn: 'Message Event Wait', defaultPrefix: 'event_wait'},
+      {kind: 'SUBPROCESS', label: '调用子流程', labelEn: 'Call Subprocess', defaultPrefix: 'call_sub'},
+      {kind: 'LOOP', label: '循环子流程', labelEn: 'Loop Subprocess', defaultPrefix: 'loop_scope'},
+      {kind: 'MULTI_INSTANCE', label: '多实例子流程', labelEn: 'Multi-Instance Subprocess', defaultPrefix: 'mi_scope'},
     ],
   },
 ]
@@ -144,6 +152,7 @@ export function ProcessVisualDesigner({
   onChangeContent: (next: DraftContentVO) => void
   onSwitchToSource: () => void
 }) {
+  const {isEn} = useTianjiLocale()
   const bpmnModels = useMemo(
     () => (content.models ?? [])
       .map((model, index) => ({model, index}))
@@ -169,10 +178,12 @@ export function ProcessVisualDesigner({
     } catch (failure) {
       return {
         doc: undefined,
-        error: failure instanceof Error ? failure.message : '流程模型源码无法解析为可视化图。',
+        error: failure instanceof Error
+          ? failure.message
+          : (isEn ? 'Unable to parse process source into a visual graph.' : '流程模型源码无法解析为可视化图。'),
       }
     }
-  }, [content, definitionKey, effectiveBpmnIndex, title])
+  }, [content, definitionKey, effectiveBpmnIndex, isEn, title])
 
   const commitDocument = useCallback((nextDoc: VisualProcessDocument) => {
     onChangeContent(serializeVisualDocumentToDraftContent(nextDoc, content, effectiveBpmnIndex))
@@ -204,7 +215,7 @@ export function ProcessVisualDesigner({
         source: edge.source,
         target: edge.target,
         selected: edge.id === selectedEdgeId,
-        label: edge.name || (isDefault ? '默认' : edge.condition ? '条件' : undefined),
+        label: edge.name || (isDefault ? (isEn ? 'Default' : '默认') : edge.condition ? (isEn ? 'Condition' : '条件') : undefined),
         markerEnd: {type: MarkerType.ArrowClosed, width: 16, height: 16},
         style: {
           strokeWidth: edge.id === selectedEdgeId ? 2.5 : 1.6,
@@ -213,18 +224,22 @@ export function ProcessVisualDesigner({
         },
       }
     })
-  }, [parsed.doc, selectedEdgeId])
+  }, [isEn, parsed.doc, selectedEdgeId])
 
   if (parsed.error || !parsed.doc) {
     return (
       <Alert
         type="warning"
         showIcon
-        message="当前草稿包含未闭合或自定义的 XML/JSON 片段，无法直接渲染图形画布"
+        message={isEn
+          ? 'This draft contains malformed or custom XML/JSON that cannot be rendered on the visual canvas'
+          : '当前草稿包含未闭合或自定义的 XML/JSON 片段，无法直接渲染图形画布'}
         description={(
           <Space orientation="vertical" size="small">
             <span>{parsed.error}</span>
-            <Button size="small" onClick={onSwitchToSource}>切换到源码视图检查</Button>
+            <Button size="small" onClick={onSwitchToSource}>
+              {isEn ? 'Switch to Source View' : '切换到源码视图检查'}
+            </Button>
           </Space>
         )}
       />
@@ -256,7 +271,7 @@ export function ProcessVisualDesigner({
     const violation = validateEdgeConnection(doc, source, target)
     if (violation) {
       notify.warning({
-        title: '连线规则提示',
+        title: isEn ? 'Connection Rule Notice' : '连线规则提示',
         description: violation,
       })
       return
@@ -398,14 +413,16 @@ export function ProcessVisualDesigner({
         <Space wrap size={6}>
           {bpmnModels.length > 1 && (
             <>
-              <Typography.Text type="secondary" style={{fontSize: 12}}>切换 BPMN 模型：</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>
+                {isEn ? 'Switch BPMN Model:' : '切换 BPMN 模型：'}
+              </Typography.Text>
               <Select
                 size="small"
                 style={{width: 200}}
                 value={activeBpmnSlot}
                 options={bpmnModels.map((entry, slot) => ({
                   value: slot,
-                  label: entry.model.definitionKey || `BPMN 模型 ${slot + 1}`,
+                  label: entry.model.definitionKey || (isEn ? `BPMN Model ${slot + 1}` : `BPMN 模型 ${slot + 1}`),
                 }))}
                 onChange={(slot: number) => {
                   setActiveBpmnSlot(slot)
@@ -421,7 +438,7 @@ export function ProcessVisualDesigner({
             disabled={!editable}
             onClick={handleAutoLayout}
           >
-            自动排版对齐
+            {isEn ? 'Auto Layout' : '自动排版对齐'}
           </Button>
           <Button
             size="small"
@@ -431,11 +448,11 @@ export function ProcessVisualDesigner({
               setInspectorCollapsed(false)
             }}
           >
-            全局输入/输出与事件设置
+            {isEn ? 'Global I/O & Events' : '全局输入/输出与事件设置'}
           </Button>
           {topologyIssues.length > 0 && (
             <Popover
-              title="画布连线结构待调整"
+              title={isEn ? 'Canvas Topology Notices' : '画布连线结构待调整'}
               trigger={['hover', 'click']}
               content={(
                 <ul style={{margin: 0, paddingInlineStart: 16, maxWidth: 380, fontSize: 12}}>
@@ -444,7 +461,7 @@ export function ProcessVisualDesigner({
               )}
             >
               <Tag color="warning" icon={<WarningOutlined />} style={{margin: 0, cursor: 'pointer'}}>
-                {topologyIssues.length} 项连线提示
+                {isEn ? `${topologyIssues.length} topology notice(s)` : `${topologyIssues.length} 项连线提示`}
               </Tag>
             </Popover>
           )}
@@ -453,11 +470,13 @@ export function ProcessVisualDesigner({
         <Space wrap size={6}>
           {editable && (
             <>
-              <Typography.Text type="secondary" style={{fontSize: 12}}>快捷连线：</Typography.Text>
+              <Typography.Text type="secondary" style={{fontSize: 12}}>
+                {isEn ? 'Quick Connect:' : '快捷连线：'}
+              </Typography.Text>
               <Select
                 size="small"
-                aria-label="连线起点节点"
-                placeholder="起点节点"
+                aria-label={isEn ? 'Source node' : '连线起点节点'}
+                placeholder={isEn ? 'Source node' : '起点节点'}
                 style={{width: 136}}
                 value={quickSource}
                 options={doc.nodes.filter(n => n.kind !== 'END').map(n => ({value: n.id, label: `${n.name} (${n.id})`}))}
@@ -466,8 +485,8 @@ export function ProcessVisualDesigner({
               <span>→</span>
               <Select
                 size="small"
-                aria-label="连线终点节点"
-                placeholder="终点节点"
+                aria-label={isEn ? 'Target node' : '连线终点节点'}
+                placeholder={isEn ? 'Target node' : '终点节点'}
                 style={{width: 136}}
                 value={quickTarget}
                 options={doc.nodes.filter(n => n.kind !== 'START').map(n => ({value: n.id, label: `${n.name} (${n.id})`}))}
@@ -480,7 +499,7 @@ export function ProcessVisualDesigner({
                   if (quickSource && quickTarget) connectNodes(quickSource, quickTarget)
                 }}
               >
-                添加连线
+                {isEn ? 'Connect' : '添加连线'}
               </Button>
             </>
           )}
@@ -489,40 +508,45 @@ export function ProcessVisualDesigner({
             icon={<LayoutOutlined />}
             onClick={() => setInspectorCollapsed(prev => !prev)}
           >
-            {inspectorCollapsed ? '展开属性栏' : '收起属性栏'}
+            {inspectorCollapsed
+              ? (isEn ? 'Show Inspector' : '展开属性栏')
+              : (isEn ? 'Hide Inspector' : '收起属性栏')}
           </Button>
         </Space>
       </div>
 
       <div
         className={`visual-designer-shell${inspectorCollapsed ? ' visual-designer-shell--no-inspector' : ''}`}
-        aria-label="图形化流程编排画布"
+        aria-label={isEn ? 'Visual process orchestration canvas' : '图形化流程编排画布'}
       >
-        <div className="visual-designer-palette" aria-label="流程节点组件库">
+        <div className="visual-designer-palette" aria-label={isEn ? 'Process node palette' : '流程节点组件库'}>
           <div style={{padding: '8px 12px', borderBottom: '1px solid #eef2f7'}}>
-            <Typography.Text strong>组件库</Typography.Text>
+            <Typography.Text strong>{isEn ? 'Components' : '组件库'}</Typography.Text>
             <Typography.Text type="secondary" style={{display: 'block', fontSize: 11}}>
-              点击节点添加，拖拽右侧蓝点连线
+              {isEn ? 'Click to add nodes; drag the blue dot to connect' : '点击节点添加，拖拽右侧蓝点连线'}
             </Typography.Text>
           </div>
           <div className="visual-designer-palette__body">
             {PALETTE_GROUPS.map(group => (
               <div key={group.groupLabel} style={{marginBottom: 10}}>
                 <Typography.Text type="secondary" style={{fontSize: 11, display: 'block', marginBottom: 5}}>
-                  {group.groupLabel}
+                  {isEn ? group.groupLabelEn : group.groupLabel}
                 </Typography.Text>
-                {group.items.map(item => (
-                  <Button
-                    key={item.kind}
-                    size="small"
-                    icon={<PlusOutlined />}
-                    disabled={!editable}
-                    className="visual-designer-palette__btn"
-                    onClick={() => addNodeFromPalette(item.kind, item.label, item.defaultPrefix)}
-                  >
-                    {item.label}
-                  </Button>
-                ))}
+                {group.items.map(item => {
+                  const displayLabel = isEn ? item.labelEn : item.label
+                  return (
+                    <Button
+                      key={item.kind}
+                      size="small"
+                      icon={<PlusOutlined />}
+                      disabled={!editable}
+                      className="visual-designer-palette__btn"
+                      onClick={() => addNodeFromPalette(item.kind, displayLabel, item.defaultPrefix)}
+                    >
+                      {displayLabel}
+                    </Button>
+                  )
+                })}
               </div>
             ))}
           </div>

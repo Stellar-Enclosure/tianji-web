@@ -1,5 +1,6 @@
 import {useId} from 'react'
 import type {GraphVO, NodeExecutionDTO} from '../../api/processAutomation'
+import {useTianjiLocale, type TianjiLocale} from '../../i18n/tianshuI18n'
 
 export type ProcessGraphProps = Readonly<{
   graph: GraphVO
@@ -12,7 +13,7 @@ type GraphNode = GraphVO['nodes'][number]
 type GraphEdge = GraphVO['edges'][number]
 type NodeState = NodeExecutionDTO['state']
 
-const nodeKinds: Readonly<Record<string, readonly [string, string]>> = {
+const nodeKindsZh: Readonly<Record<string, readonly [string, string]>> = {
   START: ['▶', '开始事件'],
   END: ['■', '结束事件'],
   HUMAN: ['●', '人工任务'],
@@ -29,7 +30,24 @@ const nodeKinds: Readonly<Record<string, readonly [string, string]>> = {
   AND_JOIN: ['⊕', '并行汇合'],
 }
 
-const executionLabels: Readonly<Record<NodeState, string>> = {
+const nodeKindsEn: Readonly<Record<string, readonly [string, string]>> = {
+  START: ['▶', 'Start Event'],
+  END: ['■', 'End Event'],
+  HUMAN: ['●', 'Human Task'],
+  SERVICE: ['⚙', 'Service Task'],
+  RULE: ['≡', 'Rule Task'],
+  AGENT: ['✦', 'Agent Task'],
+  EVENT_WAIT: ['◇', 'Event Wait'],
+  TIMER: ['◷', 'Timer'],
+  SUBPROCESS: ['⊞', 'Subprocess'],
+  LOOP: ['↶', 'Loop'],
+  MULTI_INSTANCE: ['▦', 'Multi-Instance'],
+  XOR_GATEWAY: ['◇', 'Exclusive Gateway'],
+  AND_SPLIT: ['⊕', 'Parallel Split'],
+  AND_JOIN: ['⊕', 'Parallel Join'],
+}
+
+const executionLabelsZh: Readonly<Record<NodeState, string>> = {
   RUNNING: '执行中',
   WAIT_RECOVERY: '待恢复',
   WAITING: '等待中',
@@ -40,10 +58,30 @@ const executionLabels: Readonly<Record<NodeState, string>> = {
   CANCELLED: '已取消',
   COMPLETED: '已完成',
 }
-const executionStateOrder = Object.keys(executionLabels) as NodeState[]
+
+const executionLabelsEn: Readonly<Record<NodeState, string>> = {
+  RUNNING: 'Running',
+  WAIT_RECOVERY: 'Awaiting Recovery',
+  WAITING: 'Waiting',
+  SCHEDULED: 'Scheduled',
+  RESULT_ACCEPTED: 'Result Accepted',
+  FAILED: 'Failed',
+  TIMED_OUT: 'Timed Out',
+  CANCELLED: 'Cancelled',
+  COMPLETED: 'Completed',
+}
+
+const executionStateOrder = Object.keys(executionLabelsZh) as NodeState[]
 const finishedStates = new Set<NodeState>(['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'])
 
-export function describeGraphNodes(nodes: GraphVO['nodes'], executions: readonly NodeExecutionDTO[]) {
+export function describeGraphNodes(
+  nodes: GraphVO['nodes'],
+  executions: readonly NodeExecutionDTO[],
+  locale: TianjiLocale = 'zh-CN',
+) {
+  const isEn = locale === 'en-US'
+  const nodeKinds = isEn ? nodeKindsEn : nodeKindsZh
+  const executionLabels = isEn ? executionLabelsEn : executionLabelsZh
   const occurrencesByNode = new Map<string, Map<string, NodeExecutionDTO>>()
   for (const execution of executions) {
     let occurrences = occurrencesByNode.get(execution.nodeId)
@@ -67,14 +105,18 @@ export function describeGraphNodes(nodes: GraphVO['nodes'], executions: readonly
     }
     const observedStates = executionStateOrder
       .filter(state => states.has(state)).map(state => executionLabels[state])
-    const status = observedStates.join('、') || '状态未知'
+    const status = observedStates.join(isEn ? ', ' : '、') || (isEn ? 'Unknown' : '状态未知')
     const activity = occurrences
-      ? `${status} · 活动 ${activeCount} · ${occurrences.size > 1 ? '最高' : ''}第 ${highestAttempt} 次尝试`
+      ? (isEn
+        ? `${status} · Active ${activeCount} · ${occurrences.size > 1 ? 'Max ' : ''}Attempt ${highestAttempt}`
+        : `${status} · 活动 ${activeCount} · ${occurrences.size > 1 ? '最高' : ''}第 ${highestAttempt} 次尝试`)
       : status
     const [icon, kind] = nodeKinds[node.kind] ?? ['◇', node.kind]
     const name = node.name.trim() || node.id
-    return {node, icon, kind, name, status, activity, activeCount: occurrences ? activeCount : null,
-      accessibleName: `${name}，${kind}，${activity}`}
+    return {
+      node, icon, kind, name, status, activity, activeCount: occurrences ? activeCount : null,
+      accessibleName: isEn ? `${name}, ${kind}, ${activity}` : `${name}，${kind}，${activity}`,
+    }
   })
 }
 
@@ -178,8 +220,9 @@ function shortText(value: string, limit: number) {
 }
 
 export function ProcessGraph({graph, executions, selectedNodeId, onSelectNode}: ProcessGraphProps) {
+  const {locale, isEn} = useTianjiLocale()
   const markerId = useId()
-  if (graph.nodes.length === 0) return <p>暂无流程图节点</p>
+  if (graph.nodes.length === 0) return <p>{isEn ? 'No process graph nodes' : '暂无流程图节点'}</p>
 
   const {positions, returnEdges, right, height} = graphLayout(graph)
   let sideLaneCount = 0
@@ -196,9 +239,9 @@ export function ProcessGraph({graph, executions, selectedNodeId, onSelectNode}: 
   const width = right + (sideLaneCount ? 244 : padding)
 
   return <details open className="process-graph">
-    <summary>流程图</summary>
-    <div className="process-graph-canvas" tabIndex={0} role="region" aria-label="流程图滚动区">
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="流程逻辑图">
+    <summary>{isEn ? 'Process Graph' : '流程图'}</summary>
+    <div className="process-graph-canvas" tabIndex={0} role="region" aria-label={isEn ? 'Process graph scroll area' : '流程图滚动区'}>
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label={isEn ? 'Process logic diagram' : '流程逻辑图'}>
         <defs>
           <marker id={markerId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
             <path d="M 0 0 L 8 4 L 0 8 Z" fill="#64748b" />
@@ -206,13 +249,13 @@ export function ProcessGraph({graph, executions, selectedNodeId, onSelectNode}: 
         </defs>
         {edges.map(({edge, returning, sideEdge, path, labelX, labelY}) =>
           <g key={edge.id} data-edge-id={edge.id} data-flow={returning ? 'return' : 'forward'} aria-hidden="true">
-            <title>{edge.label === null ? `${edge.source} → ${edge.target}` : `${edge.source} → ${edge.target}，${edge.label}`}</title>
+            <title>{edge.label === null ? `${edge.source} → ${edge.target}` : `${edge.source} → ${edge.target}${isEn ? ', ' : '，'}${edge.label}`}</title>
             <path d={path} fill="none" stroke="#64748b" strokeWidth="1.5"
               strokeDasharray={returning ? '5 4' : undefined} markerEnd={`url(#${markerId})`} />
             {edge.label !== null && <text x={labelX} y={labelY} textAnchor={sideEdge ? 'start' : 'middle'}
               fontSize="12" fill="#394a5e" stroke="white" strokeWidth="3" paintOrder="stroke">{shortText(edge.label, 13)}</text>}
           </g>)}
-        {describeGraphNodes(graph.nodes, executions).map(({node, icon, kind, name, status, activeCount, accessibleName}) => {
+        {describeGraphNodes(graph.nodes, executions, locale).map(({node, icon, kind, name, status, activeCount, accessibleName}) => {
           const position = positions.get(node.id)
           if (!position) return null
           const selected = selectedNodeId === node.id
@@ -235,7 +278,7 @@ export function ProcessGraph({graph, executions, selectedNodeId, onSelectNode}: 
               <text x="12" y="50" fontSize="12" fill="#394a5e">{shortText(kind, 15)}</text>
               <text x="12" y="69" fontSize="12" fill="#394a5e">{shortText(status, 9)}</text>
               {activeCount !== null && <text x={nodeWidth - 12} y="69" textAnchor="end" fontSize="12"
-                fill="#394a5e">活动 {activeCount}</text>}
+                fill="#394a5e">{isEn ? `Active ${activeCount}` : `活动 ${activeCount}`}</text>}
             </g>
           </g>
         })}

@@ -19,7 +19,7 @@ import {
   Tag,
   Typography,
 } from 'antd'
-import {useEffect, useMemo, useState} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 import {useNavigate} from 'react-router-dom'
 import {
   agentApi,
@@ -30,6 +30,7 @@ import {
   type YaoguangKnowledgeBase,
 } from '../api/agent'
 import {useAuth} from '../auth/AuthContext'
+import {useTianjiLocale, useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 
 export const RUN_STATUS_LABELS: Record<AgentRun['status'], string> = {
   CREATED: '已创建',
@@ -43,10 +44,112 @@ export const RUN_STATUS_LABELS: Record<AgentRun['status'], string> = {
   TIMED_OUT: '已超时',
 }
 
-export const RUN_STATUS_OPTIONS = (Object.keys(RUN_STATUS_LABELS) as AgentRun['status'][]).map(status => ({
-  value: status,
-  label: RUN_STATUS_LABELS[status],
-}))
+export const RUN_STATUS_LABELS_EN: Record<AgentRun['status'], string> = {
+  CREATED: 'Created',
+  QUEUED: 'Queued',
+  RUNNING: 'Running',
+  WAITING: 'Waiting',
+  SUSPENDED: 'Review Required',
+  COMPLETED: 'Completed',
+  FAILED: 'Failed',
+  CANCELLED: 'Cancelled',
+  TIMED_OUT: 'Timed Out',
+}
+
+export function getRunStatusLabel(status: AgentRun['status'], isEn: boolean): string {
+  return isEn ? RUN_STATUS_LABELS_EN[status] : RUN_STATUS_LABELS[status]
+}
+
+export function getRunStatusOptions(isEn: boolean) {
+  const labels = isEn ? RUN_STATUS_LABELS_EN : RUN_STATUS_LABELS
+  return (Object.keys(labels) as AgentRun['status'][]).map(status => ({
+    value: status,
+    label: labels[status],
+  }))
+}
+
+export const RUN_STATUS_OPTIONS = getRunStatusOptions(false)
+
+const I18N = {
+  'zh-CN': {
+    title: '运行记录',
+    loadError: '无法读取运行记录，请稍后重试。',
+    catalogError: '无法加载天枢 Agent 目录或瑶光知识库，请检查服务连通性后重试。',
+    execFailed: 'Agent 执行失败，请稍后重试。',
+    colStatus: '状态',
+    colDefinition: 'Agent 定义',
+    colVersion: '版本',
+    colCreatedAt: '创建时间',
+    colActions: '操作',
+    view: '查看',
+    launchPlayground: '发起 Agent 试运行',
+    refresh: '刷新',
+    emptyText: '暂无运行记录',
+    drawerTitle: '发起 Agent 试运行',
+    refreshCatalog: '刷新目录',
+    publishedAgentLabel: '天枢已发布 Agent',
+    publishedAgentPlaceholder: '请选择天枢 SI 已发布的 Agent',
+    tagModel: '模型: {model}',
+    tagVersion: '版本: v{version}',
+    enableRagLabel: '启用瑶光 RAG 混合检索工具 (yaoguang_knowledge_search)',
+    kbLabel: '指定瑶光知识库（留空则自动检索当前租户及平台公共知识库）',
+    kbPlaceholder: '默认自动发现全部有权限的知识库',
+    kbScopePublic: '平台公共',
+    kbScopeTenant: '租户私有',
+    kbDocCount: '{count} 篇',
+    promptLabel: '任务输入 / 提问内容',
+    promptPlaceholder: '例如：错误码 T1_RECON_9001 表示什么，标准处置步骤是什么？',
+    executingBtn: 'Agent Flow 执行中…',
+    executeBtn: '执行 Agent',
+    viewRunDetail: '查看运行详情',
+    descRunId: '运行 ID',
+    descModel: '模型',
+    descDuration: '耗时',
+    descTokenUsage: 'Token 用量',
+    toolCallsHeading: '工具调用轨迹 ({count})',
+    toolCallHits: '命中 {hits} 条 · {latency} ms',
+    citationsHeading: '瑶光知识库引用 ({count})',
+  },
+  'en-US': {
+    title: 'Agent Runs',
+    loadError: 'Unable to load agent runs. Please retry later.',
+    catalogError: 'Unable to load Tianshu Agent catalog or Yaoguang knowledge bases. Check service connectivity and retry.',
+    execFailed: 'Agent execution failed. Please retry later.',
+    colStatus: 'Status',
+    colDefinition: 'Agent Definition',
+    colVersion: 'Version',
+    colCreatedAt: 'Created At',
+    colActions: 'Actions',
+    view: 'View',
+    launchPlayground: 'Test Run Agent',
+    refresh: 'Refresh',
+    emptyText: 'No agent runs',
+    drawerTitle: 'Test Run Agent',
+    refreshCatalog: 'Refresh Catalog',
+    publishedAgentLabel: 'Published Tianshu Agent',
+    publishedAgentPlaceholder: 'Select a published Tianshu SI Agent',
+    tagModel: 'Model: {model}',
+    tagVersion: 'Version: v{version}',
+    enableRagLabel: 'Enable Yaoguang RAG Hybrid Search (yaoguang_knowledge_search)',
+    kbLabel: 'Target Yaoguang Knowledge Bases (leave blank to auto-search tenant & platform public KBs)',
+    kbPlaceholder: 'Auto-discover all accessible knowledge bases by default',
+    kbScopePublic: 'Platform Public',
+    kbScopeTenant: 'Tenant Private',
+    kbDocCount: '{count} docs',
+    promptLabel: 'Task Input / Prompt',
+    promptPlaceholder: 'e.g. What does error code T1_RECON_9001 mean and what is the standard remediation?',
+    executingBtn: 'Running Agent Flow…',
+    executeBtn: 'Run Agent',
+    viewRunDetail: 'View Run Details',
+    descRunId: 'Run ID',
+    descModel: 'Model',
+    descDuration: 'Duration',
+    descTokenUsage: 'Token Usage',
+    toolCallsHeading: 'Tool Call Trace ({count})',
+    toolCallHits: '{hits} hits · {latency} ms',
+    citationsHeading: 'Yaoguang Knowledge Citations ({count})',
+  },
+} as const satisfies BilingualDictionary
 
 export default function AgentRunsPage() {
   const {authorization} = useAuth('agent')
@@ -56,6 +159,9 @@ export default function AgentRunsPage() {
 
 function AgentRunsContent({tenant}: {tenant: string}) {
   const {embedded} = useEmbeddedWorkbench()
+  const {isEn, t} = useTianjiPageI18n('runs', I18N)
+  const tRef = useRef(t)
+  useEffect(() => { tRef.current = t }, [t])
   const navigate = useNavigate()
   const [page, setPage] = useState<AgentRunPage>()
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
@@ -85,7 +191,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
     }).catch(failure => {
       if (!controller.signal.aborted && !isAbort(failure)) {
         setPage(undefined)
-        setLoadError('无法读取运行记录，请稍后重试。')
+        setLoadError(tRef.current('loadError'))
       }
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
@@ -117,7 +223,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       setSelectedAgentKey(prev => prev && agents.some(a => a.resourceKey === prev) ? prev : agents[0]?.resourceKey)
     }).catch(failure => {
       if (!controller.signal.aborted && !isAbort(failure)) {
-        setCatalogError('无法加载天枢 Agent 目录或瑶光知识库，请检查服务连通性后重试。')
+        setCatalogError(tRef.current('catalogError'))
       }
     }).finally(() => {
       if (!controller.signal.aborted) setCatalogLoading(false)
@@ -163,7 +269,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       setExecResult(res)
       refresh()
     } catch (failure) {
-      setExecError(failure instanceof Error ? failure.message : 'Agent 执行失败，请稍后重试。')
+      setExecError(failure instanceof Error ? failure.message : t('execFailed'))
     } finally {
       setExecuting(false)
     }
@@ -173,22 +279,22 @@ function AgentRunsContent({tenant}: {tenant: string}) {
 
   const columns: WorkspaceTableColumn<AgentRun>[] = useMemo(() => [
     {
-      title: '状态',
+      title: t('colStatus'),
       dataIndex: 'status',
       fieldType: 'enum',
-      filterOptions: RUN_STATUS_OPTIONS,
+      filterOptions: getRunStatusOptions(isEn),
       width: 130,
       render: (status: AgentRun['status']) => <StatusTag status={status} />,
     },
     {
-      title: 'Agent 定义',
+      title: t('colDefinition'),
       dataIndex: 'definitionKey',
       fieldType: 'text',
       strong: true,
       width: 220,
     },
     {
-      title: '版本',
+      title: t('colVersion'),
       dataIndex: 'definitionVersion',
       fieldType: 'number',
       align: 'right',
@@ -196,40 +302,40 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       width: 100,
     },
     {
-      title: '创建时间',
+      title: t('colCreatedAt'),
       dataIndex: 'createdAt',
       fieldType: 'datetime',
       width: 200,
       render: (value: string) => new Date(value).toLocaleString(),
     },
     {
-      title: '操作',
+      title: t('colActions'),
       key: 'actions',
       isAction: true,
       width: 100,
       render: (_, run) => (
         <Button size="small" type="link" onClick={() => navigate(`/runs/${encodeURIComponent(run.runId)}`)}>
-          查看
+          {t('view')}
         </Button>
       ),
     },
-  ], [navigate])
+  ], [isEn, navigate, t])
 
   return (
     <section
       aria-labelledby={embedded ? undefined : 'runs-title'}
-      aria-label={embedded ? '运行记录' : undefined}
+      aria-label={embedded ? t('title') : undefined}
       className="workspace-list-page"
     >
       {!embedded && (
         <div className="page-heading" style={{flex: '0 0 auto'}}>
           <div>
-            <Typography.Title id="runs-title" level={2}>运行记录</Typography.Title>
+            <Typography.Title id="runs-title" level={2}>{t('title')}</Typography.Title>
           </div>
         </div>
       )}
       <WorkspaceList
-        ariaLabel="运行记录"
+        ariaLabel={t('title')}
         preserveTableOnEmpty
         actions={(
           <Space>
@@ -238,10 +344,10 @@ function AgentRunsContent({tenant}: {tenant: string}) {
               icon={<PlayCircleOutlined aria-hidden="true" />}
               onClick={openPlayground}
             >
-              发起 Agent 试运行
+              {t('launchPlayground')}
             </Button>
-            <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label="刷新" onClick={refresh}>
-              刷新
+            <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label={t('refresh')} onClick={refresh}>
+              {t('refresh')}
             </Button>
           </Space>
         )}
@@ -256,7 +362,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
             rowKey="runId"
             loading={loading}
             dataSource={items}
-            locale={{emptyText: '暂无运行记录'}}
+            locale={{emptyText: t('emptyText')}}
             columns={columns}
           />
         )}
@@ -271,7 +377,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       />
 
       <Drawer
-        title="发起 Agent 试运行"
+        title={t('drawerTitle')}
         open={playgroundOpen}
         width={640}
         onClose={() => setPlaygroundOpen(false)}
@@ -282,7 +388,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
             loading={catalogLoading}
             onClick={triggerCatalogRefresh}
           >
-            刷新目录
+            {t('refreshCatalog')}
           </Button>
         )}
       >
@@ -291,12 +397,12 @@ function AgentRunsContent({tenant}: {tenant: string}) {
 
           <div>
             <Typography.Text strong style={{display: 'block', marginBottom: 6}}>
-              天枢已发布 Agent
+              {t('publishedAgentLabel')}
             </Typography.Text>
             <Select
               style={{width: '100%'}}
               loading={catalogLoading}
-              placeholder="请选择天枢 SI 已发布的 Agent"
+              placeholder={t('publishedAgentPlaceholder')}
               value={selectedAgentKey}
               options={siAgents.map(a => ({
                 value: a.resourceKey,
@@ -310,8 +416,8 @@ function AgentRunsContent({tenant}: {tenant: string}) {
             />
             {selectedAgent && (
               <Space wrap size={[6, 6]} style={{marginTop: 8}}>
-                <Tag color="blue">模型: {selectedAgent.modelKey}</Tag>
-                <Tag color="purple">版本: v{selectedAgent.version}</Tag>
+                <Tag color="blue">{t('tagModel', {model: selectedAgent.modelKey})}</Tag>
+                <Tag color="purple">{t('tagVersion', {version: selectedAgent.version})}</Tag>
                 {selectedAgent.promptKeys.map(k => <Tag key={`p-${k}`}>Prompt: {k}</Tag>)}
                 {selectedAgent.skillKeys.map(k => <Tag key={`s-${k}`} color="cyan">Skill: {k}</Tag>)}
                 {selectedAgent.mcpServerKeys.map(k => <Tag key={`m-${k}`} color="geekblue">MCP: {k}</Tag>)}
@@ -320,25 +426,25 @@ function AgentRunsContent({tenant}: {tenant: string}) {
           </div>
 
           <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
-            <Typography.Text strong>启用瑶光 RAG 混合检索工具 (yaoguang_knowledge_search)</Typography.Text>
+            <Typography.Text strong>{t('enableRagLabel')}</Typography.Text>
             <Switch checked={enableRag} onChange={setEnableRag} />
           </div>
 
           {enableRag && (
             <div>
               <Typography.Text strong style={{display: 'block', marginBottom: 6}}>
-                指定瑶光知识库（留空则自动检索当前租户及平台公共知识库）
+                {t('kbLabel')}
               </Typography.Text>
               <Select
                 mode="multiple"
                 allowClear
                 style={{width: '100%'}}
                 loading={catalogLoading}
-                placeholder="默认自动发现全部有权限的知识库"
+                placeholder={t('kbPlaceholder')}
                 value={selectedKbIds}
                 options={knowledgeBases.map(kb => ({
                   value: kb.id,
-                  label: `${kb.name} (${kb.kbScope === 'PLATFORM_PUBLIC' ? '平台公共' : '租户私有'} · ${kb.documentCount} 篇)`,
+                  label: `${kb.name} (${kb.kbScope === 'PLATFORM_PUBLIC' ? t('kbScopePublic') : t('kbScopeTenant')} · ${t('kbDocCount', {count: kb.documentCount})})`,
                 }))}
                 onChange={setSelectedKbIds}
               />
@@ -347,11 +453,11 @@ function AgentRunsContent({tenant}: {tenant: string}) {
 
           <div>
             <Typography.Text strong style={{display: 'block', marginBottom: 6}}>
-              任务输入 / 提问内容
+              {t('promptLabel')}
             </Typography.Text>
             <Input.TextArea
               rows={4}
-              placeholder="例如：错误码 T1_RECON_9001 表示什么，标准处置步骤是什么？"
+              placeholder={t('promptPlaceholder')}
               value={promptText}
               onChange={e => setPromptText(e.target.value)}
             />
@@ -365,7 +471,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
             onClick={() => void handleRunSiAgent()}
             block
           >
-            {executing ? 'Agent Flow 执行中…' : '执行 Agent'}
+            {executing ? t('executingBtn') : t('executeBtn')}
           </Button>
 
           {execError && <Alert type="error" showIcon title={execError} />}
@@ -389,7 +495,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
                     navigate(`/runs/${encodeURIComponent(execResult.runId)}`)
                   }}
                 >
-                  查看运行详情
+                  {t('viewRunDetail')}
                 </Button>
               )}
             >
@@ -398,10 +504,10 @@ function AgentRunsContent({tenant}: {tenant: string}) {
               </Typography.Paragraph>
 
               <Descriptions size="small" column={2} bordered>
-                <Descriptions.Item label="运行 ID">{execResult.runId}</Descriptions.Item>
-                <Descriptions.Item label="模型">{execResult.modelName}</Descriptions.Item>
-                <Descriptions.Item label="耗时">{execResult.durationMs} ms</Descriptions.Item>
-                <Descriptions.Item label="Token 用量">
+                <Descriptions.Item label={t('descRunId')}>{execResult.runId}</Descriptions.Item>
+                <Descriptions.Item label={t('descModel')}>{execResult.modelName}</Descriptions.Item>
+                <Descriptions.Item label={t('descDuration')}>{execResult.durationMs} ms</Descriptions.Item>
+                <Descriptions.Item label={t('descTokenUsage')}>
                   {execResult.usage.inputTokens} in / {execResult.usage.outputTokens} out ({execResult.usage.totalTokens} total)
                 </Descriptions.Item>
               </Descriptions>
@@ -410,7 +516,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
                 <>
                   <Divider style={{margin: '12px 0'}} />
                   <Typography.Text strong style={{display: 'block', marginBottom: 6}}>
-                    工具调用轨迹 ({execResult.toolCalls.length})
+                    {t('toolCallsHeading', {count: execResult.toolCalls.length})}
                   </Typography.Text>
                   <Space direction="vertical" size={6} style={{width: '100%'}}>
                     {execResult.toolCalls.map((call, idx) => (
@@ -418,7 +524,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
                         <Space wrap>
                           <Tag color="cyan">{call.toolName}</Tag>
                           <Tag color={call.status === 'OK' ? 'success' : 'warning'}>{call.status}</Tag>
-                          <span>命中 {call.hitCount} 条 · {call.latencyMs} ms</span>
+                          <span>{t('toolCallHits', {hits: call.hitCount, latency: call.latencyMs})}</span>
                         </Space>
                         <div style={{marginTop: 4, color: '#475569', fontFamily: 'monospace', wordBreak: 'break-all'}}>
                           {call.argumentsJson}
@@ -433,7 +539,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
                 <>
                   <Divider style={{margin: '12px 0'}} />
                   <Typography.Text strong style={{display: 'block', marginBottom: 6}}>
-                    瑶光知识库引用 ({execResult.citations.length})
+                    {t('citationsHeading', {count: execResult.citations.length})}
                   </Typography.Text>
                   <Space direction="vertical" size={6} style={{width: '100%'}}>
                     {execResult.citations.map((cit, idx) => (
@@ -459,6 +565,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
 }
 
 export function StatusTag({status}: {status: AgentRun['status']}) {
+  const {isEn} = useTianjiLocale()
   const colors: Partial<Record<AgentRun['status'], string>> = {
     COMPLETED: 'success',
     FAILED: 'error',
@@ -468,7 +575,7 @@ export function StatusTag({status}: {status: AgentRun['status']}) {
     WAITING: 'warning',
     SUSPENDED: 'warning',
   }
-  return <Tag color={colors[status]} style={{margin: 0}}>{RUN_STATUS_LABELS[status]}</Tag>
+  return <Tag color={colors[status]} style={{margin: 0}}>{getRunStatusLabel(status, isEn)}</Tag>
 }
 
 const isAbort = (failure: unknown): boolean => failure instanceof DOMException && failure.name === 'AbortError'
