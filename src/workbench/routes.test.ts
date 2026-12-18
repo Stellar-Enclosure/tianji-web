@@ -42,8 +42,9 @@ const makeChecker = (codes: string[]) => {
 }
 
 describe('tianjiWorkbenchRoutes', () => {
-  it('registers all 15 Spec §12.1 routes including legacy handoffs and excludes OAuth callbacks', () => {
+  it('registers all 16 Spec §12.1 routes including dashboard and legacy handoffs and excludes OAuth callbacks', () => {
     expect(tianjiWorkbenchRoutes.map((route) => route.pattern)).toEqual([
+      '/dashboard',
       '/process-definitions',
       '/process-definitions/new',
       '/process-definitions/drafts/:draftId',
@@ -78,6 +79,7 @@ describe('tianjiWorkbenchRoutes', () => {
     ])
     const pages = buildTianjiCatalogPages(full)
     expect(pages.map((page) => page.pattern)).toEqual([
+      '/dashboard',
       '/process-definitions',
       '/operations/process-releases',
       '/operations/process-correlations',
@@ -92,6 +94,7 @@ describe('tianjiWorkbenchRoutes', () => {
 
     const readOnlyProcess = makeChecker(['TIANJI_PROCESS_READ'])
     expect(buildTianjiCatalogPages(readOnlyProcess).map((page) => page.pattern)).toEqual([
+      '/dashboard',
       '/operations/process-correlations',
       '/process-instances',
     ])
