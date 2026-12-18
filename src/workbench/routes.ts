@@ -27,16 +27,6 @@ export interface TianjiPermissionChecker {
 
 export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
   {
-    id: 'tianji.page.dashboard',
-    resourceKey: 'tianji.app.console',
-    pattern: '/dashboard',
-    title: '概览报表',
-    titleEn: 'Overview & Reports',
-    navVisible: true,
-    identityParams: [],
-    queryKeys: [],
-  },
-  {
     id: 'tianji.page.processDefinitions',
     resourceKey: 'tianji.page.processDefinitions',
     pattern: '/process-definitions',
@@ -225,7 +215,6 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
 ] as const
 
 const catalogOrder: readonly string[] = [
-  'tianji.page.dashboard',
   'tianji.page.processDefinitions',
   'tianji.page.processReleases',
   'tianji.page.processCorrelations',

@@ -8,6 +8,7 @@ import {
   RobotOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
+import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {
   Alert,
   Button,
@@ -254,7 +255,18 @@ function SvgDonutChart({
 export default function DashboardPage() {
   const { authorization, allows } = useAuth()
   const { isEn, t } = useTianjiPageI18n('dashboard', DASHBOARD_I18N)
+  const { embedded, requestNavigation } = useEmbeddedWorkbench()
   const navigate = useNavigate()
+  const openRoute = (target: string) => {
+    const qIndex = target.indexOf('?')
+    const path = qIndex >= 0 ? target.slice(0, qIndex) : target
+    const search = qIndex >= 0 ? target.slice(qIndex) : ''
+    if (embedded) {
+      requestNavigation('push', { path, search })
+      return
+    }
+    navigate(target)
+  }
 
   const tenantId = authorization?.identity.tenantId ?? ''
   const canReadDrafts = allows('tianji.page.processDefinitions')
@@ -455,11 +467,22 @@ export default function DashboardPage() {
       dataIndex: 'definitionKey',
       key: 'definitionKey',
       ellipsis: true,
-      render: (key: string, row) => (
-        <Link to={`/process-definitions/drafts/${encodeURIComponent(row.draftId)}`}>
-          <Typography.Text code>{key}</Typography.Text>
-        </Link>
-      ),
+      render: (key: string, row) => {
+        const target = `/process-definitions/drafts/${encodeURIComponent(row.draftId)}`
+        return (
+          <Link
+            to={target}
+            onClick={(e) => {
+              if (embedded) {
+                e.preventDefault()
+                openRoute(target)
+              }
+            }}
+          >
+            <Typography.Text code>{key}</Typography.Text>
+          </Link>
+        )
+      },
     },
     {
       title: t('colTitle'),
@@ -494,11 +517,22 @@ export default function DashboardPage() {
       dataIndex: 'runId',
       key: 'runId',
       ellipsis: true,
-      render: (id: string) => (
-        <Link to={`/runs/${encodeURIComponent(id)}`}>
-          <Typography.Text code>{id}</Typography.Text>
-        </Link>
-      ),
+      render: (id: string) => {
+        const target = `/runs/${encodeURIComponent(id)}`
+        return (
+          <Link
+            to={target}
+            onClick={(e) => {
+              if (embedded) {
+                e.preventDefault()
+                openRoute(target)
+              }
+            }}
+          >
+            <Typography.Text code>{id}</Typography.Text>
+          </Link>
+        )
+      },
     },
     {
       title: t('colDefKey'),
@@ -599,7 +633,7 @@ export default function DashboardPage() {
                 size="small"
                 extra={
                   canReadDrafts ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/process-definitions')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/process-definitions')}>
                       <RightOutlined />
                     </Button>
                   ) : undefined
@@ -623,7 +657,7 @@ export default function DashboardPage() {
                 size="small"
                 extra={
                   canReadDrafts ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/process-definitions')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/process-definitions')}>
                       <RightOutlined />
                     </Button>
                   ) : undefined
@@ -647,7 +681,7 @@ export default function DashboardPage() {
                 size="small"
                 extra={
                   canReadRuns ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/runs')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/runs')}>
                       <RightOutlined />
                     </Button>
                   ) : undefined
@@ -671,7 +705,7 @@ export default function DashboardPage() {
                 size="small"
                 extra={
                   canReadRuns ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/runs')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/runs')}>
                       <RightOutlined />
                     </Button>
                   ) : undefined
@@ -695,7 +729,7 @@ export default function DashboardPage() {
                 size="small"
                 extra={
                   canReadRuns ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/runs?status=FAILED')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/runs?status=FAILED')}>
                       <RightOutlined />
                     </Button>
                   ) : undefined
@@ -743,7 +777,7 @@ export default function DashboardPage() {
                 title={t('chartTaxonomyTitle')}
                 extra={
                   canReadDrafts ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/process-definitions')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/process-definitions')}>
                       {t('viewAll')}
                     </Button>
                   ) : undefined
@@ -818,7 +852,7 @@ export default function DashboardPage() {
                 title={t('recentDraftsTitle')}
                 extra={
                   canReadDrafts ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/process-definitions')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/process-definitions')}>
                       {t('viewAll')}
                     </Button>
                   ) : undefined
@@ -843,7 +877,7 @@ export default function DashboardPage() {
                 title={t('recentRunsTitle')}
                 extra={
                   canReadRuns ? (
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => navigate('/runs')}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => openRoute('/runs')}>
                       {t('viewAll')}
                     </Button>
                   ) : undefined

@@ -1,4 +1,4 @@
-import {AppstoreOutlined, AuditOutlined, BarChartOutlined, FileSearchOutlined, FileTextOutlined, FolderOpenOutlined, LogoutOutlined, WarningOutlined} from '@ant-design/icons'
+import {AppstoreOutlined, AuditOutlined, FileSearchOutlined, FileTextOutlined, FolderOpenOutlined, LogoutOutlined, WarningOutlined} from '@ant-design/icons'
 import {
   bridgeFail,
   bridgeOk,
@@ -42,7 +42,6 @@ interface WujieWorkbenchWindow extends Window {
 const SHELL_I18N = {
   'zh-CN': {
     platformName: '天机 · 智能编排',
-    navDashboard: '概览报表',
     navProcessDefinitions: '流程设计',
     navProcessReleases: '流程发布元数据',
     navProcessCorrelations: '流程关联查询',
@@ -90,7 +89,6 @@ const SHELL_I18N = {
   },
   'en-US': {
     platformName: 'Tianji · Orchestration',
-    navDashboard: 'Overview & Reports',
     navProcessDefinitions: 'Process Design',
     navProcessReleases: 'Process Release Metadata',
     navProcessCorrelations: 'Process Correlation Lookup',
@@ -213,10 +211,9 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
           ),
           errorElement: <RouteErrorView />,
           children: [
-            {index: true, element: <Navigate replace to="/dashboard" />},
-            {path: 'workbench', element: <Navigate replace to="/dashboard" />},
+            {index: true, element: <Navigate replace to="/workbench" />},
+            {path: 'workbench', element: <RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>},
             {path: '__workbench/idle', element: null},
-            {path: 'dashboard', element: <RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>},
             {path: 'process-definitions', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/new', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/drafts/:draftId', element: <RequireResource resource="tianji.page.processDraftEditor"><ProcessDraftEditorPage /></RequireResource>},
@@ -271,15 +268,21 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
       return bridgeOk()
     }
     const rawPath = presentation.target.path
-    const resolvedPath = !rawPath || rawPath === '/' || rawPath === '/workbench' ? '/dashboard' : rawPath
-    const matched = matchTianjiRoute(resolvedPath)
+    if (!rawPath || rawPath === '/' || rawPath === '/workbench') {
+      if (!allows('tianji.app.console')) {
+        return bridgeFail('DENIED')
+      }
+      await navigate(`/workbench${presentation.target.search ?? ''}`, {replace: true})
+      return bridgeOk()
+    }
+    const matched = matchTianjiRoute(rawPath)
     if (!matched) {
       return bridgeFail('NOT_FOUND')
     }
     if (!matched.route.legacyHandoff && !canAccessTianjiRoute({allows}, matched.route)) {
       return bridgeFail('DENIED')
     }
-    await navigate(`${resolvedPath}${presentation.target.search ?? ''}`, {replace: true})
+    await navigate(`${rawPath}${presentation.target.search ?? ''}`, {replace: true})
     return bridgeOk()
   }, [allows, navigate])
 
@@ -406,7 +409,7 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
   return <Routes>
     <Route element={<Shell />}>
       <Route index element={landing ? <Navigate to={landing} replace /> : <Result status="403" title={t('noAccessiblePages')} />} />
-      <Route path="/dashboard" element={<RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>} />
+      <Route path="/workbench" element={<RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>} />
       <Route path="/process-definitions" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/new" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/drafts/:draftId" element={<RequireResource resource="tianji.page.processDraftEditor"><ProcessDraftEditorPage /></RequireResource>} />
@@ -476,8 +479,6 @@ function Shell({children}: {children?: ReactNode} = {}) {
   const config: EnterpriseLayoutConfig = {
     platformName: t('platformName'),
     navigation: [
-      ...(allows('tianji.app.console') ? [{key: 'dashboard', label: t('navDashboard'), path: '/dashboard',
-        activePathPrefixes: ['/dashboard'], icon: <BarChartOutlined />}] : []),
       ...(allows('tianji.menu.processDefinitions') ? [{key: 'processDefinitions', label: t('navProcessDefinitions'), path: '/process-definitions',
         activePathPrefixes: ['/process-definitions'], icon: <FolderOpenOutlined />}] : []),
       ...(allows('tianji.menu.processReleases') ? [{key: 'processReleases', label: t('navProcessReleases'), path: '/operations/process-releases',

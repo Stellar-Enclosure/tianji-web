@@ -129,7 +129,7 @@ describe('Tianji DashboardPage', () => {
     vi.spyOn(agentApi, 'listKnowledgeBases').mockResolvedValue([])
 
     render(
-      <MemoryRouter initialEntries={['/dashboard']}>
+      <MemoryRouter initialEntries={['/workbench']}>
         <DashboardPage />
       </MemoryRouter>,
     )
@@ -157,7 +157,7 @@ describe('Tianji DashboardPage', () => {
     vi.spyOn(agentApi, 'listKnowledgeBases').mockResolvedValue([])
 
     render(
-      <MemoryRouter initialEntries={['/dashboard']}>
+      <MemoryRouter initialEntries={['/workbench']}>
         <DashboardPage />
       </MemoryRouter>,
     )
