@@ -213,9 +213,9 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
           ),
           errorElement: <RouteErrorView />,
           children: [
-            {index: true, element: <Navigate replace to="/dashboard" />},
-            {path: 'workbench', element: <Navigate replace to="/dashboard" />},
-            {path: 'dashboard', element: <RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>},
+            {index: true, element: <Navigate replace to="/workbench" />},
+            {path: 'dashboard', element: <Navigate replace to="/workbench" />},
+            {path: 'workbench', element: <RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>},
             {path: '__workbench/idle', element: null},
             {path: 'process-definitions', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/new', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
@@ -271,7 +271,10 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
       return bridgeOk()
     }
     const rawPath = presentation.target.path
-    const targetPath = !rawPath || rawPath === '/' || rawPath === '/workbench' ? '/dashboard' : rawPath
+    const targetPath =
+      !rawPath || rawPath === '/' || rawPath === '/dashboard' || rawPath === '/workbench'
+        ? '/workbench'
+        : rawPath
     const matched = matchTianjiRoute(targetPath)
     if (!matched) {
       return bridgeFail('NOT_FOUND')
@@ -405,9 +408,9 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
   const landing = landingPages.find(([resource]) => allows(resource))?.[1]
   return <Routes>
     <Route element={<Shell />}>
-      <Route index element={landing ? <Navigate to="/dashboard" replace /> : <Result status="403" title={t('noAccessiblePages')} />} />
-      <Route path="/workbench" element={<Navigate to="/dashboard" replace />} />
-      <Route path="/dashboard" element={<RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>} />
+      <Route index element={landing ? <Navigate to="/workbench" replace /> : <Result status="403" title={t('noAccessiblePages')} />} />
+      <Route path="/dashboard" element={<Navigate to="/workbench" replace />} />
+      <Route path="/workbench" element={<RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>} />
       <Route path="/process-definitions" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/new" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/drafts/:draftId" element={<RequireResource resource="tianji.page.processDraftEditor"><ProcessDraftEditorPage /></RequireResource>} />
@@ -477,8 +480,8 @@ function Shell({children}: {children?: ReactNode} = {}) {
   const config: EnterpriseLayoutConfig = {
     platformName: t('platformName'),
     navigation: [
-      ...(allows('tianji.app.console') ? [{key: 'dashboard', label: t('navDashboard'), path: '/dashboard',
-        activePathPrefixes: ['/dashboard', '/workbench'], icon: <DashboardOutlined />}] : []),
+      ...(allows('tianji.app.console') ? [{key: 'dashboard', label: t('navDashboard'), path: '/workbench',
+        activePathPrefixes: ['/workbench', '/dashboard'], icon: <DashboardOutlined />}] : []),
       ...(allows('tianji.menu.processDefinitions') ? [{key: 'processDefinitions', label: t('navProcessDefinitions'), path: '/process-definitions',
         activePathPrefixes: ['/process-definitions'], icon: <FolderOpenOutlined />}] : []),
       ...(allows('tianji.menu.processReleases') ? [{key: 'processReleases', label: t('navProcessReleases'), path: '/operations/process-releases',

@@ -29,7 +29,7 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
   {
     id: 'tianji.page.dashboard',
     resourceKey: 'tianji.app.console',
-    pattern: '/dashboard',
+    pattern: '/workbench',
     title: '编排运行总览',
     titleEn: 'Orchestration Overview',
     navVisible: true,
@@ -279,7 +279,8 @@ const sortedRoutes = [...tianjiWorkbenchRoutes].sort(
 )
 
 export const matchTianjiRoute = (path: string): TianjiRouteMatch | null => {
-  const normalized = path.split('?')[0] ?? path
+  const raw = path.split('?')[0] ?? path
+  const normalized = raw === '/' || raw === '/dashboard' ? '/workbench' : raw
   for (const route of sortedRoutes) {
     const routeSegments = route.pattern.split('/').filter(Boolean)
     const pathSegments = normalized.split('/').filter(Boolean)
