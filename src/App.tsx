@@ -2,6 +2,7 @@ import {AppstoreOutlined, AuditOutlined, DashboardOutlined, FileSearchOutlined, 
 import {
   bridgeFail,
   bridgeOk,
+  DashboardLoading,
   EmbeddedWorkbench,
   EnterpriseLayout,
   type EnterpriseLayoutConfig,
@@ -287,7 +288,7 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
   }, [allows, navigate])
 
   const body = status === 'loading'
-    ? <SessionLoading />
+    ? <div style={{width: '100%', height: '100%', padding: 12, boxSizing: 'border-box', overflowY: 'auto'}}><SessionLoading /></div>
     : status !== 'ready'
       ? (
         <main className="auth-shell">
@@ -376,9 +377,45 @@ function LegacyBusinessHandoff({canReturn = false}: {canReturn?: boolean}) {
   </Card></main>
 }
 
+function isDashboardPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/'
+  return normalized === '/' || normalized === '/workbench' || normalized === '/dashboard' || normalized === '/overview'
+}
+
 function SessionLoading() {
   const {locale} = useTianjiLocale()
-  return <div role="status" aria-live="polite" style={{padding: 24}}><Spin description={SHELL_I18N[locale].verifyingSession} /></div>
+  const {pathname} = useLocation()
+  const description = SHELL_I18N[locale].verifyingSession
+  if (isDashboardPath(pathname)) {
+    return (
+      <DashboardLoading
+        loading
+        description={description}
+        kpiCount={6}
+        chartColumns={[14, 10]}
+        tableColumns={[12, 12]}
+      />
+    )
+  }
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        flex: '1 1 0%',
+        width: '100%',
+        height: '100%',
+        minHeight: 320,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+        boxSizing: 'border-box',
+      }}
+    >
+      <Spin size="large" description={description} />
+    </div>
+  )
 }
 
 function SessionRoutes({legacy}: {legacy: boolean}) {
