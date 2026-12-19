@@ -8,7 +8,7 @@ import {
   RobotOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
-import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import { DashboardLoading, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {
   Alert,
   Button,
@@ -19,7 +19,6 @@ import {
   Row,
   Segmented,
   Space,
-  Spin,
   Statistic,
   Table,
   Tag,
@@ -621,11 +620,13 @@ export default function DashboardPage() {
         />
       )}
 
-      {loading && drafts.length === 0 && runs.length === 0 && groups.length === 0 ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: 64 }}>
-          <Spin />
-        </div>
-      ) : (
+      <DashboardLoading
+        loading={loading && drafts.length === 0 && runs.length === 0 && groups.length === 0}
+        refreshing={loading && (drafts.length > 0 || runs.length > 0 || groups.length > 0)}
+        kpiCount={6}
+        chartColumns={[14, 10]}
+        tableColumns={[12, 12]}
+      >
         <>
           <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
             <Col xs={12} sm={8} lg={4}>
@@ -897,7 +898,7 @@ export default function DashboardPage() {
             </Col>
           </Row>
         </>
-      )}
+      </DashboardLoading>
     </section>
   )
 }
