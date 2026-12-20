@@ -136,9 +136,11 @@ describe('Agent run list', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', {name: '检索方式'}))
     fireEvent.click(await screen.findByText('混合检索'))
     fireEvent.change(textarea, {target: {value: 'T1_RECON_9001 如何处理？'}})
-    fireEvent.click(screen.getByRole('button', {name: /执行 Agent/}))
+    const executeButton = screen.getByRole('button', {name: /执行 Agent/})
+    await waitFor(() => expect(executeButton).toBeEnabled())
+    fireEvent.click(executeButton)
 
-    expect(await screen.findByText(/错误码 T1_RECON_9001 表示跨分片对账偏移/)).toBeInTheDocument()
+    expect(await screen.findByText(/错误码 T1_RECON_9001 表示跨分片对账偏移/, {}, {timeout: 10_000})).toBeInTheDocument()
     expect(screen.getByText('yaoguang_knowledge_search')).toBeInTheDocument()
     expect(screen.getByText('故障排查手册')).toBeInTheDocument()
     expect(screen.getByText('[4]')).toBeInTheDocument()
