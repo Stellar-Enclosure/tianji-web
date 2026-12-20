@@ -109,6 +109,7 @@ describe('Agent run list', () => {
         status: 'OK',
       }],
       citations: [{
+        citationIndex: 4,
         kbId: '9001',
         kbName: '星垣平台知识库',
         kbScope: 'PLATFORM_PUBLIC',
@@ -122,6 +123,7 @@ describe('Agent run list', () => {
       }],
       usage: {inputTokens: 120, outputTokens: 45, totalTokens: 165},
       durationMs: 420,
+      ragExecution: {requestedMode: 'AGENTIC', effectiveMode: 'AGENTIC', searchMode: 'HYBRID', rounds: 2, toolCalls: 2, stopReason: 'SUFFICIENT_EVIDENCE', degraded: true},
     })
 
     render(view())
@@ -129,16 +131,25 @@ describe('Agent run list', () => {
     await waitFor(() => expect(agentApi.listSiAgents).toHaveBeenCalledWith('20', expect.any(AbortSignal)))
 
     const textarea = await screen.findByPlaceholderText(/错误码 T1_RECON_9001/)
+    fireEvent.mouseDown(screen.getByRole('combobox', {name: 'RAG 编排模式'}))
+    fireEvent.click(await screen.findByText('Agentic · 按证据补检'))
+    fireEvent.mouseDown(screen.getByRole('combobox', {name: '检索方式'}))
+    fireEvent.click(await screen.findByText('混合检索'))
     fireEvent.change(textarea, {target: {value: 'T1_RECON_9001 如何处理？'}})
     fireEvent.click(screen.getByRole('button', {name: /执行 Agent/}))
 
     expect(await screen.findByText(/错误码 T1_RECON_9001 表示跨分片对账偏移/)).toBeInTheDocument()
     expect(screen.getByText('yaoguang_knowledge_search')).toBeInTheDocument()
     expect(screen.getByText('故障排查手册')).toBeInTheDocument()
+    expect(screen.getByText('[4]')).toBeInTheDocument()
+    expect(screen.getByText('检索已降级')).toBeInTheDocument()
+    expect(screen.getByText(/SUFFICIENT_EVIDENCE/)).toBeInTheDocument()
     expect(agentApi.executeSiAgent).toHaveBeenCalledWith('20', expect.objectContaining({
       agentKey: 'enterprise-knowledge-assistant',
       prompt: 'T1_RECON_9001 如何处理？',
       enableRag: true,
+      orchestrationMode: 'AGENTIC',
+      searchMode: 'HYBRID',
     }))
   })
 })

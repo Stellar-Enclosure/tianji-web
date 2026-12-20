@@ -87,11 +87,14 @@ export type SiAgentToolTrace = Readonly<{
 }>
 
 export type YaoguangCitation = Readonly<{
+  citationIndex?: number
   kbId: string
   kbName: string
   kbScope: string
   chunkId: string
   documentId: string
+  documentRevisionId?: string
+  sourceHash?: string
   title: string
   fileName: string
   headingPath: string
@@ -99,7 +102,20 @@ export type YaoguangCitation = Readonly<{
   score: number
 }>
 
+export type RagOrchestrationMode = 'WORKFLOW' | 'AGENTIC' | 'AUTO'
+export type RagSearchMode = 'HYBRID' | 'VECTOR' | 'KEYWORD'
+export interface RagExecutionReport {
+  readonly requestedMode: string
+  readonly effectiveMode: string
+  readonly searchMode: string
+  readonly rounds: number
+  readonly toolCalls: number
+  readonly stopReason: string
+  readonly degraded: boolean
+}
+
 export type SiAgentExecutionResult = Readonly<{
+  ragExecution?: RagExecutionReport
   runId: string
   status: string
   agentKey: string
@@ -121,6 +137,8 @@ export type ExecuteSiAgentRequest = Readonly<{
   prompt: string
   kbIds?: readonly string[]
   enableRag?: boolean
+  orchestrationMode?: RagOrchestrationMode
+  searchMode?: RagSearchMode
   topK?: number
 }>
 

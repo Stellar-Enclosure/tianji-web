@@ -23,6 +23,8 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {useNavigate} from 'react-router-dom'
 import {
   agentApi,
+  type RagOrchestrationMode,
+  type RagSearchMode,
   type AgentRun,
   type AgentRunPage,
   type SiAgentExecutionResult,
@@ -91,7 +93,15 @@ const I18N = {
     publishedAgentPlaceholder: '请选择天枢 SI 已发布的 Agent',
     tagModel: '模型: {model}',
     tagVersion: '版本: v{version}',
-    enableRagLabel: '启用瑶光 RAG 混合检索工具 (yaoguang_knowledge_search)',
+    enableRagLabel: '启用知识检索',
+    ragMode: 'RAG 编排模式',
+    ragWorkflow: 'Workflow · 固定检索',
+    ragAgentic: 'Agentic · 按证据补检',
+    ragAuto: 'Auto · 按证据调度',
+    ragDefault: '沿用 Agent 发布策略',
+    searchMode: '检索方式', searchDefault: '沿用 Agent 检索策略',
+    hybrid: '混合检索', vector: '向量检索', keyword: '全文检索',
+    ragRounds: '检索轮数', ragCalls: '检索调用数', ragStop: '停止原因', ragDegraded: '检索已降级',
     kbLabel: '指定瑶光知识库（留空则自动检索当前租户及平台公共知识库）',
     kbPlaceholder: '默认自动发现全部有权限的知识库',
     kbScopePublic: '平台公共',
@@ -130,7 +140,15 @@ const I18N = {
     publishedAgentPlaceholder: 'Select a published Tianshu SI Agent',
     tagModel: 'Model: {model}',
     tagVersion: 'Version: v{version}',
-    enableRagLabel: 'Enable Yaoguang RAG Hybrid Search (yaoguang_knowledge_search)',
+    enableRagLabel: 'Enable knowledge retrieval',
+    ragMode: 'RAG orchestration mode',
+    ragWorkflow: 'Workflow · Fixed retrieval',
+    ragAgentic: 'Agentic · Evidence-driven retrieval',
+    ragAuto: 'Auto · Evidence-driven routing',
+    ragDefault: 'Published Agent policy',
+    searchMode: 'Search mode', searchDefault: 'Published search policy',
+    hybrid: 'Hybrid search', vector: 'Vector search', keyword: 'Full-text search',
+    ragRounds: 'Retrieval rounds', ragCalls: 'Retrieval calls', ragStop: 'Stop reason', ragDegraded: 'Retrieval degraded',
     kbLabel: 'Target Yaoguang Knowledge Bases (leave blank to auto-search tenant & platform public KBs)',
     kbPlaceholder: 'Auto-discover all accessible knowledge bases by default',
     kbScopePublic: 'Platform Public',
@@ -179,6 +197,8 @@ function AgentRunsContent({tenant}: {tenant: string}) {
   const [selectedAgentKey, setSelectedAgentKey] = useState<string>()
   const [selectedKbIds, setSelectedKbIds] = useState<string[]>([])
   const [enableRag, setEnableRag] = useState(true)
+  const [orchestrationMode, setOrchestrationMode] = useState<RagOrchestrationMode | undefined>()
+  const [searchMode, setSearchMode] = useState<RagSearchMode | undefined>()
   const [promptText, setPromptText] = useState('')
   const [executing, setExecuting] = useState(false)
   const [execError, setExecError] = useState<string>()
@@ -264,6 +284,8 @@ function AgentRunsContent({tenant}: {tenant: string}) {
         prompt: promptText.trim(),
         kbIds: selectedKbIds,
         enableRag,
+        orchestrationMode: enableRag ? orchestrationMode : undefined,
+        searchMode: enableRag ? searchMode : undefined,
         topK: 5,
       })
       setExecResult(res)
@@ -430,6 +452,17 @@ function AgentRunsContent({tenant}: {tenant: string}) {
             <Switch checked={enableRag} onChange={setEnableRag} />
           </div>
 
+          {enableRag && <Space wrap>
+            <Select<RagOrchestrationMode | 'PUBLISHED'> aria-label={t('ragMode')} value={orchestrationMode ?? 'PUBLISHED'} disabled={executing}
+              onChange={value => setOrchestrationMode(value === 'PUBLISHED' ? undefined : value)} style={{minWidth: 240}}
+              options={[
+                {value: 'PUBLISHED', label: t('ragDefault')}, {value: 'WORKFLOW', label: t('ragWorkflow')},
+                {value: 'AGENTIC', label: t('ragAgentic')}, {value: 'AUTO', label: t('ragAuto')},
+              ]} />
+            <Select<RagSearchMode | 'PUBLISHED'> aria-label={t('searchMode')} value={searchMode ?? 'PUBLISHED'} disabled={executing}
+              onChange={value => setSearchMode(value === 'PUBLISHED' ? undefined : value)}
+              options={[{value: 'PUBLISHED', label: t('searchDefault')}, {value: 'HYBRID', label: t('hybrid')}, {value: 'VECTOR', label: t('vector')}, {value: 'KEYWORD', label: t('keyword')}]} />
+          </Space>}
           {enableRag && (
             <div>
               <Typography.Text strong style={{display: 'block', marginBottom: 6}}>
@@ -503,6 +536,16 @@ function AgentRunsContent({tenant}: {tenant: string}) {
                 {execResult.answer}
               </Typography.Paragraph>
 
+              {execResult.ragExecution && <Space orientation="vertical" style={{width: '100%', marginBottom: 12}}>
+                {execResult.ragExecution.degraded && <Alert type="warning" showIcon title={t('ragDegraded')} />}
+                <Space wrap>
+                  <Tag>{execResult.ragExecution.requestedMode} → {execResult.ragExecution.effectiveMode}</Tag>
+                  <Tag>{execResult.ragExecution.searchMode}</Tag>
+                  <Tag>{t('ragRounds')} {execResult.ragExecution.rounds}</Tag>
+                  <Tag>{t('ragCalls')} {execResult.ragExecution.toolCalls}</Tag>
+                  <Tag>{t('ragStop')} · {execResult.ragExecution.stopReason}</Tag>
+                </Space>
+              </Space>}
               <Descriptions size="small" column={2} bordered>
                 <Descriptions.Item label={t('descRunId')}>{execResult.runId}</Descriptions.Item>
                 <Descriptions.Item label={t('descModel')}>{execResult.modelName}</Descriptions.Item>
@@ -545,6 +588,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
                     {execResult.citations.map((cit, idx) => (
                       <div key={idx} style={{padding: 8, background: '#fafbfd', border: '1px solid #e2e8f0', borderRadius: 6, fontSize: 12}}>
                         <Space wrap style={{marginBottom: 4}}>
+                          <Tag>[{cit.citationIndex ?? idx + 1}]</Tag>
                           <Typography.Text strong>{cit.title || cit.fileName}</Typography.Text>
                           {cit.kbName && <Tag color="blue">{cit.kbName}</Tag>}
                           <Tag>chunk:{cit.chunkId}</Tag>

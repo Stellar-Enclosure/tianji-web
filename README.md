@@ -53,3 +53,7 @@ npm run build
 The build validates the declared UI resources, permissions and API references, then embeds `permission-build.json` in `dist/`. The checked-in `LOCAL_UNCOMMITTED` toolchain lock is for same-batch local verification only; it does not register or activate permissions and is not a production release pin. Production delivery requires a reviewed pinned toolchain, matching contract, explicit build identity and the platform's separate registration, activation and grant procedures. No credentials belong in these files or build arguments.
 
 The Agent API and runtime are disabled by default in the service until their deployment and execution dependencies are configured. Mock-based tests and a successful static build do not establish real gateway, browser, model or service acceptance.
+
+## RAG execution modes
+
+The SI Agent playground supports the published Agent policy or an explicit Workflow, Agentic or Auto orchestration mode and Hybrid, Vector or Keyword retrieval. The request uses `orchestrationMode` and `searchMode`; the server applies the published policy and execution limits. Returned `ragExecution` metadata shows the effective mode, retrieval rounds, tool calls, stop reason and degraded execution. The existing run events and citations remain the source of execution evidence.
