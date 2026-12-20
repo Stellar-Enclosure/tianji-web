@@ -1,7 +1,10 @@
 import {SearchOutlined} from '@ant-design/icons'
 import {
   ApiError,
+  DEFAULT_WORKSPACE_PAGE_SIZE,
+  DEFAULT_WORKSPACE_PAGE_SIZE_OPTIONS,
   WorkspaceList,
+  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
@@ -257,7 +260,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [state, setState] = useState<LookupState>({phase: 'idle'})
   const [pageNo, setPageNo] = useState(1)
-  const [pageSize, setPageSize] = useState(20)
+  const [pageSize, setPageSize] = useState(DEFAULT_WORKSPACE_PAGE_SIZE)
   const read = useRef<AbortController | null>(null)
   const sequence = useRef(0)
 
@@ -621,38 +624,59 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
               if (first) form.focusField(first.name)
             }}
           >
-            <Form.Item label={t('formatLabel')}>
-              <Select
-                aria-label={t('formatLabel')}
-                value={mode}
-                style={{width: 160}}
-                options={[{value: 'v1', label: t('formatV1')}, {value: 'v2', label: t('formatV2')}]}
-                onChange={(value: 'v1' | 'v2') => changeMode(value)}
-              />
-            </Form.Item>
-            <Form.Item
-              name="releaseVersion"
-              label={t('releaseVersionLabel')}
-              validateTrigger="onSubmit"
-              rules={[{validator: (_, value: unknown) => isProcessReleaseVersion(value)
-                ? Promise.resolve() : Promise.reject(new Error(t('invalidVersion')))}]}
-            >
-              <Input autoComplete="off" maxLength={128} style={{width: 210}} placeholder={t('releaseVersionPlaceholder')} />
-            </Form.Item>
-            {mode === 'v1' && (
-              <Form.Item
-                name="comparisonVersion"
-                label={t('comparisonVersionLabel')}
-                validateTrigger="onSubmit"
-                rules={[{validator: (_, value: unknown) => {
-                  if (value === undefined || value === '') return Promise.resolve()
-                  if (!isProcessReleaseVersion(value)) return Promise.reject(new Error(t('invalidComparison')))
-                  return value === form.getFieldValue('releaseVersion')
-                    ? Promise.reject(new Error(t('duplicateComparison'))) : Promise.resolve()
-                }}]}
-              >
-                <Input autoComplete="off" maxLength={128} style={{width: 210}} placeholder={t('comparisonVersionPlaceholder')} />
+            <WorkspaceSearchField label={t('formatLabel')} htmlFor="process-release-format">
+              <Form.Item style={{marginBottom: 0}}>
+                <Select
+                  id="process-release-format"
+                  aria-label={t('formatLabel')}
+                  value={mode}
+                  style={{width: 160}}
+                  options={[{value: 'v1', label: t('formatV1')}, {value: 'v2', label: t('formatV2')}]}
+                  onChange={(value: 'v1' | 'v2') => changeMode(value)}
+                />
               </Form.Item>
+            </WorkspaceSearchField>
+            <WorkspaceSearchField label={t('releaseVersionLabel')} htmlFor="process-release-version">
+              <Form.Item
+                name="releaseVersion"
+                style={{marginBottom: 0}}
+                validateTrigger="onSubmit"
+                rules={[{validator: (_, value: unknown) => isProcessReleaseVersion(value)
+                  ? Promise.resolve() : Promise.reject(new Error(t('invalidVersion')))}]}
+              >
+                <Input
+                  id="process-release-version"
+                  aria-label={t('releaseVersionLabel')}
+                  autoComplete="off"
+                  maxLength={128}
+                  style={{width: 210}}
+                  placeholder={t('releaseVersionPlaceholder')}
+                />
+              </Form.Item>
+            </WorkspaceSearchField>
+            {mode === 'v1' && (
+              <WorkspaceSearchField label={t('comparisonVersionLabel')} htmlFor="process-release-comparison">
+                <Form.Item
+                  name="comparisonVersion"
+                  style={{marginBottom: 0}}
+                  validateTrigger="onSubmit"
+                  rules={[{validator: (_, value: unknown) => {
+                    if (value === undefined || value === '') return Promise.resolve()
+                    if (!isProcessReleaseVersion(value)) return Promise.reject(new Error(t('invalidComparison')))
+                    return value === form.getFieldValue('releaseVersion')
+                      ? Promise.reject(new Error(t('duplicateComparison'))) : Promise.resolve()
+                  }}]}
+                >
+                  <Input
+                    id="process-release-comparison"
+                    aria-label={t('comparisonVersionLabel')}
+                    autoComplete="off"
+                    maxLength={128}
+                    style={{width: 210}}
+                    placeholder={t('comparisonVersionPlaceholder')}
+                  />
+                </Form.Item>
+              </WorkspaceSearchField>
             )}
             <Form.Item>
               <Space>
@@ -680,6 +704,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
           mode: 'page',
           current: pageNo,
           pageSize,
+          pageSizeOptions: DEFAULT_WORKSPACE_PAGE_SIZE_OPTIONS,
           total: totalCount,
           onChange: (nextPage, nextSize) => {
             if (nextSize !== pageSize) {

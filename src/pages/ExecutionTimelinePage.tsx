@@ -2,6 +2,7 @@ import {SearchOutlined} from '@ant-design/icons'
 import {
   ApiError,
   WorkspaceList,
+  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
@@ -462,30 +463,57 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
                   if (first) form.focusField(first.name)
                 }}
               >
-                <Form.Item
-                  name="correlationId"
-                  label={t('correlationIdLabel')}
-                  validateTrigger="onSubmit"
-                  rules={[validation(isProcessCorrelationId, t('invalidCorrelationId'))]}
-                >
-                  <Input autoComplete="off" maxLength={128} style={{width: 180}} placeholder={t('correlationIdPlaceholder')} />
-                </Form.Item>
-                <Form.Item
-                  name="fromInclusive"
-                  label={t('fromLabel')}
-                  validateTrigger="onSubmit"
-                  rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
-                >
-                  <Input autoComplete="off" maxLength={27} style={{width: 205}} placeholder={TIME_EXAMPLE} />
-                </Form.Item>
-                <Form.Item
-                  name="toExclusive"
-                  label={t('toLabel')}
-                  validateTrigger="onSubmit"
-                  rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
-                >
-                  <Input autoComplete="off" maxLength={27} style={{width: 205}} placeholder={TIME_EXAMPLE} />
-                </Form.Item>
+                <WorkspaceSearchField label={t('correlationIdLabel')} htmlFor="process-correlation-id">
+                  <Form.Item
+                    name="correlationId"
+                    style={{marginBottom: 0}}
+                    validateTrigger="onSubmit"
+                    rules={[validation(isProcessCorrelationId, t('invalidCorrelationId'))]}
+                  >
+                    <Input
+                      id="process-correlation-id"
+                      aria-label={t('correlationIdLabel')}
+                      autoComplete="off"
+                      maxLength={128}
+                      style={{width: 180}}
+                      placeholder={t('correlationIdPlaceholder')}
+                    />
+                  </Form.Item>
+                </WorkspaceSearchField>
+                <WorkspaceSearchField label={t('fromLabel')} htmlFor="process-correlation-from">
+                  <Form.Item
+                    name="fromInclusive"
+                    style={{marginBottom: 0}}
+                    validateTrigger="onSubmit"
+                    rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
+                  >
+                    <Input
+                      id="process-correlation-from"
+                      aria-label={t('fromLabel')}
+                      autoComplete="off"
+                      maxLength={27}
+                      style={{width: 205}}
+                      placeholder={TIME_EXAMPLE}
+                    />
+                  </Form.Item>
+                </WorkspaceSearchField>
+                <WorkspaceSearchField label={t('toLabel')} htmlFor="process-correlation-to">
+                  <Form.Item
+                    name="toExclusive"
+                    style={{marginBottom: 0}}
+                    validateTrigger="onSubmit"
+                    rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
+                  >
+                    <Input
+                      id="process-correlation-to"
+                      aria-label={t('toLabel')}
+                      autoComplete="off"
+                      maxLength={27}
+                      style={{width: 205}}
+                      placeholder={TIME_EXAMPLE}
+                    />
+                  </Form.Item>
+                </WorkspaceSearchField>
                 <Form.Item>
                   <Space>
                     <Button

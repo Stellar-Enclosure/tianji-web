@@ -2,7 +2,9 @@ import {EditOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOu
 import {Alert, Badge, Button, Input, Modal, Select, Space, Splitter, Tag, Typography} from 'antd'
 import {
   ApiError,
+  DEFAULT_WORKSPACE_PAGE_SIZE,
   WorkspaceList,
+  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
@@ -867,7 +869,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
       ...(filters.groupCode ? {groupCode: filters.groupCode} : {}),
       ...(filters.typeCode ? {typeCode: filters.typeCode} : {}),
       state: filters.state,
-      limit: 20,
+      limit: DEFAULT_WORKSPACE_PAGE_SIZE,
       ...(pageCursor ? {cursor: pageCursor} : {}),
     }
     void processDraftsApi.list(tenant, query, request.signal).then(result => {
@@ -1378,19 +1380,18 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
           }
         }}>
           <div className="se-tl-search-grid">
-            <div style={{minWidth: 0, display: 'flex', alignItems: 'center', gap: 6}}>
-              <label htmlFor="draft-filter-definition" style={{whiteSpace: 'nowrap', fontSize: 13}}>{t('filterDefinitionLabel')}</label>
+            <WorkspaceSearchField label={t('filterDefinitionLabel')} htmlFor="draft-filter-definition">
               <Input
                 id="draft-filter-definition"
+                aria-label={t('filterDefinitionLabel')}
                 autoComplete="off"
                 maxLength={128}
                 placeholder={t('filterDefinitionPlaceholder')}
                 value={filterDefinition}
                 onChange={event => setFilterDefinition(event.target.value)}
               />
-            </div>
-            <div style={{minWidth: 0, display: 'flex', alignItems: 'center', gap: 6}}>
-              <label htmlFor="draft-filter-state" style={{whiteSpace: 'nowrap', fontSize: 13}}>{t('filterStateLabel')}</label>
+            </WorkspaceSearchField>
+            <WorkspaceSearchField label={t('filterStateLabel')} htmlFor="draft-filter-state">
               <Select
                 id="draft-filter-state"
                 aria-label={t('filterStateLabel')}
@@ -1399,7 +1400,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
                 options={STATES.map(state => ({value: state, label: state}))}
                 onChange={(state: DraftState) => setFilterState(state)}
               />
-            </div>
+            </WorkspaceSearchField>
           </div>
           <div className="se-tl-search-actions">
             <Button

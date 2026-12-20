@@ -165,7 +165,7 @@ describe('ProcessDefinitionWorkspacePage taxonomy integration', () => {
     fireEvent.click(within(screen.getByRole('tree')).getByText('费用报销'))
     await waitFor(() => expect(processDraftsApi.list).toHaveBeenLastCalledWith(
       '20',
-      {groupCode: 'pg-finance-001', typeCode: 'pt-expense-001', state: 'EDITING', limit: 20},
+      {groupCode: 'pg-finance-001', typeCode: 'pt-expense-001', state: 'EDITING', limit: 50},
       expect.any(AbortSignal),
     ))
 

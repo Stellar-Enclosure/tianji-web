@@ -100,7 +100,7 @@ describe('Process definition owner workspace', () => {
   it('loads the owner draft list and shows a useful empty state', async () => {
     render(<Harness />)
     expect(await screen.findByText('还没有草稿')).toBeInTheDocument()
-    expect(list).toHaveBeenCalledWith('20', {state: 'EDITING', limit: 20}, expect.any(AbortSignal))
+    expect(list).toHaveBeenCalledWith('20', {state: 'EDITING', limit: 50}, expect.any(AbortSignal))
     expect(screen.getByRole('button', {name: '新建草稿'})).toBeInTheDocument()
     expect(screen.getByRole('button', {name: '筛选'})).toBeInTheDocument()
   })
@@ -122,7 +122,7 @@ describe('Process definition owner workspace', () => {
     expect(await screen.findByText('Order flow')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', {name: '下一页'}))
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
-    expect(list).toHaveBeenLastCalledWith('20', {state: 'EDITING', limit: 20, cursor: 'next-cursor'}, expect.any(AbortSignal))
+    expect(list).toHaveBeenLastCalledWith('20', {state: 'EDITING', limit: 50, cursor: 'next-cursor'}, expect.any(AbortSignal))
     expect(await screen.findByRole('link', {name: 'Order flow'})).toHaveAttribute('href', '/process-definitions/drafts/pd-2')
   })
 
@@ -138,7 +138,7 @@ describe('Process definition owner workspace', () => {
     fireEvent.click(await screen.findByText('PUBLISHED', {selector: '.ant-select-item-option-content'}))
     fireEvent.click(screen.getByRole('button', {name: '筛选'}))
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
-    expect(list).toHaveBeenLastCalledWith('20', {state: 'PUBLISHED', limit: 20}, expect.any(AbortSignal))
+    expect(list).toHaveBeenLastCalledWith('20', {state: 'PUBLISHED', limit: 50}, expect.any(AbortSignal))
     expect(await screen.findByText('auto-4')).toBeInTheDocument()
     await act(async () => { finishFirst(page([summary('pd-stale')], 'stale-cursor')) })
     expect(screen.queryByText('pd-stale')).not.toBeInTheDocument()

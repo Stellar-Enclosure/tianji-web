@@ -1,7 +1,10 @@
 import {SearchOutlined} from '@ant-design/icons'
 import {
   ApiError,
+  DEFAULT_WORKSPACE_PAGE_SIZE,
+  DEFAULT_WORKSPACE_PAGE_SIZE_OPTIONS,
   WorkspaceList,
+  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
@@ -138,7 +141,7 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
   const [form] = Form.useForm<LookupForm>()
   const [state, setState] = useState<LookupState>({phase: 'idle'})
   const [pageNo, setPageNo] = useState(1)
-  const [pageSize, setPageSize] = useState(20)
+  const [pageSize, setPageSize] = useState(DEFAULT_WORKSPACE_PAGE_SIZE)
   const read = useRef<AbortController | null>(null)
   const sequence = useRef(0)
 
@@ -311,15 +314,24 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
             onFinish={values => void load(values)}
             onFinishFailed={() => form.focusField('instanceId')}
           >
-            <Form.Item
-              name="instanceId"
-              label={t('instanceIdLabel')}
-              validateTrigger="onSubmit"
-              rules={[{validator: (_, value: unknown) => isProcessInstanceId(value)
-                ? Promise.resolve() : Promise.reject(new Error(t('invalidId')))}]}
-            >
-              <Input autoComplete="off" maxLength={255} style={{width: 280}} placeholder={t('instanceIdPlaceholder')} />
-            </Form.Item>
+            <WorkspaceSearchField label={t('instanceIdLabel')} htmlFor="worker-failures-instance-id">
+              <Form.Item
+                name="instanceId"
+                style={{marginBottom: 0}}
+                validateTrigger="onSubmit"
+                rules={[{validator: (_, value: unknown) => isProcessInstanceId(value)
+                  ? Promise.resolve() : Promise.reject(new Error(t('invalidId')))}]}
+              >
+                <Input
+                  id="worker-failures-instance-id"
+                  aria-label={t('instanceIdLabel')}
+                  autoComplete="off"
+                  maxLength={255}
+                  style={{width: 280}}
+                  placeholder={t('instanceIdPlaceholder')}
+                />
+              </Form.Item>
+            </WorkspaceSearchField>
             <Form.Item>
               <Space>
                 <Button
@@ -359,6 +371,7 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
           mode: 'page',
           current: pageNo,
           pageSize,
+          pageSizeOptions: DEFAULT_WORKSPACE_PAGE_SIZE_OPTIONS,
           total: failures.length,
           onChange: (nextPage, nextSize) => {
             if (nextSize !== pageSize) {
