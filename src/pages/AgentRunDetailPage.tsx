@@ -411,10 +411,13 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
             {cancelPending && cancelMessage ? t('retryCancel') : t('cancelRun')}
           </Button>}</Space>
     </div>
-    {displayError && <Alert type="error" showIcon message={displayError} />}
+    {displayError && detailTab !== 'context' && <Alert type="error" showIcon message={displayError} />}
     {notice && <Alert type="warning" showIcon message={notice} />}
     {cancelMessage && <Alert type="info" showIcon message={cancelMessage} />}
     {!run && !displayError && <Spin description={t('loadingRun')} />}
+    {!run && displayError && detailTab === 'context' && isRunId(runId) && (
+      <RunContextObservabilityPanel key={reload} runId={runId} tenant={tenant} active={active} />
+    )}
     {run && run.runId === runId && <>
       <Card variant="borderless" className="surface-card">
         <Descriptions column={{xs: 1, sm: 2, lg: 3}} items={[
