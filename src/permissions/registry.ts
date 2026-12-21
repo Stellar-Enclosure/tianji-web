@@ -4,5 +4,15 @@ import {references} from './references'
 import {resources} from './resources'
 
 export const resourceRegistry = new FrontendResourceRegistry(resources, references)
-const agentPermissions = new Set(['tianji.page.runs', 'tianji.page.runDetail', 'tianji.menu.runs', 'tianji.button.runDetail.cancel'])
+const agentPermissions = new Set([
+  'tianji.page.runs',
+  'tianji.page.runDetail',
+  'tianji.menu.runs',
+  'tianji.button.runDetail.cancel',
+  'tianji.page.memoryCenter',
+  'tianji.menu.memoryCenter',
+  'tianji.button.memoryCenter.edit',
+  'tianji.button.memoryCenter.forget',
+  'tianji.button.memoryCenter.toggleProfile',
+])
 export const permissionResource = (key: string): TianjiResource => agentPermissions.has(key) ? 'agent' : 'process'

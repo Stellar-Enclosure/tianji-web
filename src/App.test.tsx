@@ -26,6 +26,7 @@ vi.mock('@stellar-enclosure/stellar-enclosure-web-shared', async original => {
 })
 vi.mock('./pages/AgentRunsPage', () => ({default: () => <h1>运行记录</h1>}))
 vi.mock('./pages/AgentRunDetailPage', () => ({default: () => <h1>运行详情</h1>}))
+vi.mock('./pages/AgentMemoryCenterPage', () => ({default: () => <h1>记忆中心</h1>}))
 vi.mock('./pages/CaseDetailPage', () => ({default: () => <h1>案件查询</h1>}))
 vi.mock('./pages/WorkerFailuresPage', () => ({default: () => <h1>Worker 失败观察</h1>}))
 vi.mock('./pages/DefinitionReleasePage', () => ({default: () => <h1>流程发布元数据</h1>}))
@@ -154,7 +155,7 @@ describe('Console entry and Process route ownership', () => {
     expect(await screen.findByRole('heading', {name: '流程设计'})).toBeInTheDocument()
     const menu = within(screen.getByRole('navigation', {name: '主导航'}))
     expect(menu.getAllByRole('link').map(link => link.textContent)).toEqual([
-      '流程设计', '流程发布元数据', '流程关联查询', '流程实例查找', '运行记录', '案件查询',
+      '流程设计', '流程发布元数据', '流程关联查询', '流程实例查找', '运行记录', '记忆中心', '案件查询',
     ])
   })
 
@@ -494,7 +495,7 @@ describe('Tianji workbench-1 embedded host mode', () => {
     await waitFor(() =>
       expect(catalogUpdates.at(-1)).toEqual({
         status: 'ready',
-        patterns: ['/operations/process-correlations', '/process-instances', '/runs'],
+        patterns: ['/workbench', '/operations/process-correlations', '/process-instances', '/runs', '/agent-memory'],
       }),
     )
 

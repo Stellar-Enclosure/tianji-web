@@ -128,6 +128,19 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     queryKeys: ['tab'],
   },
   {
+    id: 'tianji.page.memoryCenter',
+    resourceKey: 'tianji.page.memoryCenter',
+    pattern: '/agent-memory',
+    title: '记忆中心',
+    titleEn: 'Memory Center',
+    groupKey: 'runtime',
+    groupLabel: '运行监控',
+    groupLabelEn: 'Runtime Monitoring',
+    navVisible: true,
+    identityParams: [],
+    queryKeys: ['tab', 'scope'],
+  },
+  {
     id: 'tianji.page.cases',
     resourceKey: 'tianji.page.cases',
     pattern: '/cases',
@@ -232,6 +245,7 @@ const catalogOrder: readonly string[] = [
   'tianji.page.processInstances',
   'tianji.page.workerFailures',
   'tianji.page.runs',
+  'tianji.page.memoryCenter',
   'tianji.page.cases',
 ]
 

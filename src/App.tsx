@@ -1,4 +1,4 @@
-import {AppstoreOutlined, AuditOutlined, DashboardOutlined, FileSearchOutlined, FileTextOutlined, FolderOpenOutlined, LogoutOutlined, WarningOutlined} from '@ant-design/icons'
+import {AppstoreOutlined, AuditOutlined, BulbOutlined, DashboardOutlined, FileSearchOutlined, FileTextOutlined, FolderOpenOutlined, LogoutOutlined, WarningOutlined} from '@ant-design/icons'
 import {
   bridgeFail,
   bridgeOk,
@@ -18,6 +18,7 @@ import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK, type TianjiResource} from '
 import {TianjiNotifyProvider} from './components/GlobalNotify'
 import {useTianjiLocale, useTianjiPageI18n, type BilingualDictionary} from './i18n/tianshuI18n'
 import {permissionResource} from './permissions/registry'
+import AgentMemoryCenterPage from './pages/AgentMemoryCenterPage'
 import AgentRunDetailPage from './pages/AgentRunDetailPage'
 import AgentRunsPage from './pages/AgentRunsPage'
 import CaseDetailPage from './pages/CaseDetailPage'
@@ -50,6 +51,7 @@ const SHELL_I18N = {
     navProcessInstances: '流程实例查找',
     navWorkerFailures: 'Worker 失败观察',
     navRuns: '运行记录',
+    navMemoryCenter: '记忆中心',
     navCases: '案件查询',
     sessionVerified: '会话已验证',
     tenantPrefix: '租户 {tenantId}',
@@ -98,6 +100,7 @@ const SHELL_I18N = {
     navProcessInstances: 'Process Instance Lookup',
     navWorkerFailures: 'Worker Failure Observations',
     navRuns: 'Agent Runs',
+    navMemoryCenter: 'Memory Center',
     navCases: 'Case Lookup',
     sessionVerified: 'Session Verified',
     tenantPrefix: 'Tenant {tenantId}',
@@ -225,6 +228,7 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
             {path: 'process-instances/:instanceId', element: <RequireResource resource="tianji.page.processInstance"><ProcessInstancePage /></RequireResource>},
             {path: 'runs', element: <RequireResource resource="tianji.page.runs"><AgentRunsPage /></RequireResource>},
             {path: 'runs/:runId', element: <RequireResource resource="tianji.page.runDetail"><AgentRunDetailPage /></RequireResource>},
+            {path: 'agent-memory', element: <RequireResource resource="tianji.page.memoryCenter"><AgentMemoryCenterPage /></RequireResource>},
             {path: 'cases', element: <RequireResource resource="tianji.page.cases"><CaseDetailPage /></RequireResource>},
             {path: 'cases/:caseInstanceId', element: <RequireResource resource="tianji.page.caseDetail"><CaseDetailPage /></RequireResource>},
             {path: 'operations/worker-failures', element: <RequireResource resource="tianji.page.workerFailures"><WorkerFailuresPage /></RequireResource>},
@@ -455,6 +459,7 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
       <Route path="/process-instances/:instanceId" element={<RequireResource resource="tianji.page.processInstance"><ProcessInstancePage /></RequireResource>} />
       <Route path="/runs" element={<RequireResource resource="tianji.page.runs"><AgentRunsPage /></RequireResource>} />
       <Route path="/runs/:runId" element={<RequireResource resource="tianji.page.runDetail"><AgentRunDetailPage /></RequireResource>} />
+      <Route path="/agent-memory" element={<RequireResource resource="tianji.page.memoryCenter"><AgentMemoryCenterPage /></RequireResource>} />
       <Route path="/cases" element={<RequireResource resource="tianji.page.cases"><CaseDetailPage /></RequireResource>} />
       <Route path="/cases/:caseInstanceId" element={<RequireResource resource="tianji.page.caseDetail"><CaseDetailPage /></RequireResource>} />
       <Route path="/operations/worker-failures" element={<RequireResource resource="tianji.page.workerFailures"><WorkerFailuresPage /></RequireResource>} />
@@ -530,6 +535,7 @@ function Shell({children}: {children?: ReactNode} = {}) {
       ...(allows('tianji.menu.workerFailures') ? [{key: 'workerFailures', label: t('navWorkerFailures'), path: '/operations/worker-failures',
         activePathPrefixes: ['/operations/worker-failures'], icon: <WarningOutlined />}] : []),
       ...(allows('tianji.menu.runs') ? [{key: 'runs', label: t('navRuns'), path: '/runs', activePathPrefixes: ['/runs'], icon: <AppstoreOutlined />}] : []),
+      ...(allows('tianji.menu.memoryCenter') ? [{key: 'memoryCenter', label: t('navMemoryCenter'), path: '/agent-memory', activePathPrefixes: ['/agent-memory'], icon: <BulbOutlined />}] : []),
       ...(allows('tianji.menu.cases') ? [{key: 'cases', label: t('navCases'), path: '/cases', activePathPrefixes: ['/cases'], icon: <FolderOpenOutlined />}] : []),
     ],
     actions: authorization ? (
