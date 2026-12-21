@@ -206,6 +206,19 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     queryKeys: [],
   },
   {
+    id: 'tianji.page.agentContextOverview',
+    resourceKey: 'tianji.page.agentContextOverview',
+    pattern: '/operations/agent-context-overview',
+    title: 'Agent 上下文与记忆',
+    titleEn: 'Agent Context & Memory',
+    groupKey: 'operations',
+    groupLabel: '运维诊断',
+    groupLabelEn: 'Operations & Diagnostics',
+    navVisible: true,
+    identityParams: [],
+    queryKeys: ['agentKey'],
+  },
+  {
     id: 'tianji.legacy.tasks',
     pattern: '/tasks',
     title: '此能力由业务平台提供',
@@ -246,6 +259,7 @@ const catalogOrder: readonly string[] = [
   'tianji.page.workerFailures',
   'tianji.page.runs',
   'tianji.page.memoryCenter',
+  'tianji.page.agentContextOverview',
   'tianji.page.cases',
 ]
 

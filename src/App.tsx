@@ -18,6 +18,7 @@ import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK, type TianjiResource} from '
 import {TianjiNotifyProvider} from './components/GlobalNotify'
 import {useTianjiLocale, useTianjiPageI18n, type BilingualDictionary} from './i18n/tianshuI18n'
 import {permissionResource} from './permissions/registry'
+import AgentContextOverviewPage from './pages/AgentContextOverviewPage'
 import AgentMemoryCenterPage from './pages/AgentMemoryCenterPage'
 import AgentRunDetailPage from './pages/AgentRunDetailPage'
 import AgentRunsPage from './pages/AgentRunsPage'
@@ -52,6 +53,7 @@ const SHELL_I18N = {
     navWorkerFailures: 'Worker 失败观察',
     navRuns: '运行记录',
     navMemoryCenter: '记忆中心',
+    navAgentContextOverview: 'Agent 上下文与记忆',
     navCases: '案件查询',
     sessionVerified: '会话已验证',
     tenantPrefix: '租户 {tenantId}',
@@ -101,6 +103,7 @@ const SHELL_I18N = {
     navWorkerFailures: 'Worker Failure Observations',
     navRuns: 'Agent Runs',
     navMemoryCenter: 'Memory Center',
+    navAgentContextOverview: 'Agent Context & Memory',
     navCases: 'Case Lookup',
     sessionVerified: 'Session Verified',
     tenantPrefix: 'Tenant {tenantId}',
@@ -234,6 +237,7 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
             {path: 'operations/worker-failures', element: <RequireResource resource="tianji.page.workerFailures"><WorkerFailuresPage /></RequireResource>},
             {path: 'operations/process-releases', element: <RequireResource resource="tianji.page.processReleases"><DefinitionReleasePage /></RequireResource>},
             {path: 'operations/process-correlations', element: <RequireResource resource="tianji.page.processCorrelations"><ExecutionTimelinePage /></RequireResource>},
+            {path: 'operations/agent-context-overview', element: <RequireResource resource="tianji.page.agentContextOverview"><AgentContextOverviewPage /></RequireResource>},
             {path: 'tasks', element: <LegacyBusinessHandoff />},
             {path: 'tasks/:taskId', element: <LegacyBusinessHandoff />},
             {path: 'memory', element: <LegacyBusinessHandoff />},
@@ -465,6 +469,7 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
       <Route path="/operations/worker-failures" element={<RequireResource resource="tianji.page.workerFailures"><WorkerFailuresPage /></RequireResource>} />
       <Route path="/operations/process-releases" element={<RequireResource resource="tianji.page.processReleases"><DefinitionReleasePage /></RequireResource>} />
       <Route path="/operations/process-correlations" element={<RequireResource resource="tianji.page.processCorrelations"><ExecutionTimelinePage /></RequireResource>} />
+      <Route path="/operations/agent-context-overview" element={<RequireResource resource="tianji.page.agentContextOverview"><AgentContextOverviewPage /></RequireResource>} />
       <Route path="*" element={<NotFoundView />} />
     </Route>
   </Routes>
@@ -536,6 +541,7 @@ function Shell({children}: {children?: ReactNode} = {}) {
         activePathPrefixes: ['/operations/worker-failures'], icon: <WarningOutlined />}] : []),
       ...(allows('tianji.menu.runs') ? [{key: 'runs', label: t('navRuns'), path: '/runs', activePathPrefixes: ['/runs'], icon: <AppstoreOutlined />}] : []),
       ...(allows('tianji.menu.memoryCenter') ? [{key: 'memoryCenter', label: t('navMemoryCenter'), path: '/agent-memory', activePathPrefixes: ['/agent-memory'], icon: <BulbOutlined />}] : []),
+      ...(allows('tianji.menu.agentContextOverview') ? [{key: 'agentContextOverview', label: t('navAgentContextOverview'), path: '/operations/agent-context-overview', activePathPrefixes: ['/operations/agent-context-overview'], icon: <AuditOutlined />}] : []),
       ...(allows('tianji.menu.cases') ? [{key: 'cases', label: t('navCases'), path: '/cases', activePathPrefixes: ['/cases'], icon: <FolderOpenOutlined />}] : []),
     ],
     actions: authorization ? (

@@ -60,6 +60,17 @@ export type UndoRunResult = Readonly<{
   memoryIds: readonly string[]
 }>
 
+export type ObservabilityAccessAuditItem = Readonly<{
+  auditId: number
+  viewerSubject: string
+  resourceKind: string
+  targetRunId: string | null
+  targetScopeId: string | null
+  targetMemoryId: string | null
+  reason: string
+  createdAt: string
+}>
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -267,5 +278,24 @@ export const agentMemoryCenterApi = {
     const raw = await requestJson<unknown>(`${BASE}/access-logs${suffix}`, tenant, {signal})
     const items = isRecord(raw) && Array.isArray(raw.items) ? raw.items : []
     return items.map(parseLogItem)
+  },
+
+  async listAuditTrail(
+    tenant: string,
+    limit = 50,
+    signal?: AbortSignal,
+  ): Promise<readonly ObservabilityAccessAuditItem[]> {
+    const raw = await requestJson<unknown>(`${BASE}/audit-trail?limit=${limit}`, tenant, {signal})
+    const items = isRecord(raw) && Array.isArray(raw.items) ? raw.items : []
+    return items.filter(isRecord).map(r => ({
+      auditId: typeof r.auditId === 'number' ? r.auditId : 0,
+      viewerSubject: typeof r.viewerSubject === 'string' ? r.viewerSubject : '',
+      resourceKind: typeof r.resourceKind === 'string' ? r.resourceKind : 'CONTEXT_CONTENT',
+      targetRunId: strOrNull(r.targetRunId),
+      targetScopeId: strOrNull(r.targetScopeId),
+      targetMemoryId: strOrNull(r.targetMemoryId),
+      reason: typeof r.reason === 'string' ? r.reason : '',
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+    }))
   },
 }

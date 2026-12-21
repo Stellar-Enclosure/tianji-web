@@ -25,6 +25,7 @@ import {
   type MemoryAccessLogItem,
   type MemoryCenterItem,
   type MemoryCenterOverview,
+  type ObservabilityAccessAuditItem,
 } from '../api/agentMemoryCenter'
 import {useAuth} from '../auth/AuthContext'
 import {useTianjiNotify} from '../components/GlobalNotify'
@@ -38,6 +39,7 @@ const I18N = {
     tabProfile: '我的画像',
     tabAgent: '按 Agent',
     tabLogs: '访问与门禁日志',
+    tabAuditTrail: '谁查看过我的内容',
     profileSwitchLabel: '允许各智能体读取与写入我的通用画像',
     profileEnabledTag: '跨 Agent 共享已开启',
     profileDisabledTag: '已关闭（新偏好仅写入当前 Agent）',
@@ -81,12 +83,19 @@ const I18N = {
     colLogScope: '作用域',
     colLogRun: '关联运行',
     viewRunContext: '查看上下文',
+    emptyAuditTrail: '暂无管理员或审计人员查看过您的上下文或记忆内容',
+    colAuditTime: '查看时间',
+    colAuditViewer: '查看人账号',
+    colAuditKind: '查看类型',
+    colAuditTarget: '关联运行 / 作用域',
+    colAuditReason: '审计事由',
   },
   'en-US': {
     title: 'Memory Center',
     tabProfile: 'My Profile',
     tabAgent: 'By Agent',
     tabLogs: 'Access & Gate Logs',
+    tabAuditTrail: 'Who Viewed My Content',
     profileSwitchLabel: 'Allow Agents to read & write my shared profile',
     profileEnabledTag: 'Cross-Agent Sharing Enabled',
     profileDisabledTag: 'Disabled (new preferences stay Agent-private)',
@@ -130,6 +139,12 @@ const I18N = {
     colLogScope: 'Scope',
     colLogRun: 'Run',
     viewRunContext: 'View Context',
+    emptyAuditTrail: 'No admin or auditor has inspected your context or memory content',
+    colAuditTime: 'Time',
+    colAuditViewer: 'Viewer',
+    colAuditKind: 'Resource Kind',
+    colAuditTarget: 'Target Run / Scope',
+    colAuditReason: 'Audit Reason',
   },
 } as const satisfies BilingualDictionary
 
@@ -161,11 +176,13 @@ export default function AgentMemoryCenterPage() {
   const tenant = authorization?.identity.tenantId ?? ''
 
   const rawTab = searchParams.get('tab')
-  const activeTab = rawTab === 'agent' || rawTab === 'logs' ? rawTab : 'profile'
+  const activeTab =
+    rawTab === 'agent' || rawTab === 'logs' || rawTab === 'audit-trail' ? rawTab : 'profile'
 
   const [overview, setOverview] = useState<MemoryCenterOverview | null>(null)
   const [items, setItems] = useState<readonly MemoryCenterItem[]>([])
   const [logs, setLogs] = useState<readonly MemoryAccessLogItem[]>([])
+  const [auditTrail, setAuditTrail] = useState<readonly ObservabilityAccessAuditItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string>()
   const [togglingProfile, setTogglingProfile] = useState(false)
@@ -204,12 +221,14 @@ export default function AgentMemoryCenterPage() {
           {action: logActionFilter, limit: 100},
           controller.signal,
         ),
+        agentMemoryCenterApi.listAuditTrail(tenant, 50, controller.signal).catch(() => []),
       ])
-        .then(([ov, allActive, logRows]) => {
+        .then(([ov, allActive, logRows, auditRows]) => {
           if (controller.signal.aborted) return
           setOverview(ov)
           setItems(allActive)
           setLogs(logRows)
+          setAuditTrail(auditRows)
         })
         .catch(err => {
           if (controller.signal.aborted || isAbort(err)) return
@@ -481,6 +500,45 @@ export default function AgentMemoryCenterPage() {
     [t],
   )
 
+  const auditColumns: ColumnsType<ObservabilityAccessAuditItem> = useMemo(
+    () => [
+      {title: t('colAuditTime'), dataIndex: 'createdAt', key: 'createdAt', width: 195},
+      {
+        title: t('colAuditViewer'),
+        dataIndex: 'viewerSubject',
+        key: 'viewerSubject',
+        width: 170,
+        render: (viewer: string) => <Typography.Text code>{viewer}</Typography.Text>,
+      },
+      {
+        title: t('colAuditKind'),
+        dataIndex: 'resourceKind',
+        key: 'resourceKind',
+        width: 165,
+        render: (kind: string) => (
+          <Tag color={kind === 'CONTEXT_CONTENT' ? 'volcano' : 'purple'}>{kind}</Tag>
+        ),
+      },
+      {
+        title: t('colAuditTarget'),
+        key: 'target',
+        width: 240,
+        render: (_: unknown, row: ObservabilityAccessAuditItem) => (
+          <Space wrap size={4}>
+            {row.targetRunId && (
+              <Link to={`/runs/${encodeURIComponent(row.targetRunId)}?tab=context`}>
+                {row.targetRunId}
+              </Link>
+            )}
+            {row.targetScopeId && <Tag>{row.targetScopeId}</Tag>}
+          </Space>
+        ),
+      },
+      {title: t('colAuditReason'), dataIndex: 'reason', key: 'reason'},
+    ],
+    [t],
+  )
+
   return (
     <div style={{flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12}}>
       {notifyContext}
@@ -632,6 +690,22 @@ export default function AgentMemoryCenterPage() {
                     )}
                   </Space>
                 ),
+              },
+              {
+                key: 'audit-trail',
+                label: `${t('tabAuditTrail')} (${auditTrail.length})`,
+                children:
+                  auditTrail.length === 0 ? (
+                    <Empty description={t('emptyAuditTrail')} />
+                  ) : (
+                    <Table<ObservabilityAccessAuditItem>
+                      size="small"
+                      rowKey="auditId"
+                      columns={auditColumns}
+                      dataSource={[...auditTrail]}
+                      pagination={{pageSize: 15, hideOnSinglePage: true}}
+                    />
+                  ),
               },
             ]}
           />

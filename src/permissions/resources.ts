@@ -104,4 +104,8 @@ export const resources = defineResources([
     requirement: {mode: 'ALL', codes: [PROCESS_READ]}, i18n: {pageCode: 'tianji.web.permissions', labelKey: 'page.processCorrelations'}},
   {key: 'tianji.menu.processCorrelations', type: 'MENU', target: {route: '/operations/process-correlations', parentKey: 'tianji.app.console'},
     requirement: {mode: 'ALL', codes: [PROCESS_READ]}, i18n: {pageCode: 'tianji.web.permissions', labelKey: 'menu.processCorrelations'}},
+  {key: 'tianji.page.agentContextOverview', type: 'PAGE', target: {route: '/operations/agent-context-overview'},
+    requirement: {mode: 'ALL', codes: [READ]}, i18n: {pageCode: 'tianji.web.permissions', labelKey: 'page.agentContextOverview'}},
+  {key: 'tianji.menu.agentContextOverview', type: 'MENU', target: {route: '/operations/agent-context-overview', parentKey: 'tianji.app.console'},
+    requirement: {mode: 'ALL', codes: [READ]}, i18n: {pageCode: 'tianji.web.permissions', labelKey: 'menu.agentContextOverview'}},
 ] as const)

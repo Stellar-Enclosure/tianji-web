@@ -42,7 +42,7 @@ const makeChecker = (codes: string[]) => {
 }
 
 describe('tianjiWorkbenchRoutes', () => {
-  it('registers all 17 routes including dashboard, memory center and legacy handoffs and excludes OAuth callbacks', () => {
+  it('registers all 18 routes including dashboard, memory center, context overview and legacy handoffs and excludes OAuth callbacks', () => {
     expect(tianjiWorkbenchRoutes.map((route) => route.pattern)).toEqual([
       '/workbench',
       '/process-definitions',
@@ -58,6 +58,7 @@ describe('tianjiWorkbenchRoutes', () => {
       '/operations/worker-failures',
       '/operations/process-releases',
       '/operations/process-correlations',
+      '/operations/agent-context-overview',
       '/tasks',
       '/tasks/:taskId',
       '/memory',
@@ -88,6 +89,7 @@ describe('tianjiWorkbenchRoutes', () => {
       '/operations/worker-failures',
       '/runs',
       '/agent-memory',
+      '/operations/agent-context-overview',
       '/cases',
     ])
     for (const page of pages) {

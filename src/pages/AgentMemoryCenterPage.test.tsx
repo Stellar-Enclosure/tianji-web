@@ -99,6 +99,18 @@ describe('AgentMemoryCenterPage', () => {
         createdAt: '2026-12-21T12:01:00Z',
       },
     ])
+    vi.spyOn(agentMemoryCenterApi, 'listAuditTrail').mockResolvedValue([
+      {
+        auditId: 501,
+        viewerSubject: 'sre-auditor',
+        resourceKind: 'CONTEXT_CONTENT',
+        targetRunId: 'run-1',
+        targetScopeId: null,
+        targetMemoryId: null,
+        reason: '工单 INC-998 核查上下文压缩摘要',
+        createdAt: '2026-12-21T12:10:00Z',
+      },
+    ])
   })
 
   afterEach(() => {
@@ -169,5 +181,10 @@ describe('AgentMemoryCenterPage', () => {
     // Switch to Access & Gate Logs tab
     fireEvent.click(screen.getByRole('tab', {name: /访问与门禁日志/}))
     expect(await screen.findByText('SECRET_DETECTED')).toBeInTheDocument()
+
+    // Switch to Who Viewed My Content audit trail tab
+    fireEvent.click(screen.getByRole('tab', {name: /谁查看过我的内容/}))
+    expect(await screen.findByText('sre-auditor')).toBeInTheDocument()
+    expect(screen.getByText('工单 INC-998 核查上下文压缩摘要')).toBeInTheDocument()
   })
 })

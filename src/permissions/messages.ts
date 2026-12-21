@@ -59,4 +59,8 @@ export const messages = defineMessages([
     defaults: {'zh-CN': '流程关联查询', 'en-US': 'Process correlation lookup'}},
   {pageCode: 'tianji.web.permissions', key: 'menu.processCorrelations', defaultLocale: 'zh-CN',
     defaults: {'zh-CN': '流程关联查询', 'en-US': 'Process correlation lookup'}},
+  {pageCode: 'tianji.web.permissions', key: 'page.agentContextOverview', defaultLocale: 'zh-CN',
+    defaults: {'zh-CN': 'Agent 上下文与记忆', 'en-US': 'Agent context & memory'}},
+  {pageCode: 'tianji.web.permissions', key: 'menu.agentContextOverview', defaultLocale: 'zh-CN',
+    defaults: {'zh-CN': 'Agent 上下文与记忆', 'en-US': 'Agent context & memory'}},
 ] as const)

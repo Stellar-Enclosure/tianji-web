@@ -14,5 +14,7 @@ const agentPermissions = new Set([
   'tianji.button.memoryCenter.edit',
   'tianji.button.memoryCenter.forget',
   'tianji.button.memoryCenter.toggleProfile',
+  'tianji.page.agentContextOverview',
+  'tianji.menu.agentContextOverview',
 ])
 export const permissionResource = (key: string): TianjiResource => agentPermissions.has(key) ? 'agent' : 'process'
