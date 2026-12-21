@@ -4,15 +4,16 @@ import {
   useWorkbenchLeaveGuard,
   type PublicOAuthIdentity,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Descriptions, Empty, Space, Spin, Tag, Typography} from 'antd'
+import {Alert, Button, Card, Descriptions, Empty, Space, Spin, Tabs, Tag, Typography} from 'antd'
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
-import {Link, useParams} from 'react-router-dom'
+import {Link, useParams, useSearchParams} from 'react-router-dom'
 import {agentApi, isRunId, isTerminal, type AgentEvent, type AgentResult, type AgentRun, type CancelCommand} from '../api/agent'
 import {AgentStreamError, observeAgentRun} from '../api/agentEvents'
 import {agentRecoveryApi, type RecoveryDisposition} from '../api/agentRecovery'
 import {isProcessCorrelationUtc} from '../api/processCorrelations'
 import {useAuth} from '../auth/AuthContext'
 import {openAgentEventCheckpoint} from '../auth/agentEventCheckpoint'
+import {RunContextObservabilityPanel} from '../components/agent/RunContextObservabilityPanel'
 import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 import {StatusTag} from './AgentRunsPage'
 
@@ -118,6 +119,8 @@ const I18N = {
     flagUnconfirmed: '未能确认',
     flagObserved: '已观察到',
     flagNotObserved: '未观察到',
+    tabOverview: '概览与事件',
+    tabContext: '上下文',
   },
   'en-US': {
     breadcrumbRuns: 'Agent Runs',
@@ -196,6 +199,8 @@ const I18N = {
     flagUnconfirmed: 'Unconfirmed',
     flagObserved: 'Observed',
     flagNotObserved: 'Not Observed',
+    tabOverview: 'Overview & Events',
+    tabContext: 'Context',
   },
 } as const satisfies BilingualDictionary
 
@@ -215,6 +220,8 @@ export default function AgentRunDetailPage() {
 }
 
 function AgentRunDetailContent({runId, identity}: {runId: string; identity: PublicOAuthIdentity}) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const detailTab = searchParams.get('tab') === 'context' ? 'context' : 'overview'
   const {embedded, active, activeTabKey} = useEmbeddedWorkbench()
   const {isEn, t} = useTianjiPageI18n('runDetail', I18N)
   const tRef = useRef(t)
@@ -421,54 +428,78 @@ function AgentRunDetailContent({runId, identity}: {runId: string; identity: Publ
         {run.waitReason && <Alert type="warning" showIcon message={t('waitReasonAlert', {reason: run.waitReason})} />}
         {run.cancelRequested && !isTerminal(run.status) && <Alert type="info" showIcon message={t('cancelAccepted')} />}
       </Card>
-      {allows('tianji.page.runDetail') && <RecoveryEvidenceCard key={reload} runId={runId} tenant={tenant} />}
-      <div className="detail-grid">
-        <Card title={t('outputCardTitle')} variant="borderless" className="surface-card">
-          {result?.sideEffectOutcome === 'UNKNOWN' && <Alert type="warning" showIcon message={t('unknownSideEffect')} className="form-alert" />}
-          {result?.errorCode && <Alert type="error" showIcon message={t('runErrorAlert', {code: result.errorCode})} className="form-alert" />}
-          {result ? <>
-            <pre className="output-text">{formatOutput(result.output)}</pre>
-            {isTerminal(run.status) && isTerminal(result.status) && result.runId === run.runId &&
-              <Descriptions title={t('usageTitle')} column={{xs: 1, sm: 2}} items={[
-                {key: 'usage-kind', label: t('usageKind'), children: result.usage?.kind === 'ACTUAL' ? t('usageActual')
-                  : result.usage?.kind === 'ESTIMATED' ? t('usageEstimated') : t('usageUnknown')},
-                {key: 'input-tokens', label: t('inputTokens'), children: result.usage?.inputTokens ?? t('unknownValue')},
-                {key: 'output-tokens', label: t('outputTokens'), children: result.usage?.outputTokens ?? t('unknownValue')},
-                {key: 'total-tokens', label: t('totalTokens'), children: result.usage?.totalTokens ?? t('unknownValue')},
-                {key: 'cost', label: t('costLabel'), children: result.usage?.costReported ? t('costUnverifiable') : t('costUnknown')},
-              ]} />}
-          </> : partials.size ? [...partials].map(([author, text]) => <div key={author} className="partial-output">
-              <Typography.Text strong>{author}</Typography.Text><pre className="output-text">{text}</pre></div>)
-              : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noOutput')} />}
-        </Card>
-        <Card title={t('eventsCardTitle')} extra={<Button onClick={() => void readEvents()} aria-label={eventAction} loading={readingEvents} disabled={!active || readingEvents}>
-          {eventAction}
-        </Button>} variant="borderless" className="surface-card">
-          {eventNotice && <Alert type="warning" showIcon title={eventNotice} />}
-          {events.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={eventsRead ? t('noEvents') : t('clickToReadEvents')} />
-            : <ol className="event-list">{events.map(event => <li key={event.sequence}>
-              <div><Typography.Text strong>#{event.sequence} {event.tool === undefined ? event.type : t('toolEventTitle')}</Typography.Text>
-                {event.author && <Typography.Text type="secondary"> · {event.author}</Typography.Text>}</div>
-              {event.tool === undefined ? <>
-                <Typography.Text type="secondary">{new Date(event.occurredAt).toLocaleTimeString()}</Typography.Text>
-                {event.summary && <pre className="event-summary">{event.summary}</pre>}
-              </> : <>
-                {isProcessCorrelationUtc(event.occurredAt)
-                  ? <Typography.Text type="secondary"><time dateTime={event.occurredAt}>{event.occurredAt} UTC</time></Typography.Text>
-                  : <Typography.Text type="secondary">{t('toolTimeUnverified')}</Typography.Text>}
-                {event.tool === null ? <div>{t('toolDetailUnverified')}</div> : <div>
-                  <Typography.Text code>{event.tool.toolKey}</Typography.Text>
-                  <Typography.Text>{t('versionLabel', {version: event.tool.version})}</Typography.Text>
-                  <Tag>{toolStateLabels[event.tool.state]}</Tag>
-                  {event.tool.accounting !== null && <Typography.Text type="secondary">
-                    {event.tool.accounting === 'SETTLED' ? t('accountingSettled') : t('accountingPending')}
-                  </Typography.Text>}
-                </div>}
-              </>}
-            </li>)}</ol>}
-          {events.length >= 200 && <Typography.Text type="secondary">{t('recentEventsCap')}</Typography.Text>}
-        </Card>
-      </div>
+      <Tabs
+        activeKey={detailTab}
+        onChange={nextKey => {
+          const next = new URLSearchParams(searchParams)
+          if (nextKey === 'context') next.set('tab', 'context')
+          else next.delete('tab')
+          setSearchParams(next, {replace: true})
+        }}
+        items={[
+          {
+            key: 'overview',
+            label: t('tabOverview'),
+            children: (
+              <div className="page-stack">
+                {allows('tianji.page.runDetail') && <RecoveryEvidenceCard key={reload} runId={runId} tenant={tenant} />}
+                <div className="detail-grid">
+                  <Card title={t('outputCardTitle')} variant="borderless" className="surface-card">
+                    {result?.sideEffectOutcome === 'UNKNOWN' && <Alert type="warning" showIcon message={t('unknownSideEffect')} className="form-alert" />}
+                    {result?.errorCode && <Alert type="error" showIcon message={t('runErrorAlert', {code: result.errorCode})} className="form-alert" />}
+                    {result ? <>
+                      <pre className="output-text">{formatOutput(result.output)}</pre>
+                      {isTerminal(run.status) && isTerminal(result.status) && result.runId === run.runId &&
+                        <Descriptions title={t('usageTitle')} column={{xs: 1, sm: 2}} items={[
+                          {key: 'usage-kind', label: t('usageKind'), children: result.usage?.kind === 'ACTUAL' ? t('usageActual')
+                            : result.usage?.kind === 'ESTIMATED' ? t('usageEstimated') : t('usageUnknown')},
+                          {key: 'input-tokens', label: t('inputTokens'), children: result.usage?.inputTokens ?? t('unknownValue')},
+                          {key: 'output-tokens', label: t('outputTokens'), children: result.usage?.outputTokens ?? t('unknownValue')},
+                          {key: 'total-tokens', label: t('totalTokens'), children: result.usage?.totalTokens ?? t('unknownValue')},
+                          {key: 'cost', label: t('costLabel'), children: result.usage?.costReported ? t('costUnverifiable') : t('costUnknown')},
+                        ]} />}
+                    </> : partials.size ? [...partials].map(([author, text]) => <div key={author} className="partial-output">
+                        <Typography.Text strong>{author}</Typography.Text><pre className="output-text">{text}</pre></div>)
+                        : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noOutput')} />}
+                  </Card>
+                  <Card title={t('eventsCardTitle')} extra={<Button onClick={() => void readEvents()} aria-label={eventAction} loading={readingEvents} disabled={!active || readingEvents}>
+                    {eventAction}
+                  </Button>} variant="borderless" className="surface-card">
+                    {eventNotice && <Alert type="warning" showIcon title={eventNotice} />}
+                    {events.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={eventsRead ? t('noEvents') : t('clickToReadEvents')} />
+                      : <ol className="event-list">{events.map(event => <li key={event.sequence}>
+                        <div><Typography.Text strong>#{event.sequence} {event.tool === undefined ? event.type : t('toolEventTitle')}</Typography.Text>
+                          {event.author && <Typography.Text type="secondary"> · {event.author}</Typography.Text>}</div>
+                        {event.tool === undefined ? <>
+                          <Typography.Text type="secondary">{new Date(event.occurredAt).toLocaleTimeString()}</Typography.Text>
+                          {event.summary && <pre className="event-summary">{event.summary}</pre>}
+                        </> : <>
+                          {isProcessCorrelationUtc(event.occurredAt)
+                            ? <Typography.Text type="secondary"><time dateTime={event.occurredAt}>{event.occurredAt} UTC</time></Typography.Text>
+                            : <Typography.Text type="secondary">{t('toolTimeUnverified')}</Typography.Text>}
+                          {event.tool === null ? <div>{t('toolDetailUnverified')}</div> : <div>
+                            <Typography.Text code>{event.tool.toolKey}</Typography.Text>
+                            <Typography.Text>{t('versionLabel', {version: event.tool.version})}</Typography.Text>
+                            <Tag>{toolStateLabels[event.tool.state]}</Tag>
+                            {event.tool.accounting !== null && <Typography.Text type="secondary">
+                              {event.tool.accounting === 'SETTLED' ? t('accountingSettled') : t('accountingPending')}
+                            </Typography.Text>}
+                          </div>}
+                        </>}
+                      </li>)}</ol>}
+                    {events.length >= 200 && <Typography.Text type="secondary">{t('recentEventsCap')}</Typography.Text>}
+                  </Card>
+                </div>
+              </div>
+            ),
+          },
+          {
+            key: 'context',
+            label: t('tabContext'),
+            children: <RunContextObservabilityPanel key={reload} runId={runId} tenant={tenant} active={active} />,
+          },
+        ]}
+      />
     </>}
   </section>
 }

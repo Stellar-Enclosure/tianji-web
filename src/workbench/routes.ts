@@ -125,7 +125,7 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     groupLabelEn: 'Runtime Monitoring',
     navVisible: false,
     identityParams: ['runId'],
-    queryKeys: [],
+    queryKeys: ['tab'],
   },
   {
     id: 'tianji.page.cases',
