@@ -476,6 +476,17 @@ describe('Process correlation page', () => {
     expect(screen.getByLabelText('开始时间（UTC，含）')).toHaveValue(FROM)
   })
 
+  it('directs readers of automation instances to ID lookup when the legacy receipt list is empty', async () => {
+    const base = auth('20', true, undefined, false, false, true)
+    current = {...base, allows: key => key === 'tianji.page.processInstances' || base.allows(key)}
+    vi.mocked(processCorrelationsApi.list).mockResolvedValueOnce({...page(), items: []})
+    render(<ExecutionTimelinePage instances />)
+    fillWindow()
+    submit()
+    expect(await screen.findByText('当前时间窗无 V1 启动回执。查询 V2 流程请使用「按实例查询」。')).toBeInTheDocument()
+    expect(toolbar().getByText('按实例查询')).toBeEnabled()
+  })
+
   it('requests only the returned next cursor and replaces rather than accumulates rows', async () => {
     const items = Array.from({length: 20}, (_, index) =>
       ({...receipt, instanceId: 'instance-' + String(20 - index).padStart(2, '0')}))

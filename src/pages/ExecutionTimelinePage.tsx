@@ -39,6 +39,7 @@ const I18N = {
     byInstance: '按实例查询', byCorrelation: '按关联查询', queryInstance: '查询实例',
     instanceLabel: '流程实例标识', invalidInstance: '请输入有效的流程实例标识。',
     deniedLookup: '当前身份不能查找流程实例。', emptyInstance: '按实例标识查询流程运行',
+    instanceNotFound: '未找到可见的流程实例，请核对实例标识。',
     colDefinition: '定义标识', colState: '状态', retry: '重试', lastDay: '最近 24 小时',
     denied: '当前身份不能访问此页面。',
     invalidUtc: '请输入有效的 UTC 时间。',
@@ -64,6 +65,7 @@ const I18N = {
     correlationIdField: '关联标识：{id}',
     observedAtLabel: '观察时间：',
     emptyPage: '当前时间窗无流程启动回执',
+    emptyLegacyReceipts: '当前时间窗无 V1 启动回执。查询 V2 流程请使用「按实例查询」。',
     emptyPrompt: '按实例标识或关联标识查询流程运行',
     loadingDetail: '正在读取流程实例详情',
     detailCardTitle: '流程实例详情',
@@ -149,6 +151,7 @@ const I18N = {
     byInstance: 'Find by instance', byCorrelation: 'Find by correlation', queryInstance: 'Look Up Instance',
     instanceLabel: 'Process Instance ID', invalidInstance: 'Please enter a valid process instance ID.',
     deniedLookup: 'Current identity cannot look up process instances.', emptyInstance: 'Find a process by instance ID',
+    instanceNotFound: 'No matching process instance is visible. Check the instance ID.',
     colDefinition: 'Definition key', colState: 'Status', retry: 'Retry', lastDay: 'Last 24 hours',
     denied: 'Current identity cannot access this page.',
     invalidUtc: 'Please enter a valid UTC timestamp.',
@@ -174,6 +177,7 @@ const I18N = {
     correlationIdField: 'Correlation ID: {id}',
     observedAtLabel: 'Observed At: ',
     emptyPage: 'No process start receipts in this time window',
+    emptyLegacyReceipts: 'No V1 start receipts in this time window. For V2 processes, use Find by instance.',
     emptyPrompt: 'Find a process by instance or correlation ID',
     loadingDetail: 'Loading process instance details',
     detailCardTitle: 'Process Instance Details',
@@ -259,7 +263,7 @@ type InstanceRow = Pick<AutomationInstanceDTO, 'instanceId' | 'definitionKey' | 
 type Search = {instanceId: string} | ProcessCorrelationQuery
 type ListState = {phase: 'idle' | 'loading'}
   | {phase: 'forbidden'; byId: boolean}
-  | {phase: 'instance'; row: InstanceRow}
+  | {phase: 'instance'; query: {instanceId: string}; row?: InstanceRow}
   | {phase: 'page'; query: ProcessCorrelationQuery; page: ProcessCorrelationPage}
   | {phase: 'error'; message: string; query: Search}
 type DetailState = {phase: 'idle' | 'loading'}
@@ -360,7 +364,7 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
         setLastId(query.instanceId)
         const {instanceId, definitionKey, releaseVersion, state, submittedAt} =
           await processAutomationApi.get(tenant, query.instanceId, request.signal)
-        if (request.isCurrent()) setList({phase: 'instance', row: {instanceId, definitionKey, releaseVersion, state, submittedAt}})
+        if (request.isCurrent()) setList({phase: 'instance', query, row: {instanceId, definitionKey, releaseVersion, state, submittedAt}})
       } else {
         const {correlationId, fromInclusive, toExclusive} = query
         const criteria = {correlationId, fromInclusive, toExclusive}
@@ -379,7 +383,11 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
         return
       }
       const status = failure instanceof ApiError ? failure.status : undefined
-      const detailKey = status === 503 ? 'instanceUnavailable' : status === 404 ? 'errDetailNotFound' : 'errDetailFailed'
+      if (byId && failure instanceof ApiError && status === 404 && failure.code === 'TIANJI_RESOURCE_NOT_FOUND') {
+        setList({phase: 'instance', query})
+        return
+      }
+      const detailKey = status === 503 ? 'instanceUnavailable' : 'errDetailFailed'
       const message = byId ? t(detailKey) : t(query.cursor ? 'errNextPage' : 'errListFailed')
       setList({phase: 'error', message, query})
     } finally {
@@ -455,8 +463,7 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
   ], [t])
 
   const receiptItems = useMemo(() => (list.phase === 'page' ? [...list.page.items] : []), [list])
-  const refreshQuery = list.phase === 'instance' ? {instanceId: list.row.instanceId}
-    : list.phase === 'page' || list.phase === 'error' ? list.query : undefined
+  const refreshQuery = 'query' in list ? list.query : undefined
   const showAside = detail.phase !== 'idle' || (agentWindow && allows(AGENT_PAGE))
   const close = () => setDialog(undefined)
 
@@ -496,7 +503,8 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
                   hasPrevious: previousPages.length > 0, onPrevious: previous} : undefined}
             pageState={{loading: false, error: null, empty: false}}
             table={list.phase === 'instance'
-              ? <WorkspaceTable<InstanceRow> key="instance" rowKey="instanceId" dataSource={[list.row]} columns={[
+              ? <WorkspaceTable<InstanceRow> key="instance" rowKey="instanceId" dataSource={list.row ? [list.row] : []}
+                locale={{emptyText: t('instanceNotFound')}} columns={[
                   {title: t('colInstanceId'), dataIndex: 'instanceId', fieldType: 'text', code: true, width: 220},
                   {title: t('colDefinition'), dataIndex: 'definitionKey', fieldType: 'text', strong: true, width: 190},
                   {title: t('colState'), dataIndex: 'state', fieldType: 'enum', width: 130},
@@ -508,7 +516,7 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
                 ]} />
               : <WorkspaceTable<ProcessCorrelationReceipt> key="receipts" rowKey="instanceId" rowNumberOffset={previousPages.length * 20}
                   loading={list.phase === 'loading'} dataSource={receiptItems} columns={columns}
-                  locale={{emptyText: list.phase === 'page' ? t('emptyPage') : list.phase === 'idle'
+                  locale={{emptyText: list.phase === 'page' ? t(byInstance ? 'emptyLegacyReceipts' : 'emptyPage') : list.phase === 'idle'
                     ? t(byCorrelation ? 'emptyPrompt' : 'emptyInstance') : null}} />}
           />
         </div>

@@ -11,7 +11,7 @@ import {
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
-import {Link, useLocation, useNavigate} from 'react-router-dom'
+import {Link, useHref, useLinkClickHandler, useLocation, useNavigate} from 'react-router-dom'
 import {processDraftsApi, type DraftState, type DraftSummaryDTO, type ListProcessDraftsQuery,
   type ProcessDraftPageDTO} from '../api/processDrafts'
 import {isCanonicalTenant} from '../api/client'
@@ -447,6 +447,10 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
   const [startState, setStartState] = useState<StartState>()
   const [startError, setStartError] = useState<string>()
   const [started, setStarted] = useState<StartedInstance>()
+  // The global notification holder renders outside the router. Resolve navigation in the workspace.
+  const startedPath = started ? '/process-instances/' + encodeURIComponent(started.instanceId) : '/process-instances'
+  const startedHref = useHref(startedPath)
+  const openStarted = useLinkClickHandler(startedPath)
   const [pendingStartBody, setPendingStartBody] = useState<AutomationStartCommand>()
   const [startFormError, setStartFormError] = useState<string>()
   const copyStateCaptured = useRef(false)
@@ -1305,7 +1309,7 @@ function OwnerDraftWorkspace({tenant, issuer, subject, epoch, canView, canCreate
         description: (
           <Space orientation="vertical" size={4}>
             <span>{t('notifyStartSuccessMeta', {version: started.releaseVersion, rev: started.activationRevision})}</span>
-            <Link to={'/process-instances/' + encodeURIComponent(started.instanceId)}>{t('openStartedInstance')}</Link>
+            <Typography.Link href={startedHref} onClick={openStarted}>{t('openStartedInstance')}</Typography.Link>
           </Space>
         ),
         duration: 8,

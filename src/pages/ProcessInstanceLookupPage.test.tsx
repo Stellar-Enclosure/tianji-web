@@ -61,6 +61,24 @@ describe('Process instance lookup', () => {
     expect(await screen.findByLabelText('当前地址')).toHaveTextContent('/process-instances/pi%2F%20expense%20%2B%201')
   })
 
+  it('shows a scoped empty table only for a confirmed missing instance and keeps the query editable', async () => {
+    vi.spyOn(processAutomationApi, 'get')
+      .mockRejectedValueOnce(new ApiError('hidden', 404, 'TIANJI_RESOURCE_NOT_FOUND'))
+      .mockRejectedValueOnce(new ApiError('unknown route', 404, 'REQUEST_FAILED'))
+    render(<Harness />)
+    fireEvent.click(screen.getByText('按实例查询'))
+    fireEvent.change(screen.getByRole('textbox', {name: '流程实例标识'}), {target: {value: 'pi-404'}})
+    fireEvent.click(screen.getByText('查询实例'))
+    const empty = await screen.findByText('未找到可见的流程实例，请核对实例标识。')
+    expect(empty.closest('[data-region="table"]')).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByText('按实例查询'))
+    expect(screen.getByRole('textbox', {name: '流程实例标识'})).toHaveValue('pi-404')
+    fireEvent.click(screen.getByText('查询实例'))
+    expect(await screen.findByText(/^重\s*试$/)).toBeInTheDocument()
+    expect(screen.queryByText(/未找到可见的流程实例/)).toBeNull()
+  })
+
   it('distinguishes a temporary dependency error from a permission denial on retry', async () => {
     const get = vi.spyOn(processAutomationApi, 'get')
       .mockRejectedValueOnce(new ApiError('private details', 503, 'TIANJI_DEPENDENCY_UNAVAILABLE'))

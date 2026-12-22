@@ -66,7 +66,7 @@ const I18N = {
     terminateWarning: '只终止所选计划项，不表示终止整个案件或完成流程。',
     errAcceptedStale: '操作已接受，当前状态暂不可用，请重新读取当前案件。',
     queryDenied: '案件查询被拒绝，请核对案件访问权限及当前环境是否已启用案件服务。',
-    errNotFound: '该案件当前不可见、状态已变化或入口尚未启用，请重新查询核对。',
+    caseNotFound: '未找到可见的案件，请核对案件标识。',
     errLoadFailed: '无法读取当前案件状态，请核对连接、当前权限或服务配置后重试。',
     errNoCrypto: '当前环境无法生成安全的请求标识。',
     errDefinitiveConflict: '案件、计划项或当前权限已变化，请重新读取并审阅后再操作。',
@@ -118,7 +118,7 @@ const I18N = {
     terminateWarning: 'Terminates only the selected plan item; does not terminate the entire case or complete the process.',
     errAcceptedStale: 'Action accepted, but current state is temporarily unavailable. Please reload the case.',
     queryDenied: 'Case lookup was denied. Check your permissions and whether the Case service is enabled.',
-    errNotFound: 'Case is not visible, has changed state, or the entry is not enabled. Please verify and query again.',
+    caseNotFound: 'No matching case is visible. Check the case ID.',
     errLoadFailed: 'Unable to load case state. Check connection, permissions, or service configuration and retry.',
     errNoCrypto: 'Unable to generate a secure request ID in this environment.',
     errDefinitiveConflict: 'Case, plan item, or permissions changed. Reload and review before acting again.',
@@ -167,8 +167,6 @@ export default function CaseDetailPage() {
 function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: string; caseInstanceId?: string; readResource: string}) {
   const {allows} = useAuth()
   const {locale, t} = useTianjiPageI18n('cases', I18N)
-  const tRef = useRef(t)
-  useEffect(() => { tRef.current = t }, [t])
   const localTime = useMemo(() => new Intl.DateTimeFormat(locale, {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -187,7 +185,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const [current, setCurrent] = useState<CaseInstance>()
   const [receipts, setReceipts] = useState<readonly CaseOperationResult[]>([])
   const [reading, setReading] = useState(caseInstanceId !== undefined)
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<keyof typeof I18N['zh-CN']>()
   const [state, dispatch] = useReducer(actionReducer<Operation>, {phase: 'idle'})
   const read = useRef<AbortController | null>(null)
   const write = useRef<AbortController | null>(null)
@@ -206,9 +204,10 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
     } catch (failure) {
       if (!controller.signal.aborted && serial === sequence.current) {
         setCurrent(undefined)
-        const status = failure instanceof ApiError ? failure.status : undefined
-        const errorKey = status === 403 ? 'queryDenied' : status === 404 ? 'errNotFound' : 'errLoadFailed'
-        setError(tRef.current(accepted ? 'errAcceptedStale' : errorKey))
+        if (accepted) setError('errAcceptedStale')
+        else if (failure instanceof ApiError && failure.status === 403) setError('queryDenied')
+        else if (failure instanceof ApiError && failure.status === 404 && failure.code === 'TIANJI_RESOURCE_NOT_FOUND') setError('caseNotFound')
+        else setError('errLoadFailed')
       }
     } finally {
       if (read.current === controller) read.current = null
@@ -233,7 +232,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const propose = (item: CasePlanItem, action: CasePlanItemAction) => {
     if (!current || current.status !== 'ACTIVE' || state.phase !== 'idle' || read.current || write.current
       || !currentAllows.current(readResource) || !currentAllows.current(ACT) || !item.availableActions.includes(action)) return
-    if (!globalThis.crypto?.randomUUID) { setError(t('errNoCrypto')); return }
+    if (!globalThis.crypto?.randomUUID) { setError('errNoCrypto'); return }
     const source = freezeCase(current), selected = source.planItems.find(value => value.planItemInstanceId === item.planItemInstanceId)
     if (!selected || !selected.availableActions.includes(action)) return
     const command: ActOnPlanItemCommand = Object.freeze({commandId: crypto.randomUUID(), caseInstanceId: source.caseInstanceId,
@@ -261,10 +260,10 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
           && failure.status !== 408 && failure.status !== 429
         if (definitive) {
           setCurrent(undefined); dispatch({type: 'settled'})
-          setError(t('errDefinitiveConflict'))
+          setError('errDefinitiveConflict')
         } else {
           dispatch({type: 'uncertain'})
-          setError(t('errUncertain'))
+          setError('errUncertain')
         }
       }
     } finally {
@@ -298,7 +297,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
     </div>}
     {reading && <Typography.Text role="status" type="secondary">{t('readingCase')}</Typography.Text>}
     {state.phase === 'submitting' && <Typography.Text role="status" type="secondary">{t('submittingAction')}</Typography.Text>}
-    {error && <Alert type="warning" showIcon title={error} action={pending ? <Button disabled={!allows(ACT)}
+    {error && error !== 'caseNotFound' && <Alert type="warning" showIcon title={t(error)} action={pending ? <Button disabled={!allows(ACT)}
       onClick={() => void send(pending)}>{t('retryOriginal')}</Button> : undefined} />}
     <div className="workspace-split-body">
       <div className="workspace-split-main">
@@ -316,7 +315,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
               rowKey="planItemInstanceId"
               loading={reading}
               dataSource={current ? [...current.planItems] : []}
-              locale={{emptyText: error || reading ? null : t(current ? 'emptyPlanItems' : 'emptyLookup')}}
+              locale={{emptyText: error === 'caseNotFound' ? t(error) : error || reading ? null : t(current ? 'emptyPlanItems' : 'emptyLookup')}}
               columns={[
                 {title: t('colPlanItem'), dataIndex: 'planItemDefinitionKey', fieldType: 'text', strong: true, width: 200},
                 {

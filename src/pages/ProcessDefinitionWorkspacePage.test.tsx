@@ -1,4 +1,5 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {App as AntdApp} from 'antd'
 import {MemoryRouter, Route, Routes, useLocation} from 'react-router-dom'
 import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
@@ -7,6 +8,7 @@ import {processDraftsApi} from '../api/processDrafts'
 import {processAutomationApi, type AutomationInstanceDTO} from '../api/processAutomation'
 import {processStartReceiptsApi} from '../api/processStartReceipts'
 import {useAuth} from '../auth/AuthContext'
+import {TianjiNotifyProvider} from '../components/GlobalNotify'
 import {authorization} from '../test/fixtures'
 import ProcessDefinitionWorkspacePage from './ProcessDefinitionWorkspacePage'
 
@@ -407,7 +409,7 @@ describe('Process definition owner workspace', () => {
         },
       } as AutomationInstanceDTO
     })
-    render(<Harness />)
+    render(<AntdApp><TianjiNotifyProvider><Harness /></TianjiNotifyProvider></AntdApp>)
     await screen.findByText('还没有草稿')
     expect(screen.queryByLabelText('启动定义标识')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', {name: '技术启动'}))
@@ -437,7 +439,10 @@ describe('Process definition owner workspace', () => {
     expect(startDigest).toHaveBeenCalledWith(command)
     expect(sessionStorage.getItem('tianji.process-start.v2')).toBeNull()
     expect(await screen.findByText(/auto-8.*修订 4/)).toBeInTheDocument()
-    expect(screen.getByRole('link', {name: '打开已启动实例'})).toHaveAttribute('href', '/process-instances/pi-started')
+    const link = screen.getByRole('link', {name: '打开已启动实例'})
+    expect(link).toHaveAttribute('href', '/process-instances/pi-started')
+    fireEvent.click(link)
+    expect(await screen.findByLabelText('当前地址')).toHaveTextContent('/process-instances/pi-started')
   })
 
   it('preserves the original START body while mounted and never replaces an unknown write with another key', async () => {

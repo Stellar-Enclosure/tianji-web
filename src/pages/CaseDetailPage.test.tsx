@@ -212,9 +212,15 @@ describe('Current-user formal Case detail', () => {
   it('reports a hidden or changed Case on 404 without claiming that it completed', async () => {
     vi.mocked(casesApi.get).mockRejectedValueOnce(new ApiError('hidden', 404, 'TIANJI_RESOURCE_NOT_FOUND'))
     render(view())
-    expect(await screen.findByText(/该案件当前不可见、状态已变化或入口尚未启用/)).toBeInTheDocument()
+    const empty = await screen.findByText('未找到可见的案件，请核对案件标识。')
+    expect(empty.closest('[data-region="table"]')).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/案件已结束|COMPLETED|TERMINATED/)).not.toBeInTheDocument()
     expect(screen.queryByText('本次操作已接受')).not.toBeInTheDocument()
+    vi.mocked(casesApi.get).mockRejectedValueOnce(new ApiError('unknown route', 404, 'REQUEST_FAILED'))
+    fireEvent.click(screen.getByRole('button', {name: '刷新当前状态'}))
+    expect(await screen.findByText(/无法读取当前案件状态/)).toBeInTheDocument()
+    expect(screen.queryByText(/未找到可见的案件/)).toBeNull()
   })
 
   it.each([
