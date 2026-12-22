@@ -26,7 +26,6 @@ const RECOVERY_PREFIX = 'tianji.process-instance-cancel.v1'
 const I18N = {
   'zh-CN': {
     title: '流程实例',
-    subtitle: '查看固定发布版本与当前授权的节点执行状态。',
     denied: '当前身份不能观察该流程实例。',
     notObservable: '当前无法观察该流程实例。',
     loadFailed: '暂时无法读取流程实例。请稍后刷新。',
@@ -89,7 +88,6 @@ const I18N = {
   },
   'en-US': {
     title: 'Process Instance',
-    subtitle: '',
     denied: 'Current identity cannot observe this process instance.',
     notObservable: 'Unable to observe this process instance.',
     loadFailed: 'Temporarily unable to load process instance. Please refresh later.',
@@ -595,7 +593,6 @@ function InstanceObservation({tenant, issuer, subject, instanceId, epoch, canCan
       {!embedded && (
         <div>
           <Typography.Title id="process-instance-title" level={2}>{t('title')}</Typography.Title>
-          {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
         </div>
       )}
       <Space wrap>

@@ -1,12 +1,14 @@
+import {ReloadOutlined, SearchOutlined} from '@ant-design/icons'
 import {
   ApiError,
+  WorkspaceList,
   WorkspaceTable,
   useEmbeddedWorkbench,
   useWorkbenchLeaveGuard,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {Alert, Button, Card, Form, Input, Modal, Space, Tag, Timeline, Typography} from 'antd'
 import {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react'
-import {Link, useNavigate, useParams} from 'react-router-dom'
+import {useNavigate, useParams, useSearchParams} from 'react-router-dom'
 import {casesApi, type ActOnPlanItemCommand, type CaseInstance, type CaseOperationResult, type CasePlanItem,
   type CasePlanItemAction} from '../api/cases'
 import {useAuth} from '../auth/AuthContext'
@@ -20,10 +22,10 @@ const ACT = 'tianji.button.caseDetail.actPlanItem'
 const I18N = {
   'zh-CN': {
     denied: '当前身份不能访问此案件。',
-    lookupTitle: '案件查询',
+    lookupTitle: '案件计划项',
+    emptyLookup: '点击「查询案件」按案件标识查看计划项',
+    confirmQuery: '确认查询',
     detailTitle: '案件详情',
-    subtitle: '按已获授权的案件标识读取当前事实；实际动作资格由服务器再次核对。',
-    backToLookup: '返回案件查询',
     refreshStatus: '刷新当前状态',
     lookupCardTitle: '案件标识查询',
     caseIdLabel: '案件标识',
@@ -71,10 +73,10 @@ const I18N = {
   },
   'en-US': {
     denied: 'Current identity cannot access this case.',
-    lookupTitle: 'Case Lookup',
+    lookupTitle: 'Case Plan Items',
+    emptyLookup: 'Select Look Up Case and enter a case ID to view plan items',
+    confirmQuery: 'Search',
     detailTitle: 'Case Details',
-    subtitle: '',
-    backToLookup: 'Back to Case Lookup',
     refreshStatus: 'Refresh Status',
     lookupCardTitle: 'Look Up by Case ID',
     caseIdLabel: 'Case ID',
@@ -148,9 +150,12 @@ const freezeCase = (value: CaseInstance): CaseInstance => Object.freeze({...valu
 export default function CaseDetailPage() {
   const {authorization, allows} = useAuth('process')
   const {t} = useTianjiPageI18n('cases', I18N)
-  const {caseInstanceId} = useParams()
+  const {caseInstanceId: routeId} = useParams()
+  const [params] = useSearchParams()
+  const caseInstanceId = routeId ?? params.get('caseInstanceId') ?? undefined
   const readResource = caseInstanceId === undefined ? LOOKUP : DETAIL
   if (!authorization || !allows(readResource)) return <Alert type="warning" showIcon title={t('denied')} />
+  if (caseInstanceId !== undefined && !validCaseId(caseInstanceId)) return <Alert type="warning" showIcon title={t('invalidCaseId')} />
   const {identity, binding} = authorization
   return <CaseDetailContent key={JSON.stringify([identity.issuer, identity.tenantId, identity.subject,
     binding.requestEpoch, readResource, caseInstanceId ?? null])} tenant={identity.tenantId}
@@ -162,8 +167,8 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const {locale, t} = useTianjiPageI18n('cases', I18N)
   const tRef = useRef(t)
   useEffect(() => { tRef.current = t }, [t])
-  const utc = useMemo(() => new Intl.DateTimeFormat(locale, {
-    timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+  const localTime = useMemo(() => new Intl.DateTimeFormat(locale, {
+    year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   }), [locale])
   const actionLabels: Record<CasePlanItemAction, string> = useMemo(() => ({
@@ -174,6 +179,7 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   }), [t])
 
   const navigate = useNavigate()
+  const [queryOpen, setQueryOpen] = useState(false)
   const [form] = Form.useForm<{caseInstanceId: string}>()
   const currentAllows = useRef(allows)
   const [current, setCurrent] = useState<CaseInstance>()
@@ -218,8 +224,9 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const lookup = ({caseInstanceId: requested}: {caseInstanceId: string}) => {
     if (state.phase !== 'idle' || read.current || write.current || !currentAllows.current(readResource) || !validCaseId(requested)) return
     setError(undefined)
+    setQueryOpen(false)
     if (requested === caseInstanceId) void load()
-    else navigate(`/cases/${encodeURIComponent(requested)}`)
+    else navigate('/cases?' + new URLSearchParams({caseInstanceId: requested}).toString())
   }
 
   const propose = (item: CasePlanItem, action: CasePlanItemAction) => {
@@ -269,11 +276,11 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
   const pending = state.phase === 'unknown' ? state.command : undefined
   const selected = proposed?.source.planItems.find(item => item.planItemInstanceId === proposed.command.planItemInstanceId)
   const timeline = current ? [
-    {content: <Space wrap><Typography.Text>{t('caseSubmitted')}</Typography.Text><time dateTime={current.submittedAt}>{utc.format(new Date(current.submittedAt))} UTC</time></Space>},
+    {content: <Space wrap><Typography.Text>{t('caseSubmitted')}</Typography.Text><time dateTime={current.submittedAt}>{localTime.format(new Date(current.submittedAt))}</time></Space>},
     current.finishedAt === null
       ? {content: <Typography.Text>{t('caseActive')}</Typography.Text>}
       : {content: <Space wrap><Typography.Text>{t('caseFinished', {status: current.status})}</Typography.Text>
-        <time dateTime={current.finishedAt}>{utc.format(new Date(current.finishedAt))} UTC</time></Space>},
+        <time dateTime={current.finishedAt}>{localTime.format(new Date(current.finishedAt))}</time></Space>},
   ] : []
 
   const {embedded, activeTabKey} = useEmbeddedWorkbench()
@@ -282,93 +289,102 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
     pendingMutation: state.phase === 'submitting' || state.phase === 'unknown',
   })
 
-  const headingTitle = caseInstanceId === undefined ? t('lookupTitle') : t('detailTitle')
-
-  return <section aria-labelledby={embedded ? undefined : 'case-detail-title'} aria-label={embedded ? headingTitle : undefined} className="page-stack">
-    <div className="page-heading">
-      {!embedded && (
-        <div>
-          <Typography.Title id="case-detail-title" level={2}>{headingTitle}</Typography.Title>
-          {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
-        </div>
-      )}
-      <Space>
-        {!frozen && caseInstanceId !== undefined && allows(LOOKUP) && <Link to="/cases">{t('backToLookup')}</Link>}
-        <Button disabled={caseInstanceId === undefined || reading || frozen} onClick={() => {
-          if (!read.current && !write.current && state.phase === 'idle' && currentAllows.current(readResource)) void load()
-        }}>{t('refreshStatus')}</Button>
-      </Space>
-    </div>
-    <Card variant="borderless" className="surface-card" title={t('lookupCardTitle')}>
-      <Form form={form} layout="vertical" initialValues={{caseInstanceId: caseInstanceId ?? ''}} disabled={reading || frozen}
-        onFinish={lookup} className="full-width">
-        <Form.Item name="caseInstanceId" label={t('caseIdLabel')} rules={[{validator: (_, value: unknown) => validCaseId(value)
-          ? Promise.resolve() : Promise.reject(new Error(t('invalidCaseId')))}]}>
-          <Input autoComplete="off" />
-        </Form.Item>
-        <Form.Item><Button type="primary" htmlType="submit" disabled={reading || frozen}>{t('queryCase')}</Button></Form.Item>
-      </Form>
-    </Card>
-    {current && <Card variant="borderless" className="surface-card" title={t('factsCardTitle')}>
-      <Space orientation="vertical" className="full-width">
-        <Space wrap><Tag color={current.status === 'ACTIVE' ? 'processing' : current.status === 'COMPLETED' ? 'success' : 'default'}>{current.status}</Tag>
-          <Typography.Text>{t('caseIdField', {id: current.caseInstanceId})}</Typography.Text></Space>
-        <Typography.Text>{t('definitionReleaseField', {definitionKey: current.definitionKey, releaseVersion: current.releaseVersion})}</Typography.Text>
-        <Typography.Text>{t('businessCorrelationField', {businessKey: current.businessKey, correlationId: current.correlationId})}</Typography.Text>
-        <Alert type="info" showIcon title={t('partialHistoryNotice')} />
-        <Timeline items={timeline} />
-        <WorkspaceTable<CasePlanItem>
-          rowKey="planItemInstanceId"
-          dataSource={[...current.planItems]}
-          locale={{emptyText: t('emptyPlanItems')}}
-          columns={[
-            {title: t('colPlanItem'), dataIndex: 'planItemDefinitionKey', fieldType: 'text', strong: true, width: 200},
-            {
-              title: t('colKind'),
-              dataIndex: 'kind',
-              fieldType: 'enum',
-              filterOptions: [
-                {value: 'MILESTONE', label: t('kindMilestone')},
-                {value: 'HUMAN_TASK', label: t('kindHumanTask')},
-              ],
-              width: 120,
-              render: (kind: CasePlanItem['kind']) => <Tag style={{margin: 0}}>{kind === 'MILESTONE' ? t('kindMilestone') : t('kindHumanTask')}</Tag>,
-            },
-            {title: t('colState'), dataIndex: 'state', fieldType: 'enum', width: 130},
-            {
-              title: t('colActions'),
-              key: 'actions',
-              isAction: true,
-              width: 240,
-              render: (_, item) => current.status === 'ACTIVE' && allows(ACT)
-                ? <>
-                  {item.availableActions.map(action => (
-                    <Button key={action} size="small" disabled={reading || frozen} onClick={() => propose(item, action)}>
-                      {actionLabels[action]}
-                    </Button>
-                  ))}
-                </> : null,
-            },
-          ]}
-        />
-      </Space>
-    </Card>}
+  const headingTitle = t('lookupTitle')
+  return <section aria-labelledby={embedded ? undefined : 'case-detail-title'} aria-label={embedded ? headingTitle : undefined}
+    className="workspace-list-page">
+    {!embedded && <div className="page-heading">
+      <Typography.Title id="case-detail-title" level={2}>{headingTitle}</Typography.Title>
+    </div>}
     {reading && <Typography.Text role="status" type="secondary">{t('readingCase')}</Typography.Text>}
     {state.phase === 'submitting' && <Typography.Text role="status" type="secondary">{t('submittingAction')}</Typography.Text>}
     {error && <Alert type="warning" showIcon title={error} action={pending ? <Button disabled={!allows(ACT)}
       onClick={() => void send(pending)}>{t('retryOriginal')}</Button> : undefined} />}
-    {receipts.length > 0 && <Card variant="borderless" className="surface-card" title={t('receiptsCardTitle')}>
-      <Space orientation="vertical" className="full-width">
-        <Alert type="info" showIcon title={t('receiptsNotice')} />
-        {receipts.map(receipt => <Card key={receipt.commandId} size="small" title={t('receiptAccepted')}>
-          <Space orientation="vertical">
-            <Typography.Text>{t('receiptPlanItemAction', {key: receipt.planItemDefinitionKey, action: actionLabels[receipt.action]})}</Typography.Text>
-            <Typography.Text>{t('receiptTransition', {prev: receipt.previousState, next: receipt.resultingState})}</Typography.Text>
-            <Typography.Text>{t('receiptOccurredAt')}<time dateTime={receipt.occurredAt}>{utc.format(new Date(receipt.occurredAt))} UTC</time></Typography.Text>
+    <div className="workspace-split-body">
+      <div className="workspace-split-main">
+        <WorkspaceList ariaLabel={headingTitle} preserveTableOnEmpty showRefresh={false}
+          pageState={{loading: false, empty: false, error: null}}
+          actions={<Space wrap>
+            {allows(LOOKUP) && allows(DETAIL) && <Button type="primary" icon={<SearchOutlined aria-hidden="true" />}
+              disabled={reading || frozen} onClick={() => setQueryOpen(true)}>{t('queryCase')}</Button>}
+            {caseInstanceId && <Button icon={<ReloadOutlined aria-hidden="true" />} disabled={reading || frozen} onClick={() => {
+              if (!read.current && !write.current && state.phase === 'idle' && currentAllows.current(readResource)) void load()
+            }}>{t('refreshStatus')}</Button>}
+          </Space>}
+          table={
+            <WorkspaceTable<CasePlanItem>
+              rowKey="planItemInstanceId"
+              loading={reading}
+              dataSource={current ? [...current.planItems] : []}
+              locale={{emptyText: error || reading ? null : t(current ? 'emptyPlanItems' : 'emptyLookup')}}
+              columns={[
+                {title: t('colPlanItem'), dataIndex: 'planItemDefinitionKey', fieldType: 'text', strong: true, width: 200},
+                {
+                  title: t('colKind'),
+                  dataIndex: 'kind',
+                  fieldType: 'enum',
+                  filterOptions: [
+                    {value: 'MILESTONE', label: t('kindMilestone')},
+                    {value: 'HUMAN_TASK', label: t('kindHumanTask')},
+                  ],
+                  width: 120,
+                  render: (kind: CasePlanItem['kind']) => <Tag style={{margin: 0}}>{kind === 'MILESTONE' ? t('kindMilestone') : t('kindHumanTask')}</Tag>,
+                },
+                {title: 'ID', dataIndex: 'planItemInstanceId', fieldType: 'text', code: true, width: 185},
+                {title: t('colState'), dataIndex: 'state', fieldType: 'enum', width: 130},
+                {
+                  title: t('colActions'),
+                  key: 'actions',
+                  isAction: true,
+                  width: 240,
+                  render: (_, item) => current?.status === 'ACTIVE' && allows(ACT)
+                    ? <>
+                      {item.availableActions.map(action => (
+                        <Button key={action} size="small" disabled={reading || frozen} onClick={() => propose(item, action)}>
+                          {actionLabels[action]}
+                        </Button>
+                      ))}
+                    </> : null,
+                },
+              ]}
+            />
+          }
+        />
+      </div>
+      {(current || receipts.length > 0) && <aside className="workspace-split-aside">
+        {current && <Card variant="borderless" className="surface-card" title={t('factsCardTitle')}>
+          <Space orientation="vertical" className="full-width">
+            <Space wrap><Tag color={current.status === 'ACTIVE' ? 'processing' : current.status === 'COMPLETED' ? 'success' : 'default'}>{current.status}</Tag>
+              <Typography.Text>{t('caseIdField', {id: current.caseInstanceId})}</Typography.Text></Space>
+            <Typography.Text>{t('definitionReleaseField', {definitionKey: current.definitionKey, releaseVersion: current.releaseVersion})}</Typography.Text>
+            <Typography.Text>{t('businessCorrelationField', {businessKey: current.businessKey, correlationId: current.correlationId})}</Typography.Text>
+            <Alert type="info" showIcon title={t('partialHistoryNotice')} />
+            <Timeline items={timeline} />
           </Space>
-        </Card>)}
-      </Space>
-    </Card>}
+        </Card>}
+        {receipts.length > 0 && <Card variant="borderless" className="surface-card" title={t('receiptsCardTitle')}>
+          <Space orientation="vertical" className="full-width">
+            <Alert type="info" showIcon title={t('receiptsNotice')} />
+            {receipts.map(receipt => <Card key={receipt.commandId} size="small" title={t('receiptAccepted')}>
+              <Space orientation="vertical">
+                <Typography.Text>{t('receiptPlanItemAction', {key: receipt.planItemDefinitionKey, action: actionLabels[receipt.action]})}</Typography.Text>
+                <Typography.Text>{t('receiptTransition', {prev: receipt.previousState, next: receipt.resultingState})}</Typography.Text>
+                <Typography.Text>{t('receiptOccurredAt')}<time dateTime={receipt.occurredAt}>{localTime.format(new Date(receipt.occurredAt))}</time></Typography.Text>
+              </Space>
+            </Card>)}
+          </Space>
+        </Card>}
+      </aside>}
+    </div>
+    <Modal open={queryOpen && allows(LOOKUP) && allows(DETAIL)} destroyOnHidden title={t('lookupCardTitle')}
+      onCancel={() => setQueryOpen(false)} okText={t('confirmQuery')} onOk={() => form.submit()}>
+      <Form form={form} layout="vertical" clearOnDestroy initialValues={{caseInstanceId: caseInstanceId ?? ''}}
+        disabled={reading || frozen} onFinish={lookup}>
+        <Form.Item name="caseInstanceId" label={t('caseIdLabel')} rules={[{validator: (_, value: unknown) => validCaseId(value)
+          ? Promise.resolve() : Promise.reject(new Error(t('invalidCaseId')))}]}>
+          <Input autoComplete="off" maxLength={255} />
+        </Form.Item>
+      </Form>
+    </Modal>
     <Modal open={!!proposed} title={t('confirmModalTitle')} okText={t('confirmOk')} cancelText={t('confirmCancel')}
       okButtonProps={{disabled: !proposed || !allows(ACT)}} onCancel={() => { if (!write.current) dispatch({type: 'cancelProposal'}) }}
       onOk={() => { if (proposed) void send(proposed) }}>

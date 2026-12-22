@@ -3,7 +3,8 @@ import {MemoryRouter, Route, Routes, useLocation} from 'react-router-dom'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {useAuth} from '../auth/AuthContext'
 import {authorization} from '../test/fixtures'
-import ProcessInstanceLookupPage from './ProcessInstanceLookupPage'
+import {processAutomationApi} from '../api/processAutomation'
+import ExecutionTimelinePage from './ExecutionTimelinePage'
 
 vi.mock('../auth/AuthContext', () => ({useAuth: vi.fn()}))
 const PROCESS_LIST = 'tianji.page.processInstances'
@@ -17,7 +18,7 @@ function RouteAddress() {
 function Harness() {
   return <MemoryRouter initialEntries={['/process-instances']}>
     <Routes>
-      <Route path="/process-instances" element={<ProcessInstanceLookupPage />} />
+      <Route path="/process-instances" element={<ExecutionTimelinePage instances />} />
       <Route path="/process-instances/:instanceId" element={<RouteAddress />} />
     </Routes>
   </MemoryRouter>
@@ -27,7 +28,7 @@ const auth = (allowed = true): ReturnType<typeof useAuth> => {
   const frame = authorization('20', ['TIANJI_PROCESS_READ'])
   return {
     status: 'ready', authorization: frame,
-    allows: resource => resource === PROCESS_LIST && allowed,
+    allows: resource => [PROCESS_LIST, 'tianji.page.processInstance'].includes(resource) && allowed,
     login: () => {}, logout: async () => {}, retry: async () => {},
   }
 }
@@ -38,18 +39,31 @@ describe('Process instance lookup', () => {
     vi.mocked(useAuth).mockImplementation(() => current)
   })
 
-  it('only renders a known-ID search and navigates by one encoded path segment', async () => {
+  it('shows an exact authorized result before navigating by one encoded path segment', async () => {
+    const get = vi.spyOn(processAutomationApi, 'get').mockResolvedValue({
+      instanceId: 'pi/ expense + 1', definitionKey: 'expense', releaseVersion: 'v7', activationRevision: 4,
+      profile: 'AUTOMATION_V2', businessKey: 'order-8', correlationId: 'order-event-8', state: 'ACTIVE',
+      version: '1'.repeat(64), configurationSha256: '2'.repeat(64), submittedAt: '2026-11-14T10:30:00Z', finishedAt: null,
+      output: null, availableActions: [], graph: {definitionKey: 'expense', nodes: [], edges: []},
+    })
     render(<Harness />)
-    expect(screen.getByRole('heading', {name: '流程实例查找'})).toBeInTheDocument()
-    expect(screen.getByLabelText('流程实例标识')).toHaveValue('')
-    fireEvent.change(screen.getByLabelText('流程实例标识'), {target: {value: 'pi/ expense + 1'}})
+    expect(screen.getByRole('heading', {name: '流程实例'})).toBeInTheDocument()
+    expect(document.querySelector('[data-region="table"]')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', {name: '流程实例标识'})).toBeNull()
+    expect(screen.queryByRole('button', {name: '按关联查询'})).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name: '按实例查询'}))
+    expect(screen.getByRole('textbox', {name: '流程实例标识'})).toHaveValue('')
+    fireEvent.change(screen.getByRole('textbox', {name: '流程实例标识'}), {target: {value: 'pi/ expense + 1'}})
     fireEvent.click(screen.getByRole('button', {name: '查询实例'}))
+    fireEvent.click(await screen.findByRole('link', {name: '查看流程实例'}))
+    expect(get).toHaveBeenCalledExactlyOnceWith('20', 'pi/ expense + 1', expect.any(AbortSignal))
     expect(await screen.findByLabelText('当前地址')).toHaveTextContent('/process-instances/pi%2F%20expense%20%2B%201')
   })
 
   it('rejects invalid identifiers locally and shows a field error without issuing a read', async () => {
     render(<Harness />)
-    fireEvent.change(screen.getByLabelText('流程实例标识'), {target: {value: '..'}})
+    fireEvent.click(screen.getByRole('button', {name: '按实例查询'}))
+    fireEvent.change(screen.getByRole('textbox', {name: '流程实例标识'}), {target: {value: '..'}})
     fireEvent.click(screen.getByRole('button', {name: '查询实例'}))
     expect(await screen.findByText('请输入有效的流程实例标识。')).toBeInTheDocument()
     expect(screen.getByRole('button', {name: '查询实例'})).toBeInTheDocument()
@@ -60,7 +74,7 @@ describe('Process instance lookup', () => {
     current = auth(false)
     render(<Harness />)
     expect(screen.getByText('当前身份不能查找流程实例。')).toBeInTheDocument()
-    expect(screen.queryByLabelText('流程实例标识')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', {name: '流程实例标识'})).not.toBeInTheDocument()
     expect(screen.queryByRole('button', {name: '查询实例'})).not.toBeInTheDocument()
   })
 })

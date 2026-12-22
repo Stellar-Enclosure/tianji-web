@@ -1,5 +1,7 @@
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
+import {act, fireEvent, render as renderPage, screen, waitFor, within} from '@testing-library/react'
 import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {ConfigProvider} from 'antd'
+import type {ReactNode} from 'react'
 import {MemoryRouter} from 'react-router-dom'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {processWorkerFailuresApi} from '../api/processWorkerFailures'
@@ -44,6 +46,9 @@ const auth = (change: IdentityChange = {}, allowed = true, processInstance = fal
   }
 }
 let currentAuth = auth()
+const render = (ui: React.ReactElement) => renderPage(ui, {
+  wrapper: ({children}: {children: ReactNode}) => <ConfigProvider theme={{token: {motion: false}}}>{children}</ConfigProvider>,
+})
 const view = (path = '/operations/worker-failures') =>
   <MemoryRouter initialEntries={[path]}><WorkerFailuresPage /></MemoryRouter>
 const snapshot = (instanceId = INSTANCE, failures: readonly Failure[] = []): Snapshot =>
@@ -57,9 +62,14 @@ const deferred = <T,>() => {
   const promise = new Promise<T>(accept => { resolve = accept })
   return {promise, resolve}
 }
-const input = () => screen.getByLabelText(INPUT)
+const queryDialog = () => {
+  if (!screen.queryByRole('dialog')) fireEvent.click(screen.getByRole('button', {name: QUERY}))
+  return within(screen.getByRole('dialog'))
+}
+const input = () => queryDialog().getByLabelText(INPUT)
 const edit = (value: string) => fireEvent.change(input(), {target: {value}})
-const submit = () => fireEvent.click(screen.getByRole('button', {name: QUERY}))
+const submit = () => fireEvent.click(queryDialog().getByRole('button', {name: '查询'}))
+const refresh = () => fireEvent.click(screen.getByRole('button', {name: /刷\s*新/}))
 const observe = (instanceId: string) => { edit(instanceId); submit() }
 
 describe('Worker failure observations', () => {
@@ -68,6 +78,35 @@ describe('Worker failure observations', () => {
     currentAuth = auth()
     vi.mocked(useAuth).mockImplementation(() => currentAuth)
     vi.mocked(processWorkerFailuresApi.get).mockImplementation(async (_, instanceId) => snapshot(instanceId))
+  })
+
+  it('keeps the query form in a dialog opened from the list toolbar', () => {
+    render(view())
+    const toolbar = document.querySelector('[data-region="toolbar"]')
+    expect(toolbar).not.toBeNull()
+    expect(screen.queryByLabelText(INPUT)).not.toBeInTheDocument()
+    fireEvent.click(within(toolbar as HTMLElement).getByRole('button', {name: QUERY}))
+    expect(within(screen.getByRole('dialog')).getByLabelText(INPUT)).toHaveValue('')
+    expect(processWorkerFailuresApi.get).not.toHaveBeenCalled()
+  })
+
+  it('keeps the committed snapshot when draft conditions are reset or cancelled', async () => {
+    vi.mocked(processWorkerFailuresApi.get).mockResolvedValueOnce(snapshot(INSTANCE, [visibleFailure()]))
+    render(view())
+    observe(INSTANCE)
+    expect(await screen.findByText('job-ready')).toBeInTheDocument()
+    edit('expense-other')
+    fireEvent.click(queryDialog().getByRole('button', {name: '重置'}))
+    expect(input()).toHaveValue('')
+    fireEvent.click(queryDialog().getByRole('button', {name: '取消'}))
+    expect(screen.getByText('job-ready')).toBeInTheDocument()
+    expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(input()).toHaveValue(INSTANCE)
+    fireEvent.click(queryDialog().getByRole('button', {name: '取消'}))
+    refresh()
+    await waitFor(() => expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(2))
+    expect(processWorkerFailuresApi.get).toHaveBeenLastCalledWith('20', INSTANCE, expect.any(AbortSignal))
   })
 
   it('renders only an explicit worker failure lookup', () => {
@@ -124,7 +163,8 @@ describe('Worker failure observations', () => {
     expect(historical.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(pending.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.queryByText(VERSION, {exact: false})).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', {name: /恢复|取消|重试/})).not.toBeInTheDocument()
+    expect(within(document.querySelector('[data-region="table"]') as HTMLElement)
+      .queryByRole('button', {name: /恢复|取消|重试/})).not.toBeInTheDocument()
     expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(1)
   })
 
@@ -136,7 +176,8 @@ describe('Worker failure observations', () => {
 
     expect(await screen.findByRole('link', {name: '查看流程实例'})).toHaveAttribute('href', '/process-instances/pi-1')
     expect(screen.getByText('已报告可重试')).toBeInTheDocument()
-    expect(screen.queryByRole('button', {name: /恢复|取消|重试/})).not.toBeInTheDocument()
+    expect(within(document.querySelector('[data-region="table"]') as HTMLElement)
+      .queryByRole('button', {name: /恢复|取消|重试/})).not.toBeInTheDocument()
     expect(processWorkerFailuresApi.get).toHaveBeenCalledExactlyOnceWith('20', 'pi-1', expect.any(AbortSignal))
   })
 
@@ -227,17 +268,17 @@ describe('Worker failure observations', () => {
     await waitFor(() => expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(1))
     const firstSignal = vi.mocked(processWorkerFailuresApi.get).mock.calls[0][2]!
     expect(screen.getByText(LOADING)).toBeInTheDocument()
-    expect(screen.getByRole('button', {name: QUERY})).toBeDisabled()
     submit()
     await act(async () => { await Promise.resolve() })
     expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(1)
     expect(firstSignal.aborted).toBe(false)
 
     edit('expense-2')
-    await waitFor(() => expect(firstSignal.aborted).toBe(true))
+    expect(firstSignal.aborted).toBe(false)
     expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(1)
     submit()
     await waitFor(() => expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(2))
+    expect(firstSignal.aborted).toBe(true)
     expect(processWorkerFailuresApi.get).toHaveBeenNthCalledWith(2, '20', 'expense-2', expect.any(AbortSignal))
     await act(async () => { old.resolve(snapshot(INSTANCE, [visibleFailure('job-stale')])) })
     expect(screen.queryByText('job-stale')).not.toBeInTheDocument()

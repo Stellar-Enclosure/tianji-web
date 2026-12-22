@@ -4,12 +4,11 @@ import {
   DEFAULT_WORKSPACE_PAGE_SIZE,
   DEFAULT_WORKSPACE_PAGE_SIZE_OPTIONS,
   WorkspaceList,
-  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Form, Input, Space, Tag, Typography} from 'antd'
+import {Alert, Button, Form, Input, Modal, Space, Tag, Typography} from 'antd'
 import {useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {Link} from 'react-router-dom'
 import {isProcessInstanceId, processWorkerFailuresApi, type ProcessWorkerFailure,
@@ -23,7 +22,6 @@ const PROCESS_INSTANCE_PAGE = 'tianji.page.processInstance'
 const I18N = {
   'zh-CN': {
     title: 'Worker 失败观察',
-    subtitle: '输入已知且由当前身份启动的流程实例标识，查看服务端失败快照。',
     denied: '当前身份不能访问此页面。',
     invalidId: '请输入有效的流程实例标识。',
     loading: '正在查询 Worker 失败快照',
@@ -32,13 +30,15 @@ const I18N = {
     instanceIdLabel: '流程实例标识',
     instanceIdPlaceholder: '输入流程实例标识',
     queryBtn: '查询失败快照',
+    submitBtn: '查询',
+    cancelBtn: '取消',
     resetBtn: '重置',
-    snapshotTitle: 'Worker 失败快照',
+    retryBtn: '重试',
     instanceIdPrefix: '流程实例标识：{id}',
     observedAtPrefix: '观察时间：',
     viewInstance: '查看流程实例',
     emptySnapshot: '此快照未返回 Worker 失败记录。',
-    emptyPrompt: '请输入流程实例标识后点击查询失败快照',
+    emptyPrompt: '点击查询失败快照，输入流程实例标识',
     colJobId: 'Worker 任务标识',
     colActivityId: '活动标识',
     colNativeDeadletter: '原生 deadletter',
@@ -70,7 +70,6 @@ const I18N = {
   },
   'en-US': {
     title: 'Worker Failure Observations',
-    subtitle: '',
     denied: 'Current identity cannot access this page.',
     invalidId: 'Please enter a valid process instance ID.',
     loading: 'Querying Worker failure snapshot',
@@ -79,13 +78,15 @@ const I18N = {
     instanceIdLabel: 'Process Instance ID',
     instanceIdPlaceholder: 'Enter process instance ID',
     queryBtn: 'Query Failure Snapshot',
+    submitBtn: 'Query',
+    cancelBtn: 'Cancel',
     resetBtn: 'Reset',
-    snapshotTitle: 'Worker Failure Snapshot',
+    retryBtn: 'Retry',
     instanceIdPrefix: 'Process Instance ID: {id}',
     observedAtPrefix: 'Observed At: ',
     viewInstance: 'View Process Instance',
     emptySnapshot: 'No Worker failure records returned in this snapshot.',
-    emptyPrompt: 'Enter a process instance ID and click Query Failure Snapshot',
+    emptyPrompt: 'Click Query Failure Snapshot and enter the process instance ID',
     colJobId: 'Worker Job ID',
     colActivityId: 'Activity ID',
     colNativeDeadletter: 'Native Deadletter',
@@ -139,16 +140,18 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
   const {t} = useTianjiPageI18n('workerFailures', I18N)
   const currentAllows = useRef(allows)
   const [form] = Form.useForm<LookupForm>()
+  const [queryOpen, setQueryOpen] = useState(false)
+  const [submittedId, setSubmittedId] = useState<string>()
   const [state, setState] = useState<LookupState>({phase: 'idle'})
   const [pageNo, setPageNo] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_WORKSPACE_PAGE_SIZE)
-  const read = useRef<AbortController | null>(null)
+  const read = useRef<{instanceId: string; controller: AbortController} | null>(null)
   const sequence = useRef(0)
 
   useLayoutEffect(() => { currentAllows.current = allows }, [allows])
   useLayoutEffect(() => () => {
     sequence.current += 1
-    read.current?.abort()
+    read.current?.controller.abort()
     read.current = null
   }, [])
 
@@ -232,27 +235,20 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
     },
   ], [reasons, reportedFailures, statuses, t])
 
-  const edit = () => {
-    sequence.current += 1
-    read.current?.abort()
-    read.current = null
-    form.setFields([{name: 'instanceId', errors: []}])
-    setState({phase: 'idle'})
-    setPageNo(1)
-  }
+  useLayoutEffect(() => {
+    if (queryOpen) form.setFields([{name: 'instanceId', value: submittedId ?? '', errors: []}])
+  }, [form, queryOpen, submittedId])
 
-  const reset = () => {
-    form.setFieldsValue({instanceId: ''})
-    edit()
-  }
-
-  const load = async ({instanceId}: LookupForm) => {
-    if (read.current || !currentAllows.current(PAGE) || !isProcessInstanceId(instanceId)
-      || form.getFieldValue('instanceId') !== instanceId) return
+  const load = async (instanceId: string) => {
+    if (!currentAllows.current(PAGE) || !isProcessInstanceId(instanceId)
+      || read.current?.instanceId === instanceId) return
+    read.current?.controller.abort()
     const controller = new AbortController()
     const request = ++sequence.current
     const isCurrent = () => !controller.signal.aborted && sequence.current === request && currentAllows.current(PAGE)
-    read.current = controller
+    read.current = {instanceId, controller}
+    setSubmittedId(instanceId)
+    setPageNo(1)
     setState({phase: 'loading'})
     try {
       const snapshot = await processWorkerFailuresApi.get(tenant, instanceId, controller.signal)
@@ -265,22 +261,24 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
       if (failure instanceof ApiError) {
         if (failure.status === 401 || failure.status === 403
           || failure.status === 409 && failure.code === 'TIANJI_TENANT_CONTEXT_CHANGED') {
+          setSubmittedId(undefined)
+          setQueryOpen(false)
           setState({phase: 'idle'})
           return
         }
         if (failure.status === 400) {
-          form.setFields([{name: 'instanceId', errors: [t('invalidId')]}])
-          form.focusField('instanceId')
-          setState({phase: 'idle'})
+          setState({phase: 'error', message: t('invalidId')})
           return
         }
       }
       setState({phase: 'error', message: failure instanceof ApiError && failure.status === 404
         ? t('notObservable') : t('loadFailed')})
     } finally {
-      if (read.current === controller) read.current = null
+      if (read.current?.controller === controller) read.current = null
     }
   }
+
+  const refresh = () => submittedId === undefined ? undefined : load(submittedId)
 
   const failures = state.phase === 'snapshot' ? state.snapshot.failures : []
   const pagedFailures = failures.slice((pageNo - 1) * pageSize, pageNo * pageSize)
@@ -295,62 +293,20 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
         <div className="page-heading" style={{flex: '0 0 auto'}}>
           <div>
             <Typography.Title id="worker-failures-title" level={2}>{t('title')}</Typography.Title>
-            {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
           </div>
         </div>
       )}
       {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loading')}</div>}
-      {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message} />}
+      {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message}
+        action={<Button size="small" onClick={() => void refresh()}>{t('retryBtn')}</Button>} />}
       <WorkspaceList
         ariaLabel={t('title')}
         preserveTableOnEmpty
-        filters={(
-          <Form
-            form={form}
-            layout="inline"
-            className="workspace-inline-form"
-            initialValues={{instanceId: ''}}
-            onValuesChange={edit}
-            onFinish={values => void load(values)}
-            onFinishFailed={() => form.focusField('instanceId')}
-          >
-            <WorkspaceSearchField label={t('instanceIdLabel')} htmlFor="worker-failures-instance-id">
-              <Form.Item
-                name="instanceId"
-                style={{marginBottom: 0}}
-                validateTrigger="onSubmit"
-                rules={[{validator: (_, value: unknown) => isProcessInstanceId(value)
-                  ? Promise.resolve() : Promise.reject(new Error(t('invalidId')))}]}
-              >
-                <Input
-                  id="worker-failures-instance-id"
-                  aria-label={t('instanceIdLabel')}
-                  autoComplete="off"
-                  maxLength={255}
-                  style={{width: 280}}
-                  placeholder={t('instanceIdPlaceholder')}
-                />
-              </Form.Item>
-            </WorkspaceSearchField>
-            <Form.Item>
-              <Space>
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  icon={<SearchOutlined aria-hidden="true" />}
-                  aria-label={t('queryBtn')}
-                  disabled={state.phase === 'loading'}
-                >
-                  {t('queryBtn')}
-                </Button>
-                <Button onClick={reset}>{t('resetBtn')}</Button>
-              </Space>
-            </Form.Item>
-          </Form>
-        )}
-        actions={state.phase === 'snapshot' ? (
-          <Space wrap size="middle">
-            <Typography.Text strong>{t('snapshotTitle')}</Typography.Text>
+        actions={<>
+          <Button type="primary" icon={<SearchOutlined aria-hidden="true" />} onClick={() => setQueryOpen(true)}>
+            {t('queryBtn')}
+          </Button>
+          {state.phase === 'snapshot' && <Space wrap size="middle">
             <Typography.Text>{t('instanceIdPrefix', {id: state.snapshot.instanceId})}</Typography.Text>
             <Typography.Text>
               {t('observedAtPrefix')}<time dateTime={state.snapshot.observedAt}>{state.snapshot.observedAt} UTC</time>
@@ -360,8 +316,10 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
                 {t('viewInstance')}
               </Link>
             )}
-          </Space>
-        ) : undefined}
+          </Space>}
+        </>}
+        showRefresh={submittedId !== undefined && state.phase !== 'loading'}
+        onRefresh={refresh}
         pageState={{
           loading: false,
           error: null,
@@ -391,11 +349,54 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
             locale={{
               emptyText: state.phase === 'snapshot'
                 ? t('emptySnapshot')
-                : t('emptyPrompt'),
+                : state.phase === 'idle' ? t('emptyPrompt') : ' ',
             }}
           />
         )}
       />
+      <Modal
+        open={queryOpen}
+        title={t('queryBtn')}
+        okText={t('submitBtn')}
+        okButtonProps={{'aria-label': t('submitBtn')}}
+        cancelText={t('cancelBtn')}
+        cancelButtonProps={{'aria-label': t('cancelBtn')}}
+        onOk={() => form.submit()}
+        onCancel={() => setQueryOpen(false)}
+        destroyOnHidden
+        footer={(_, {OkBtn, CancelBtn}) => (
+          <Space>
+            <Button aria-label={t('resetBtn')} onClick={() => form.setFields([{name: 'instanceId', value: '', errors: []}])}>
+              {t('resetBtn')}
+            </Button>
+            <CancelBtn />
+            <OkBtn />
+          </Space>
+        )}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={{instanceId: submittedId ?? ''}}
+          onValuesChange={() => form.setFields([{name: 'instanceId', errors: []}])}
+          onFinish={({instanceId}) => {
+            if (!queryOpen) return
+            setQueryOpen(false)
+            void load(instanceId)
+          }}
+          onFinishFailed={() => form.focusField('instanceId')}
+        >
+          <Form.Item
+            name="instanceId"
+            label={t('instanceIdLabel')}
+            validateTrigger="onSubmit"
+            rules={[{validator: (_, value: unknown) => isProcessInstanceId(value)
+              ? Promise.resolve() : Promise.reject(new Error(t('invalidId')))}]}
+          >
+            <Input autoComplete="off" maxLength={255} placeholder={t('instanceIdPlaceholder')} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </section>
   )
 }

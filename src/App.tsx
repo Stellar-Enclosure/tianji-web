@@ -29,7 +29,6 @@ import DefinitionReleasePage from './pages/DefinitionReleasePage'
 import ExecutionTimelinePage from './pages/ExecutionTimelinePage'
 import ProcessDefinitionWorkspacePage from './pages/ProcessDefinitionWorkspacePage'
 import ProcessDraftEditorPage from './pages/ProcessDraftEditorPage'
-import ProcessInstanceLookupPage from './pages/ProcessInstanceLookupPage'
 import ProcessInstancePage from './pages/ProcessInstancePage'
 import {
   buildTianjiCatalogPages,
@@ -48,13 +47,12 @@ const SHELL_I18N = {
     navDashboard: '编排运行总览',
     navProcessDefinitions: '流程设计',
     navProcessReleases: '流程发布元数据',
-    navProcessCorrelations: '流程关联查询',
-    navProcessInstances: '流程实例查找',
+    navProcessInstances: '流程实例',
     navWorkerFailures: 'Worker 失败观察',
     navRuns: '运行记录',
     navMemoryCenter: '记忆中心',
     navAgentContextOverview: 'Agent 上下文与记忆',
-    navCases: '案件查询',
+    navCases: '案件计划项',
     sessionVerified: '会话已验证',
     tenantPrefix: '租户 {tenantId}',
     logout: '退出登录',
@@ -98,13 +96,12 @@ const SHELL_I18N = {
     navDashboard: 'Orchestration Overview',
     navProcessDefinitions: 'Process Design',
     navProcessReleases: 'Process Release Metadata',
-    navProcessCorrelations: 'Process Correlation Lookup',
-    navProcessInstances: 'Process Instance Lookup',
+    navProcessInstances: 'Process Instances',
     navWorkerFailures: 'Worker Failure Observations',
     navRuns: 'Agent Runs',
     navMemoryCenter: 'Memory Center',
     navAgentContextOverview: 'Agent Context & Memory',
-    navCases: 'Case Lookup',
+    navCases: 'Case Plan Items',
     sessionVerified: 'Session Verified',
     tenantPrefix: 'Tenant {tenantId}',
     logout: 'Sign Out',
@@ -149,7 +146,6 @@ const legacyBookmarks = ['/tasks', '/tasks/:taskId', '/memory'] as const
 const landingPages = [
   ['tianji.page.processDefinitions', '/process-definitions'],
   ['tianji.page.processReleases', '/operations/process-releases'],
-  ['tianji.page.processCorrelations', '/operations/process-correlations'],
   ['tianji.page.processInstances', '/process-instances'],
   ['tianji.page.runs', '/runs'],
   ['tianji.page.cases', '/cases'],
@@ -227,7 +223,7 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
             {path: 'process-definitions', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/new', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/drafts/:draftId', element: <RequireResource resource="tianji.page.processDraftEditor"><ProcessDraftEditorPage /></RequireResource>},
-            {path: 'process-instances', element: <RequireResource resource="tianji.page.processInstances"><ProcessInstanceLookupPage /></RequireResource>},
+            {path: 'process-instances', element: <RequireResource resource="tianji.page.processInstances"><ExecutionTimelinePage instances /></RequireResource>},
             {path: 'process-instances/:instanceId', element: <RequireResource resource="tianji.page.processInstance"><ProcessInstancePage /></RequireResource>},
             {path: 'runs', element: <RequireResource resource="tianji.page.runs"><AgentRunsPage /></RequireResource>},
             {path: 'runs/:runId', element: <RequireResource resource="tianji.page.runDetail"><AgentRunDetailPage /></RequireResource>},
@@ -459,7 +455,7 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
       <Route path="/process-definitions" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/new" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/drafts/:draftId" element={<RequireResource resource="tianji.page.processDraftEditor"><ProcessDraftEditorPage /></RequireResource>} />
-      <Route path="/process-instances" element={<RequireResource resource="tianji.page.processInstances"><ProcessInstanceLookupPage /></RequireResource>} />
+      <Route path="/process-instances" element={<RequireResource resource="tianji.page.processInstances"><ExecutionTimelinePage instances /></RequireResource>} />
       <Route path="/process-instances/:instanceId" element={<RequireResource resource="tianji.page.processInstance"><ProcessInstancePage /></RequireResource>} />
       <Route path="/runs" element={<RequireResource resource="tianji.page.runs"><AgentRunsPage /></RequireResource>} />
       <Route path="/runs/:runId" element={<RequireResource resource="tianji.page.runDetail"><AgentRunDetailPage /></RequireResource>} />
@@ -533,10 +529,8 @@ function Shell({children}: {children?: ReactNode} = {}) {
         activePathPrefixes: ['/process-definitions'], icon: <FolderOpenOutlined />}] : []),
       ...(allows('tianji.menu.processReleases') ? [{key: 'processReleases', label: t('navProcessReleases'), path: '/operations/process-releases',
         activePathPrefixes: ['/operations/process-releases'], icon: <FileTextOutlined />}] : []),
-      ...(allows('tianji.menu.processCorrelations') ? [{key: 'processCorrelations', label: t('navProcessCorrelations'), path: '/operations/process-correlations',
-        activePathPrefixes: ['/operations/process-correlations'], icon: <AuditOutlined />}] : []),
       ...(allows('tianji.menu.processInstances') ? [{key: 'processInstances', label: t('navProcessInstances'), path: '/process-instances',
-        activePathPrefixes: ['/process-instances'], icon: <FileSearchOutlined />}] : []),
+        activePathPrefixes: ['/process-instances', '/operations/process-correlations'], icon: <FileSearchOutlined />}] : []),
       ...(allows('tianji.menu.workerFailures') ? [{key: 'workerFailures', label: t('navWorkerFailures'), path: '/operations/worker-failures',
         activePathPrefixes: ['/operations/worker-failures'], icon: <WarningOutlined />}] : []),
       ...(allows('tianji.menu.runs') ? [{key: 'runs', label: t('navRuns'), path: '/runs', activePathPrefixes: ['/runs'], icon: <AppstoreOutlined />}] : []),

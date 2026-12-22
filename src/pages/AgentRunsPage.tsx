@@ -1,4 +1,4 @@
-import {PlayCircleOutlined, ReloadOutlined} from '@ant-design/icons'
+import {PlayCircleOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
 import {
   WorkspaceList,
   WorkspaceTable,
@@ -12,6 +12,9 @@ import {
   Descriptions,
   Divider,
   Drawer,
+  Form,
+  Modal,
+  Tabs,
   Input,
   Select,
   Space,
@@ -20,9 +23,10 @@ import {
   Typography,
 } from 'antd'
 import {useEffect, useMemo, useRef, useState} from 'react'
-import {useNavigate} from 'react-router-dom'
+import {useNavigate, useSearchParams} from 'react-router-dom'
 import {
   agentApi,
+  isRunId,
   type RagOrchestrationMode,
   type RagSearchMode,
   type AgentRun,
@@ -31,6 +35,8 @@ import {
   type SiAgentSummary,
   type YaoguangKnowledgeBase,
 } from '../api/agent'
+import {AgentChatContextList} from '../components/agent/AgentChatContextList'
+import {RunContextDrawer} from '../components/agent/RunContextDrawer'
 import {useAuth} from '../auth/AuthContext'
 import {useTianjiLocale, useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 
@@ -84,6 +90,8 @@ const I18N = {
     colCreatedAt: '创建时间',
     colActions: '操作',
     view: '查看',
+    context: '查看上下文', lookup: '查询上下文', confirmContextLookup: '确认查询', invalid: '请输入有效的运行 ID',
+    chats: '会话上下文', runs: 'Agent 运行',
     launchPlayground: '发起 Agent 试运行',
     refresh: '刷新',
     emptyText: '暂无运行记录',
@@ -131,6 +139,8 @@ const I18N = {
     colCreatedAt: 'Created At',
     colActions: 'Actions',
     view: 'View',
+    context: 'View context', lookup: 'Find context', confirmContextLookup: 'Search', invalid: 'Enter a valid run ID',
+    chats: 'Chat context', runs: 'Agent runs',
     launchPlayground: 'Test Run Agent',
     refresh: 'Refresh',
     emptyText: 'No agent runs',
@@ -170,9 +180,11 @@ const I18N = {
 } as const satisfies BilingualDictionary
 
 export default function AgentRunsPage() {
-  const {authorization} = useAuth('agent')
-  const tenant = authorization?.identity.tenantId ?? ''
-  return <AgentRunsContent key={tenant} tenant={tenant} />
+  const {authorization, allows, status} = useAuth('agent')
+  if (!authorization || status !== 'ready' || !allows('tianji.page.runs')) return null
+  const {identity, binding} = authorization
+  return <AgentRunsContent key={JSON.stringify([identity.issuer, identity.subject, identity.tenantId, binding.requestEpoch])}
+    tenant={identity.tenantId} />
 }
 
 function AgentRunsContent({tenant}: {tenant: string}) {
@@ -181,6 +193,13 @@ function AgentRunsContent({tenant}: {tenant: string}) {
   const tRef = useRef(t)
   useEffect(() => { tRef.current = t }, [t])
   const navigate = useNavigate()
+  const {allows} = useAuth('agent')
+  const canView = allows('tianji.page.runDetail')
+  const [params, setParams] = useSearchParams()
+  const showChats = canView && params.get('tab') === 'context'
+  const [contextRunId, setContextRunId] = useState<string>()
+  const [queryOpen, setQueryOpen] = useState(false)
+  const [form] = Form.useForm<{runId: string}>()
   const [page, setPage] = useState<AgentRunPage>()
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
   const [pageIndex, setPageIndex] = useState(0)
@@ -205,6 +224,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
   const [execResult, setExecResult] = useState<SiAgentExecutionResult>()
 
   useEffect(() => {
+    if (showChats) return
     const controller = new AbortController()
     void agentApi.list(tenant, cursors[pageIndex], controller.signal).then(value => {
       if (!controller.signal.aborted) setPage(value)
@@ -215,7 +235,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       }
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [tenant, cursors, pageIndex, revision])
+  }, [tenant, cursors, pageIndex, revision, showChats])
 
   const triggerCatalogRefresh = () => {
     setCatalogLoading(true)
@@ -316,6 +336,9 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       width: 220,
     },
     {
+      title: t('descRunId'), dataIndex: 'runId', width: 220, fieldType: 'text', code: true,
+    },
+    {
       title: t('colVersion'),
       dataIndex: 'definitionVersion',
       fieldType: 'number',
@@ -334,14 +357,19 @@ function AgentRunsContent({tenant}: {tenant: string}) {
       title: t('colActions'),
       key: 'actions',
       isAction: true,
-      width: 100,
-      render: (_, run) => (
-        <Button size="small" type="link" onClick={() => navigate(`/runs/${encodeURIComponent(run.runId)}`)}>
-          {t('view')}
-        </Button>
+      width: 190,
+      render: (_, run) => canView && (
+        <>
+          <Button size="small" type="link" onClick={() => navigate(`/runs/${encodeURIComponent(run.runId)}`)}>
+            {t('view')}
+          </Button>
+          <Button size="small" type="link" onClick={() => setContextRunId(run.runId)}>{t('context')}</Button>
+        </>
       ),
     },
-  ], [isEn, navigate, t])
+  ], [canView, isEn, navigate, t])
+
+  const lookup = canView && <Button icon={<SearchOutlined aria-hidden="true" />} onClick={() => setQueryOpen(true)}>{t('lookup')}</Button>
 
   return (
     <section
@@ -356,20 +384,28 @@ function AgentRunsContent({tenant}: {tenant: string}) {
           </div>
         </div>
       )}
-      <WorkspaceList
+      {canView && <Tabs activeKey={showChats ? 'context' : 'runs'} items={[
+        {key: 'runs', label: t('runs')}, {key: 'context', label: t('chats')},
+      ]} onChange={tab => {
+        const next = new URLSearchParams(params)
+        if (tab === 'context') next.set('tab', tab)
+        else { next.delete('tab'); setLoading(true); setLoadError(undefined) }
+        setParams(next, {replace: true})
+      }} />}
+      {showChats ? <AgentChatContextList tenant={tenant} lookup={lookup} onOpen={setContextRunId} /> : <WorkspaceList
         ariaLabel={t('title')}
         preserveTableOnEmpty
+        onRefresh={refresh}
+        refreshLabel={t('refresh')}
         actions={(
-          <Space>
+          <Space wrap>
+            {lookup}
             <Button
               type="primary"
               icon={<PlayCircleOutlined aria-hidden="true" />}
               onClick={openPlayground}
             >
               {t('launchPlayground')}
-            </Button>
-            <Button icon={<ReloadOutlined aria-hidden="true" />} aria-label={t('refresh')} onClick={refresh}>
-              {t('refresh')}
             </Button>
           </Space>
         )}
@@ -382,6 +418,7 @@ function AgentRunsContent({tenant}: {tenant: string}) {
         table={(
           <WorkspaceTable<AgentRun>
             rowKey="runId"
+            rowNumberOffset={pageIndex * 20}
             loading={loading}
             dataSource={items}
             locale={{emptyText: t('emptyText')}}
@@ -390,18 +427,32 @@ function AgentRunsContent({tenant}: {tenant: string}) {
         )}
         pagination={{
           mode: 'cursor',
+          pageSize: 20,
           hasMore: Boolean(page?.nextCursor),
           hasPrevious: pageIndex > 0,
           loadingMore: loading,
           onNext: next,
           onPrevious: () => { setLoading(true); setLoadError(undefined); setPageIndex(value => value - 1) },
         }}
-      />
+      />}
+      <Modal open={canView && queryOpen} destroyOnHidden title={t('lookup')} okText={t('confirmContextLookup')}
+        onCancel={() => setQueryOpen(false)} onOk={() => form.submit()}>
+        <Form form={form} layout="vertical" clearOnDestroy onFinish={({runId}) => {
+          setQueryOpen(false)
+          setContextRunId(runId)
+        }}>
+          <Form.Item name="runId" label={t('descRunId')} rules={[{validator: (_, value: unknown) =>
+            typeof value === 'string' && isRunId(value) ? Promise.resolve() : Promise.reject(new Error(t('invalid')))}]}>
+            <Input autoComplete="off" maxLength={128} />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <RunContextDrawer runId={contextRunId} onClose={() => setContextRunId(undefined)} />
 
       <Drawer
         title={t('drawerTitle')}
         open={playgroundOpen}
-        width={640}
+        size="min(640px, 100vw)"
         onClose={() => setPlaygroundOpen(false)}
         extra={(
           <Button

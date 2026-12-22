@@ -24,14 +24,14 @@ vi.mock('@stellar-enclosure/stellar-enclosure-web-shared', async original => {
     <main><nav aria-label="主导航">{config.navigation?.map(item => item.path
       && <Link key={item.key} to={item.path}>{item.label}</Link>)}</nav>{children}</main>}
 })
+vi.mock('./pages/DashboardPage', () => ({default: () => <h1>编排运行总览</h1>}))
 vi.mock('./pages/AgentRunsPage', () => ({default: () => <h1>运行记录</h1>}))
 vi.mock('./pages/AgentRunDetailPage', () => ({default: () => <h1>运行详情</h1>}))
 vi.mock('./pages/AgentMemoryCenterPage', () => ({default: () => <h1>记忆中心</h1>}))
 vi.mock('./pages/AgentContextOverviewPage', () => ({default: () => <h1>Agent 上下文与记忆</h1>}))
-vi.mock('./pages/CaseDetailPage', () => ({default: () => <h1>案件查询</h1>}))
+vi.mock('./pages/CaseDetailPage', () => ({default: () => <h1>案件计划项</h1>}))
 vi.mock('./pages/WorkerFailuresPage', () => ({default: () => <h1>Worker 失败观察</h1>}))
 vi.mock('./pages/DefinitionReleasePage', () => ({default: () => <h1>流程发布元数据</h1>}))
-vi.mock('./pages/ExecutionTimelinePage', () => ({default: () => <h1>流程关联查询</h1>}))
 vi.mock('./pages/ProcessInstancePage', () => ({default: () => <h1>流程实例</h1>}))
 
 const publish = 'TIANJI_PROCESS_RELEASE_PUBLISH'
@@ -97,17 +97,22 @@ describe('Console entry and Process route ownership', () => {
   it.each([
     [[publish], '/process-definitions', '流程设计'],
     [[releaseRead], '/operations/process-releases', '流程发布元数据'],
-    [[processRead], '/operations/process-correlations', '流程关联查询'],
-    [[observe], '/process-instances', '流程实例查找'],
+    [[processRead], '/process-instances', '流程实例'],
+    [[observe], '/process-instances', '流程实例'],
     [[publish, releaseRead, processRead, observe, agentRead, caseRead], '/process-definitions', '流程设计'],
     [[releaseRead, processRead, observe, agentRead, caseRead], '/operations/process-releases', '流程发布元数据'],
-    [[processRead, observe, agentRead, caseRead], '/operations/process-correlations', '流程关联查询'],
-    [[observe, agentRead, caseRead], '/process-instances', '流程实例查找'],
+    [[processRead, observe, agentRead, caseRead], '/process-instances', '流程实例'],
+    [[observe, agentRead, caseRead], '/process-instances', '流程实例'],
     [[agentRead, caseRead], '/runs', '运行记录'],
-    [[caseRead], '/cases', '案件查询'],
-  ] as const)('lands on the first allowed page for %j', async (codes, route, heading) => {
+    [[caseRead], '/cases', '案件计划项'],
+  ] as const)('opens the overview and then the authorized workspace for %j', async (codes, route, heading) => {
     expect(auth([...codes]).allows('tianji.app.console')).toBe(true)
     open('/', [...codes])
+    expect(await screen.findByRole('heading', {name: '编排运行总览'})).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/workbench')
+    const link = screen.getByRole('link', {name: heading})
+    expect(link).toHaveAttribute('href', route)
+    fireEvent.click(link)
     expect(await screen.findByRole('heading', {name: heading})).toBeInTheDocument()
     expect(window.location.pathname).toBe(route)
   })
@@ -136,13 +141,15 @@ describe('Console entry and Process route ownership', () => {
     expect(processDraftsApi.list).not.toHaveBeenCalled()
   })
 
-  it.each([processRead, observe])('opens the instance lookup and detail as %s', async code => {
-    open('/process-instances', [code])
-    const input = await screen.findByRole('textbox', {name: '流程实例标识'})
-    fireEvent.change(input, {target: {value: 'pi-1'}})
-    fireEvent.click(screen.getByRole('button', {name: '查询实例'}))
+  it.each([processRead, observe])('shares the instance table and limits correlation tools as %s', async code => {
+    const view = open('/process-instances', [code])
     expect(await screen.findByRole('heading', {name: '流程实例'})).toBeInTheDocument()
+    expect(!!screen.queryByRole('button', {name: '按关联查询'})).toBe(code === processRead)
+    fireEvent.click(screen.getByRole('button', {name: '按实例查询'}))
+    expect(await screen.findByRole('textbox', {name: '流程实例标识'})).toBeInTheDocument()
+    await act(async () => { await view.router.navigate('/process-instances/pi-1') })
     expect(window.location.pathname).toBe('/process-instances/pi-1')
+    expect(screen.getByRole('heading', {name: '流程实例'})).toBeInTheDocument()
   })
 
   it('opens the owned creation route', async () => {
@@ -153,10 +160,10 @@ describe('Console entry and Process route ownership', () => {
 
   it('orders Process menus before compatibility pages and omits retired workflow menus', async () => {
     open('/', [publish, releaseRead, processRead, observe, agentRead, caseRead])
-    expect(await screen.findByRole('heading', {name: '流程设计'})).toBeInTheDocument()
+    expect(await screen.findByRole('heading', {name: '编排运行总览'})).toBeInTheDocument()
     const menu = within(screen.getByRole('navigation', {name: '主导航'}))
     expect(menu.getAllByRole('link').map(link => link.textContent)).toEqual([
-      '流程设计', '流程发布元数据', '流程关联查询', '流程实例查找', '运行记录', '记忆中心', 'Agent 上下文与记忆', '案件查询',
+      '编排运行总览', '流程设计', '流程发布元数据', '流程实例', '运行记录', '记忆中心', 'Agent 上下文与记忆', '案件计划项',
     ])
   })
 
@@ -209,7 +216,7 @@ describe('Console entry and Process route ownership', () => {
       revision: 4, contentSha256: 'a'.repeat(64), publishedReleaseVersion: null,
       createdAt: '2026-11-12T08:00:00Z', updatedAt: '2026-11-12T08:00:00Z',
       availableActions: ['SAVE'], baseSourceManifestSha256: null,
-      content: {models: [], inputSchemaSource: '', outputSchemaSource: '',
+      content: {models: [{type: 'BPMN', definitionKey: 'orders', xml: '<definitions>unfinished'}], inputSchemaSource: '', outputSchemaSource: '',
         nodeBindingsSource: null, eventRoutesSource: null},
       lastCommandId: 'save-4', publication: null, commandReceipt: null,
     })
@@ -218,9 +225,9 @@ describe('Console entry and Process route ownership', () => {
     expect(screen.getByRole('link', {name: '流程设计'})).toHaveAttribute('href', '/console/process-definitions')
 
     await act(async () => { await router.navigate('/process-definitions/drafts/' + draftId) })
-    const title = await screen.findByRole('textbox', {name: '草稿标题'})
+    const source = await screen.findByLabelText('BPMN 模型 1 XML')
     expect(getDraft).toHaveBeenCalledWith('20', draftId, undefined, expect.any(AbortSignal))
-    fireEvent.change(title, {target: {value: 'Unsaved title'}})
+    fireEvent.change(source, {target: {value: '<definitions>unsaved'}})
     const draftPath = '/console/process-definitions/drafts/' + draftId
     act(() => window.history.back())
     const isNavigationBlocked = () => [...router.state.blockers.values()].some(blocker => blocker.state === 'blocked')
@@ -229,7 +236,7 @@ describe('Console entry and Process route ownership', () => {
     await waitFor(() => expect(window.location.pathname).toBe(draftPath))
     fireEvent.click(screen.getByRole('button', {name: '留在此页'}))
     await waitFor(() => expect(isNavigationBlocked()).toBe(false))
-    expect(title).toHaveValue('Unsaved title')
+    expect(source).toHaveValue('<definitions>unsaved')
     expect(window.location.pathname).toBe(draftPath)
 
     act(() => window.history.back())
@@ -276,26 +283,26 @@ describe('Console entry and Process route ownership', () => {
     for (const key of retiredMessages) expect(messages.some(message => message.key === key)).toBe(false)
   })
 
-  it('admits a Case-read-only identity and lands on the authorized lookup page', async () => {
+  it('admits a Case-read-only identity on the authorized plan item list', async () => {
     const current = authorization('20', ['TIANJI_CASE_READ'])
     expect(resourceRegistry.canAccessResource('tianji.app.console', current.snapshot, current.binding)).toBe(true)
-    open('/', ['TIANJI_CASE_READ'])
-    expect(await screen.findByRole('heading', {name: '案件查询'})).toBeInTheDocument()
+    open('/cases', ['TIANJI_CASE_READ'])
+    expect(await screen.findByRole('heading', {name: '案件计划项'})).toBeInTheDocument()
     expect(window.location.pathname).toBe('/cases')
-    expect(screen.getByRole('link', {name: '案件查询'})).toHaveAttribute('href', '/cases')
+    expect(screen.getByRole('link', {name: '案件计划项'})).toHaveAttribute('href', '/cases')
     expect(screen.queryByRole('link', {name: '运行记录'})).not.toBeInTheDocument()
   })
 
   it.each(['/cases', '/cases/case-1'])('guards the direct Case route %s without Case READ', async path => {
     open(path, [agentRead])
     expect(await screen.findByText('当前身份不能访问此页面。')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', {name: '案件查询'})).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', {name: '案件查询'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', {name: '案件计划项'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', {name: '案件计划项'})).not.toBeInTheDocument()
   })
 
   it('opens a known Case ID through its own authorized detail resource', async () => {
     open('/cases/case-1', ['TIANJI_CASE_READ'])
-    expect(await screen.findByRole('heading', {name: '案件查询'})).toBeInTheDocument()
+    expect(await screen.findByRole('heading', {name: '案件计划项'})).toBeInTheDocument()
     expect(window.location.pathname).toBe('/cases/case-1')
   })
 
@@ -346,13 +353,13 @@ describe('Worker failure observations route', () => {
       expect(screen.queryByRole('link', {name: 'Worker 失败观察'})).not.toBeInTheDocument()
     })
 
-  it('uses the Process correlation landing while keeping the permitted Worker menu', async () => {
+  it('opens Process instances while keeping the permitted Worker menu', async () => {
     const pair = ['TIANJI_PROCESS_READ', 'TIANJI_PROCESS_WORKER_RECOVER']
     const current = authorization('20', pair)
     expect(resourceRegistry.canAccessResource('tianji.app.console', current.snapshot, current.binding)).toBe(true)
-    open('/', pair)
-    expect(await screen.findByRole('heading', {name: '流程关联查询'})).toBeInTheDocument()
-    expect(window.location.pathname).toBe('/operations/process-correlations')
+    open('/process-instances', pair)
+    expect(await screen.findByRole('heading', {name: '流程实例'})).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/process-instances')
     expect(screen.getByRole('link', {name: 'Worker 失败观察'})).toHaveAttribute('href', '/operations/worker-failures')
   })
 
@@ -419,15 +426,17 @@ describe('Owned Process correlation routes', () => {
 
   it('opens Process correlation lookup with the existing Process read permission', async () => {
     open(route, [read])
-    expect(await screen.findByRole('heading', {name: '流程关联查询'})).toBeInTheDocument()
-    expect(screen.getByRole('link', {name: '流程关联查询'})).toHaveAttribute('href', route)
+    expect(await screen.findByRole('heading', {name: '流程实例'})).toBeInTheDocument()
+    expect(screen.queryByRole('link', {name: '流程关联查询'})).toBeNull()
+    expect(screen.getByRole('link', {name: '流程实例'})).toHaveAttribute('href', '/process-instances')
+    expect(screen.getByRole('button', {name: '按关联查询'})).toBeInTheDocument()
     expect(screen.queryByRole('link', {name: 'Worker 失败观察'})).not.toBeInTheDocument()
   })
 
   it('keeps Process correlation route and menu hidden without Process read', async () => {
     open(route, [releaseRead, 'TIANJI_PROCESS_WORKER_RECOVER'])
     expect(await screen.findByText('当前身份不能访问此页面。')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', {name: '流程关联查询'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', {name: '流程实例'})).not.toBeInTheDocument()
     expect(screen.queryByRole('link', {name: '流程关联查询'})).not.toBeInTheDocument()
   })
 
@@ -498,7 +507,6 @@ describe('Tianji workbench-1 embedded host mode', () => {
         status: 'ready',
         patterns: [
           '/workbench',
-          '/operations/process-correlations',
           '/process-instances',
           '/runs',
           '/agent-memory',

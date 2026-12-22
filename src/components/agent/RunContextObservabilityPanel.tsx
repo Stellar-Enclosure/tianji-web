@@ -1,6 +1,7 @@
-import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Descriptions, Empty, Space, Spin, Table, Tag, Typography} from 'antd'
-import type {ColumnsType} from 'antd/es/table'
+import {ApiError, WorkspaceTable, type WorkspaceTableColumn} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {Alert, Button, Card, Descriptions, Space, Spin, Tag, Typography} from 'antd'
+import {ContextContentView} from './ContextContentView'
+import {isRunId} from '../../api/agent'
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {Link} from 'react-router-dom'
 import {
@@ -38,6 +39,8 @@ const I18N = {
     cachedTokens: '缓存命中 Token',
     outputTokens: '输出 Token',
     chatSession: '会话 ID',
+    time: '运行时间',
+    turn: '轮次 ID',
     notReported: '未上报',
     zonesCard: '分区 Token 构成',
     colZone: '分区',
@@ -66,6 +69,7 @@ const I18N = {
     noWrittenMemory: '无',
     overriddenTag: '已被 Agent 私有记忆覆盖',
     injectedTag: '已注入',
+    excludedTag: '未注入',
     sourcesCard: '上下文来源与裁剪明细',
     colSourceKind: '来源类型',
     colSourceId: '标识',
@@ -76,17 +80,13 @@ const I18N = {
     statusIncluded: '已纳入',
     statusTrimmed: '已裁剪',
     trimStepsTitle: '裁剪执行顺序',
-    contentCard: '加密上下文正文（7 天留存）',
+    contentCard: '本轮脱敏正文',
     contentExpiresAt: '正文到期时间',
     contentDigest: '脱敏正文 SHA-256',
     expandContent: '展开完整上下文正文',
     collapseContent: '收起正文',
     contentUnavailable: '正文未开启采集，或已超过 7 天加密留存期并自动清理。',
     contentLoadFailed: '读取加密上下文正文失败，请重试。',
-    sysInstructionLabel: '系统前缀与摘要 (Z0 + Z1)',
-    messagesLabel: '组装消息序列 (Z2 – Z5)',
-    toolsLabel: '排序工具清单',
-    modelAnswerLabel: '模型输出',
   },
   'en-US': {
     loading: 'Loading turn context manifest',
@@ -102,6 +102,8 @@ const I18N = {
     cachedTokens: 'Cached Tokens',
     outputTokens: 'Output Tokens',
     chatSession: 'Chat Session',
+    time: 'Run time',
+    turn: 'Turn ID',
     notReported: 'Not reported',
     zonesCard: 'Zone Token Breakdown',
     colZone: 'Zone',
@@ -130,6 +132,7 @@ const I18N = {
     noWrittenMemory: 'None',
     overriddenTag: 'Overridden by Agent Memory',
     injectedTag: 'Injected',
+    excludedTag: 'Not injected',
     sourcesCard: 'Context Sources & Trim Decisions',
     colSourceKind: 'Kind',
     colSourceId: 'Identifier',
@@ -140,17 +143,13 @@ const I18N = {
     statusIncluded: 'Included',
     statusTrimmed: 'Trimmed',
     trimStepsTitle: 'Trim Execution Order',
-    contentCard: 'Encrypted Context Payload (7-Day Retention)',
+    contentCard: 'Redacted turn content',
     contentExpiresAt: 'Expires At',
     contentDigest: 'Redacted SHA-256',
     expandContent: 'Expand Full Context Payload',
     collapseContent: 'Collapse Payload',
     contentUnavailable: 'Payload capture was disabled or the 7-day retention window has expired.',
     contentLoadFailed: 'Unable to decrypt and load context payload.',
-    sysInstructionLabel: 'System Prefix & Summary (Z0 + Z1)',
-    messagesLabel: 'Assembled Message Sequence (Z2 – Z5)',
-    toolsLabel: 'Sorted Tool Definitions',
-    modelAnswerLabel: 'Model Output',
   },
 } as const satisfies BilingualDictionary
 
@@ -167,12 +166,12 @@ export function RunContextObservabilityPanel({
   active: boolean
 }) {
   const [reloadTick, setReloadTick] = useState(0)
+  if (!active) return null
   return (
     <RunContextObservabilityBody
       key={`${tenant}:${runId}:${reloadTick}`}
       runId={runId}
       tenant={tenant}
-      active={active}
       onReload={() => setReloadTick(v => v + 1)}
     />
   )
@@ -181,12 +180,10 @@ export function RunContextObservabilityPanel({
 function RunContextObservabilityBody({
   runId,
   tenant,
-  active,
   onReload,
 }: {
   runId: string
   tenant: string
-  active: boolean
   onReload: () => void
 }) {
   const {t} = useTianjiPageI18n('runContext', I18N)
@@ -235,13 +232,9 @@ function RunContextObservabilityBody({
     }
   }, [runId, tenant])
 
-  useEffect(() => () => {
-    contentController.current?.abort()
-    contentController.current = null
-  }, [active])
-
   const toggleContent = useCallback(async () => {
     if (contentExpanded) {
+      setContent(undefined)
       setContentExpanded(false)
       return
     }
@@ -278,7 +271,7 @@ function RunContextObservabilityBody({
     return ZONE_ORDER.map(key => manifest.zones[key]).filter((z): z is ZoneMetrics => Boolean(z))
   }, [manifest])
 
-  const zoneColumns: ColumnsType<ZoneMetrics> = useMemo(
+  const zoneColumns: WorkspaceTableColumn<ZoneMetrics>[] = useMemo(
     () => [
       {
         title: t('colZone'),
@@ -301,7 +294,7 @@ function RunContextObservabilityBody({
     [t],
   )
 
-  const sourceColumns: ColumnsType<ContextSourceItem> = useMemo(
+  const sourceColumns: WorkspaceTableColumn<ContextSourceItem>[] = useMemo(
     () => [
       {
         title: t('colSourceKind'),
@@ -351,8 +344,8 @@ function RunContextObservabilityBody({
   if (error || !manifest) {
     return (
       <Card variant="borderless" className="surface-card">
-        <Space direction="vertical" className="full-width">
-          <Alert type="warning" showIcon message={error ?? t('notFound')} />
+        <Space orientation="vertical" className="full-width">
+          <Alert type="warning" showIcon title={error ?? t('notFound')} />
           <Button onClick={onReload}>{t('retry')}</Button>
         </Space>
       </Card>
@@ -376,6 +369,9 @@ function RunContextObservabilityBody({
         <Descriptions
           column={{xs: 1, sm: 2, lg: 4}}
           items={[
+            {key: 'agent', label: 'Agent', span: 2, children: <Typography.Text copyable>{manifest.agentKey}</Typography.Text>},
+            {key: 'created', label: t('time'), children: manifest.createdAt
+              ? <time dateTime={manifest.createdAt}>{new Date(manifest.createdAt).toLocaleString()}</time> : '—'},
             {key: 'model', label: t('modelAlias'), children: <Typography.Text code>{manifest.modelAlias}</Typography.Text>},
             {key: 'window', label: t('windowTokens'), children: manifest.windowTokens.toLocaleString()},
             {key: 'reserve', label: t('outputReserve'), children: manifest.outputReserve.toLocaleString()},
@@ -402,9 +398,42 @@ function RunContextObservabilityBody({
               label: t('outputTokens'),
               children: manifest.outputTokens !== null ? manifest.outputTokens.toLocaleString() : t('notReported'),
             },
-            {key: 'chat', label: t('chatSession'), children: <Typography.Text copyable>{manifest.chatId}</Typography.Text>},
+            {key: 'turn', label: t('turn'), children: manifest.turnId || '—'},
+            {key: 'chat', label: t('chatSession'), span: 2, children: <Typography.Text copyable>{manifest.chatId}</Typography.Text>},
           ]}
         />
+      </Card>
+
+      <Card
+        title={t('contentCard')}
+        extra={
+          manifest.contentAvailable ? (
+            <Button onClick={() => void toggleContent()} loading={loadingContent}>
+              {contentExpanded ? t('collapseContent') : t('expandContent')}
+            </Button>
+          ) : null
+        }
+        variant="borderless"
+        className="surface-card"
+      >
+        <Descriptions
+          column={{xs: 1, sm: 2}}
+          items={[
+            {
+              key: 'exp',
+              label: t('contentExpiresAt'),
+              children: manifest.contentExpiresAt ? new Date(manifest.contentExpiresAt).toLocaleString() : '—',
+            },
+            {
+              key: 'sha',
+              label: t('contentDigest'),
+              children: manifest.contentSha256 ? <Typography.Text code>{manifest.contentSha256}</Typography.Text> : '—',
+            },
+          ]}
+        />
+        {!manifest.contentAvailable && <Alert type="info" showIcon title={t('contentUnavailable')} />}
+        {contentError && <Alert type="warning" showIcon title={contentError} />}
+        {contentExpanded && content && <ContextContentView content={content} />}
       </Card>
 
       <Card title={t('zonesCard')} variant="borderless" className="surface-card">
@@ -455,10 +484,11 @@ function RunContextObservabilityBody({
           ))}
           <Tag>{`${t('outputReserve')}: ${manifest.outputReserve}`}</Tag>
         </Space>
-        <Table
+        <WorkspaceTable
           rowKey="zone"
           size="small"
-          pagination={false}
+          selectable={false}
+          showRowNumber={false}
           columns={zoneColumns}
           dataSource={zoneRows}
         />
@@ -472,7 +502,9 @@ function RunContextObservabilityBody({
               {
                 key: 'prev',
                 label: t('prevRun'),
-                children: <Link to={`/runs/${manifest.previousTurnDiff.previousRunId}`}>{manifest.previousTurnDiff.previousRunId}</Link>,
+                children: isRunId(manifest.previousTurnDiff.previousRunId)
+                  ? <Link to={`/runs/${manifest.previousTurnDiff.previousRunId}?tab=context`}>{manifest.previousTurnDiff.previousRunId}</Link>
+                  : '—',
               },
               {
                 key: 'dEst',
@@ -531,7 +563,7 @@ function RunContextObservabilityBody({
               {manifest.memory.recalled.map(m => (
                 <Tag key={`${m.scope}:${m.memoryId}`} color={m.overriddenByAgent ? 'default' : 'cyan'}>
                   {m.scope} · {m.memoryId} (rev {m.revision}, {m.score.toFixed(2)})
-                  {m.overriddenByAgent ? ` [${t('overriddenTag')}]` : ` [${t('injectedTag')}]`}
+                  {m.overriddenByAgent ? ` [${t('overriddenTag')}]` : ` [${t(m.injected ? 'injectedTag' : 'excludedTag')}]`}
                 </Tag>
               ))}
             </Space>
@@ -554,12 +586,13 @@ function RunContextObservabilityBody({
       </Card>
 
       <Card title={t('sourcesCard')} variant="borderless" className="surface-card">
-        <Table
-          rowKey={(record, index) => `${record.kind}:${record.id}:${index ?? 0}`}
+        <WorkspaceTable
+          rowKey="rowKey"
           size="small"
-          pagination={false}
+          selectable={false}
+          showRowNumber={false}
           columns={sourceColumns}
-          dataSource={[...manifest.sources]}
+          dataSource={manifest.sources.map((source, rowKey) => ({...source, rowKey}))}
         />
         {manifest.trims.length > 0 && (
           <div style={{marginTop: 12}}>
@@ -572,78 +605,6 @@ function RunContextObservabilityBody({
                 </li>
               ))}
             </ol>
-          </div>
-        )}
-      </Card>
-
-      <Card
-        title={t('contentCard')}
-        extra={
-          manifest.contentAvailable ? (
-            <Button onClick={() => void toggleContent()} loading={loadingContent}>
-              {contentExpanded ? t('collapseContent') : t('expandContent')}
-            </Button>
-          ) : null
-        }
-        variant="borderless"
-        className="surface-card"
-      >
-        <Descriptions
-          column={{xs: 1, sm: 2}}
-          items={[
-            {
-              key: 'exp',
-              label: t('contentExpiresAt'),
-              children: manifest.contentExpiresAt ? new Date(manifest.contentExpiresAt).toLocaleString() : '—',
-            },
-            {
-              key: 'sha',
-              label: t('contentDigest'),
-              children: manifest.contentSha256 ? <Typography.Text code>{manifest.contentSha256}</Typography.Text> : '—',
-            },
-          ]}
-        />
-        {!manifest.contentAvailable && <Alert type="info" showIcon message={t('contentUnavailable')} />}
-        {contentError && <Alert type="warning" showIcon message={contentError} />}
-        {contentExpanded && content && (
-          <div className="page-stack" style={{marginTop: 12}}>
-            <div>
-              <Typography.Text strong>{t('sysInstructionLabel')}</Typography.Text>
-              <pre className="output-text">{content.systemInstruction}</pre>
-            </div>
-            {content.toolNames.length > 0 && (
-              <div>
-                <Typography.Text strong>{t('toolsLabel')}: </Typography.Text>
-                <Space wrap>
-                  {content.toolNames.map(name => (
-                    <Tag key={name}>{name}</Tag>
-                  ))}
-                </Space>
-              </div>
-            )}
-            <div>
-              <Typography.Text strong>{t('messagesLabel')}</Typography.Text>
-              {content.messages.length === 0 ? (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-              ) : (
-                content.messages.map((m, idx) => (
-                  <Card key={`${m.zone}:${m.role}:${idx}`} size="small" style={{marginTop: 8}}>
-                    <Space>
-                      <Tag color={ZONE_COLORS[m.zone] ?? 'default'}>{m.zone}</Tag>
-                      <Typography.Text strong>{m.role}</Typography.Text>
-                    </Space>
-                    <pre className="event-summary">{m.content}</pre>
-                    {m.toolCalls.length > 0 && (
-                      <pre className="event-summary">{JSON.stringify(m.toolCalls, null, 2)}</pre>
-                    )}
-                  </Card>
-                ))
-              )}
-            </div>
-            <div>
-              <Typography.Text strong>{t('modelAnswerLabel')}</Typography.Text>
-              <pre className="output-text">{content.modelAnswer}</pre>
-            </div>
           </div>
         )}
       </Card>

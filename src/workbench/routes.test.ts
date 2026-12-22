@@ -84,7 +84,6 @@ describe('tianjiWorkbenchRoutes', () => {
       '/workbench',
       '/process-definitions',
       '/operations/process-releases',
-      '/operations/process-correlations',
       '/process-instances',
       '/operations/worker-failures',
       '/runs',
@@ -99,7 +98,6 @@ describe('tianjiWorkbenchRoutes', () => {
     const readOnlyProcess = makeChecker(['TIANJI_PROCESS_READ'])
     expect(buildTianjiCatalogPages(readOnlyProcess).map((page) => page.pattern)).toEqual([
       '/workbench',
-      '/operations/process-correlations',
       '/process-instances',
     ])
 

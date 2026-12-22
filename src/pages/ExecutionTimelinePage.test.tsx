@@ -77,9 +77,15 @@ const outcomePage = (instanceId = receipt.instanceId, items: readonly ProcessAge
   ({instanceId, observedAt: OBSERVED, items, nextCursor: null})
 const findOutcomeButton = () => screen.findByRole('button', {name: OUTCOME_QUERY})
 let current = auth()
-const edit = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), {target: {value}})
-const submit = () => fireEvent.click(screen.getByRole('button', {name: '查询关联'}))
+const toolbar = () => within(document.querySelector<HTMLElement>('[data-region="toolbar"]')!)
+const openCorrelation = () => fireEvent.click(toolbar().getByText('按关联查询'))
+const edit = (label: string, value: string) => {
+  if (label === 'START 命令标识' && !screen.queryByLabelText(label)) fireEvent.click(toolbar().getByText('核对 START 回执'))
+  fireEvent.change(screen.getByLabelText(label), {target: {value}})
+}
+const submit = () => fireEvent.click(screen.getByText('查询关联'))
 const fillWindow = (correlationId = CORRELATION, fromInclusive = FROM, toExclusive = UNTIL) => {
+  if (!screen.queryByLabelText('关联标识')) openCorrelation()
   edit('关联标识', correlationId)
   edit('开始时间（UTC，含）', fromInclusive)
   edit('结束时间（UTC，不含）', toExclusive)
@@ -97,7 +103,10 @@ describe('Process correlation page', () => {
 
   it('offers an explicit START receipt lookup without reading on entry', () => {
     render(<ExecutionTimelinePage />)
-    expect(screen.queryByLabelText('START 命令标识')).not.toBeNull()
+    expect(screen.queryByLabelText('START 命令标识')).toBeNull()
+    expect(screen.queryByLabelText('关联标识')).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name: '核对 START 回执'}))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByLabelText('原请求 SHA-256')).toHaveValue('')
     expect(processStartReceiptsApi.get).not.toHaveBeenCalled()
     expect(processCorrelationsApi.list).not.toHaveBeenCalled()
@@ -118,7 +127,8 @@ describe('Process correlation page', () => {
     fireEvent.click(screen.getByRole('button', {name: '查询 START 回执'}))
     expect(await screen.findByText('来源：Process 已应用 START 回执')).toBeInTheDocument()
     expect(screen.getByText('回执实例标识：owned-start-instance')).toBeInTheDocument()
-    expect(screen.getByText('2026-11-05T10:20:30.123456Z UTC')).toBeInTheDocument()
+    expect(document.querySelector('time[datetime="2026-11-05T10:20:30.123456Z"]')).toHaveTextContent(
+      new Date('2026-11-05T10:20:30.123456Z').toLocaleString())
     expect(processStartReceiptsApi.get).toHaveBeenCalledExactlyOnceWith('20',
       {commandId: 'intent:abc-01', requestSha256: 'a'.repeat(64)}, expect.any(AbortSignal))
     expect(processCorrelationsApi.list).not.toHaveBeenCalled()
@@ -276,7 +286,7 @@ describe('Process correlation page', () => {
     render(<ExecutionTimelinePage />)
     expect(processCorrelationsApi.list).not.toHaveBeenCalled()
     expect(processCorrelationsApi.detail).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('关联标识')).toHaveValue('')
+    expect(screen.queryByLabelText('关联标识')).toBeNull()
     fillWindow()
     expect(processCorrelationsApi.list).not.toHaveBeenCalled()
     submit()
@@ -297,7 +307,7 @@ describe('Process correlation page', () => {
     expect(await screen.findByRole('link', {name: 'run-owned'})).toHaveAttribute('href', '/runs/run-owned')
     expect(screen.getByText(AGENT_SOURCE)).toBeInTheDocument()
     expect(screen.getByText('等待中')).toBeInTheDocument()
-    expect(screen.getByText(RUN_CREATED + ' UTC')).toHaveAttribute('dateTime', RUN_CREATED)
+    expect(document.querySelector(`time[datetime="${RUN_CREATED}"]`)).toHaveTextContent(new Date(RUN_CREATED).toLocaleString())
     expect(screen.getByText('来源：Process START 回执')).toBeInTheDocument()
     expect(agentApi.listByCorrelation).toHaveBeenCalledExactlyOnceWith('20', query, expect.any(AbortSignal))
     expect(processCorrelationsApi.detail).not.toHaveBeenCalled()
@@ -387,12 +397,13 @@ describe('Process correlation page', () => {
     expect(button).toBeDisabled()
     fireEvent.click(button)
     expect(agentApi.listByCorrelation).toHaveBeenCalledTimes(1)
+    openCorrelation()
     edit('结束时间（UTC，不含）', '2026-11-05T11:01:00Z')
-    expect(signal?.aborted).toBe(true)
-    expect(screen.queryByRole('button', {name: AGENT_QUERY_BUTTON})).not.toBeInTheDocument()
+    expect(signal?.aborted).toBe(false)
+    submit()
+    await waitFor(() => expect(signal?.aborted).toBe(true))
     await act(async () => { complete(agentPage()) })
     expect(screen.queryByText('run-owned')).not.toBeInTheDocument()
-    submit()
     await findAgentButton()
     expect(agentApi.listByCorrelation).toHaveBeenCalledTimes(1)
   })
@@ -449,6 +460,22 @@ describe('Process correlation page', () => {
     expect(processCorrelationsApi.list).not.toHaveBeenCalled()
   })
 
+  it('does not discard an applied correlation or re-query while editing and cancelling a draft', async () => {
+    render(<ExecutionTimelinePage />)
+    fillWindow()
+    submit()
+    await screen.findByText('instance-1')
+    openCorrelation()
+    fireEvent.click(screen.getByText('最近 24 小时'))
+    edit('关联标识', 'another-id')
+    fireEvent.click(screen.getByRole('dialog').querySelector('button.ant-modal-close')!)
+    expect(screen.getByText('instance-1')).toBeInTheDocument()
+    expect(processCorrelationsApi.list).toHaveBeenCalledTimes(1)
+    openCorrelation()
+    expect(screen.getByLabelText('关联标识')).toHaveValue(CORRELATION)
+    expect(screen.getByLabelText('开始时间（UTC，含）')).toHaveValue(FROM)
+  })
+
   it('requests only the returned next cursor and replaces rather than accumulates rows', async () => {
     const items = Array.from({length: 20}, (_, index) =>
       ({...receipt, instanceId: 'instance-' + String(20 - index).padStart(2, '0')}))
@@ -464,7 +491,10 @@ describe('Process correlation page', () => {
     expect(processCorrelationsApi.list).toHaveBeenNthCalledWith(2, '20',
       {correlationId: CORRELATION, fromInclusive: FROM, toExclusive: UNTIL, cursor: 'v1.YQ'}, expect.any(AbortSignal))
     expect(screen.queryByText('instance-20')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', {name: '下一页'})).not.toBeInTheDocument()
+    expect(screen.getByRole('button', {name: '下一页'})).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', {name: '上一页'}))
+    expect(await screen.findByText('instance-1')).toBeInTheDocument()
+    expect(processCorrelationsApi.list).toHaveBeenNthCalledWith(3, '20', query, expect.any(AbortSignal))
     expect(processCorrelationsApi.detail).not.toHaveBeenCalled()
   })
 
@@ -499,8 +529,8 @@ describe('Process correlation page', () => {
     expect(within(table).queryByRole('link')).not.toBeInTheDocument()
     expect(within(table).queryByText('FAILED')).not.toBeInTheDocument()
     expect(screen.getByText(OUTCOME_SOURCE)).toBeInTheDocument()
-    expect(screen.getByText(OBSERVED + ' UTC')).toHaveAttribute('dateTime', OBSERVED)
-    expect(within(applied).getByText(outcome().dispatchRecordedAt + ' UTC')).toHaveAttribute('dateTime', outcome().dispatchRecordedAt)
+    expect(document.querySelector(`time[datetime="${OBSERVED}"]`)).toHaveTextContent(new Date(OBSERVED).toLocaleString())
+    expect(applied.querySelector(`time[datetime="${outcome().dispatchRecordedAt}"]`)).toHaveTextContent(new Date(outcome().dispatchRecordedAt).toLocaleString())
     expect(screen.getByText('来源：Process START 回执')).toBeInTheDocument()
     expect(screen.getByText('来源：Process 实例快照')).toBeInTheDocument()
     expect(processAgentOutcomesApi.list).toHaveBeenCalledExactlyOnceWith('20', receipt.instanceId, undefined, expect.any(AbortSignal))
@@ -633,7 +663,11 @@ describe('Process correlation page', () => {
     fireEvent.click(await findOutcomeButton())
     await screen.findByText(OUTCOME_LOADING)
     const signal = vi.mocked(processAgentOutcomesApi.list).mock.calls[0][3]
-    if (change === 'edit') edit('关联标识', 'trace:next')
+    if (change === 'edit') {
+      fillWindow('trace:next')
+      submit()
+      await waitFor(() => expect(signal?.aborted).toBe(true))
+    }
     else {
       current = change === 'epoch' ? auth('20', true, 91) : {...auth(), status: 'signed-out', authorization: undefined}
       tree.rerender(<ExecutionTimelinePage />)
@@ -688,17 +722,18 @@ describe('Process correlation page', () => {
     expect(processCorrelationsApi.detail).toHaveBeenNthCalledWith(2, '20', CORRELATION, secondReceipt, expect.any(AbortSignal))
   })
 
-  it('cancels a pending list on edit and drops the late previous page', async () => {
+  it('cancels a pending list on new submission and drops the late previous page', async () => {
     let complete!: (value: ProcessCorrelationPage) => void
     vi.mocked(processCorrelationsApi.list).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
     render(<ExecutionTimelinePage />)
     fillWindow()
     submit()
-    await screen.findByText('正在查询流程关联回执')
+    await screen.findByText('正在查询流程实例')
     const signal = vi.mocked(processCorrelationsApi.list).mock.calls[0][2]
-    edit('关联标识', 'trace:next')
-    expect(signal?.aborted).toBe(true)
+    fillWindow('trace:next')
+    expect(signal?.aborted).toBe(false)
     submit()
+    await waitFor(() => expect(signal?.aborted).toBe(true))
     expect(await screen.findByText('关联标识：trace:next')).toBeInTheDocument()
     await act(async () => { complete({...page(), items: [{...receipt, instanceId: 'old-page-instance'}]}) })
     expect(screen.queryByText('old-page-instance')).not.toBeInTheDocument()
@@ -724,7 +759,7 @@ describe('Process correlation page', () => {
     expect(screen.queryByText('来源：Process START 回执')).not.toBeInTheDocument()
     expect(screen.queryByText('来源：Process 实例快照')).not.toBeInTheDocument()
     expect(processCorrelationsApi.list).toHaveBeenCalledTimes(1)
-    if (allowed) expect(screen.getByLabelText('关联标识')).toHaveValue('')
+    if (allowed) { openCorrelation(); expect(screen.getByLabelText('关联标识')).toHaveValue('') }
     else expect(screen.getByText('当前身份不能访问此页面。')).toBeInTheDocument()
   })
 

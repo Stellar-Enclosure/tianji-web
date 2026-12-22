@@ -1,5 +1,7 @@
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
+import {act, fireEvent, render as renderPage, screen, waitFor, within} from '@testing-library/react'
 import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {ConfigProvider} from 'antd'
+import type {ReactNode} from 'react'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {processReleasesApi, type ProcessRelease} from '../api/processReleases'
 import {processActivationsApi, type AutomationReleaseDTO} from '../api/processActivations'
@@ -60,11 +62,18 @@ const v2Release = (releaseVersion: string): AutomationReleaseDTO => ({
   },
 })
 let current = auth()
-const edit = (value: string) => fireEvent.change(screen.getByLabelText('发布版本'), {target: {value}})
-const compare = (value: string) => fireEvent.change(screen.getByLabelText('对比版本（可选）'), {target: {value}})
-const submit = () => fireEvent.click(screen.getByRole('button', {name: '查询发布'}))
+const render = (ui: React.ReactElement) => renderPage(ui, {
+  wrapper: ({children}: {children: ReactNode}) => <ConfigProvider theme={{token: {motion: false}}}>{children}</ConfigProvider>,
+})
+const queryDialog = () => {
+  if (!screen.queryByRole('dialog')) fireEvent.click(screen.getByRole('button', {name: '查询发布'}))
+  return within(screen.getByRole('dialog'))
+}
+const edit = (value: string) => fireEvent.change(queryDialog().getByLabelText('发布版本'), {target: {value}})
+const compare = (value: string) => fireEvent.change(queryDialog().getByLabelText('对比版本（可选）'), {target: {value}})
+const submit = () => fireEvent.click(queryDialog().getByRole('button', {name: '查询发布'}))
 const selectV2 = () => {
-  fireEvent.mouseDown(screen.getByRole('combobox', {name: '发布格式'}))
+  fireEvent.mouseDown(queryDialog().getByRole('combobox', {name: '发布格式'}))
   fireEvent.click(screen.getByText('流程 V2'))
 }
 const selectV1 = () => {
@@ -100,16 +109,52 @@ describe('Process release metadata page', () => {
     })
   })
 
+  it('opens release and comparison lookup together from the list toolbar', () => {
+    render(<DefinitionReleasePage />)
+    const toolbar = document.querySelector('[data-region="toolbar"]')
+    expect(toolbar).not.toBeNull()
+    expect(screen.queryByLabelText('发布版本')).not.toBeInTheDocument()
+    fireEvent.click(within(toolbar as HTMLElement).getByRole('button', {name: '查询发布'}))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByLabelText('发布版本')).toHaveValue('')
+    expect(dialog.getByLabelText('对比版本（可选）')).toHaveValue('')
+    expect(processReleasesApi.get).not.toHaveBeenCalled()
+  })
+
+  it('keeps committed comparison rows on draft format changes, reset and cancel', async () => {
+    vi.mocked(processReleasesApi.get).mockResolvedValueOnce(release('release-base'))
+      .mockResolvedValueOnce(release('release-target', 'targetModel'))
+    render(<DefinitionReleasePage />)
+    edit('release-base')
+    compare('release-target')
+    submit()
+    expect(await screen.findByText('targetModel')).toBeInTheDocument()
+    selectV2()
+    fireEvent.click(queryDialog().getByRole('button', {name: '重置'}))
+    expect(queryDialog().getByLabelText('发布版本')).toHaveValue('')
+    fireEvent.click(queryDialog().getByRole('button', {name: '取消'}))
+    expect(screen.getByText('targetModel')).toBeInTheDocument()
+    expect(processReleasesApi.get).toHaveBeenCalledTimes(2)
+    expect(processActivationsApi.getRelease).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(queryDialog().getByLabelText('发布版本')).toHaveValue('release-base')
+    expect(queryDialog().getByLabelText('对比版本（可选）')).toHaveValue('release-target')
+    fireEvent.click(queryDialog().getByRole('button', {name: '取消'}))
+    fireEvent.click(screen.getByRole('button', {name: /刷\s*新/}))
+    await waitFor(() => expect(processReleasesApi.get).toHaveBeenCalledTimes(4))
+    expect(processReleasesApi.get).toHaveBeenLastCalledWith('20', 'release-target', expect.any(AbortSignal))
+  })
+
   it('renders an explicit release lookup', () => {
     render(<DefinitionReleasePage />)
     expect(processReleasesApi.get).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', {name: '查询发布'})).not.toBeNull()
-    expect(screen.getByLabelText('发布版本')).toHaveValue('')
+    expect(queryDialog().getByLabelText('发布版本')).toHaveValue('')
   })
 
   it('offers an optional comparison version without loading either release', () => {
     render(<DefinitionReleasePage />)
-    expect(screen.getByLabelText('对比版本（可选）')).toHaveValue('')
+    expect(queryDialog().getByLabelText('对比版本（可选）')).toHaveValue('')
     expect(processReleasesApi.get).not.toHaveBeenCalled()
   })
 
@@ -161,7 +206,7 @@ describe('Process release metadata page', () => {
     expect(screen.getByText(target.manifestSha256)).toBeInTheDocument()
     expect(screen.getByText('Manifest 摘要：不同')).toBeInTheDocument()
     const rows = screen.getAllByRole('row').slice(1)
-    expect(rows.map(row => within(row).getAllByRole('cell').slice(0, 2).map(cell => cell.textContent)))
+    expect(rows.map(row => within(row).getAllByRole('cell').slice(2, 4).map(cell => cell.textContent)))
       .toEqual([['BPMN', 'shared'], ['CMMN', 'newCase'], ['CMMN', 'oldCase'], ['DMN', 'shared']])
     expect(within(rows[0]).getByText('内容摘要变化')).toBeInTheDocument()
     expect(within(rows[0]).queryByText('声明输入变化')).not.toBeInTheDocument()
@@ -183,7 +228,7 @@ describe('Process release metadata page', () => {
     expect(screen.getByText('a'.repeat(64))).toBeInTheDocument()
     expect(screen.getByText('f'.repeat(64))).toBeInTheDocument()
     expect(screen.getByText('Manifest 摘要：不同')).toBeInTheDocument()
-    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByRole('table')).toBeInTheDocument()
   })
 
   it('rejects duplicate and malformed optional comparison versions without issuing either read', async () => {
@@ -232,10 +277,12 @@ describe('Process release metadata page', () => {
     const first = vi.mocked(processReleasesApi.get).mock.calls[0][2]
     const second = vi.mocked(processReleasesApi.get).mock.calls[1][2]
     compare('release-new')
-    expect(first?.aborted).toBe(true)
-    expect(second?.aborted).toBe(true)
+    expect(first?.aborted).toBe(false)
+    expect(second?.aborted).toBe(false)
     submit()
     expect(await screen.findByText('对比版本：release-new')).toBeInTheDocument()
+    expect(first?.aborted).toBe(true)
+    expect(second?.aborted).toBe(true)
     await act(async () => {
       completeBase(release('release-base', 'oldBaseModel'))
       completeTarget(release('release-old', 'oldTargetModel'))
@@ -263,8 +310,8 @@ describe('Process release metadata page', () => {
       completeBase(release('release-base', 'oldBaseModel'))
       completeTarget(release('release-target', 'oldTargetModel'))
     })
-    expect(screen.getByLabelText('发布版本')).toHaveValue('')
-    expect(screen.getByLabelText('对比版本（可选）')).toHaveValue('')
+    expect(queryDialog().getByLabelText('发布版本')).toHaveValue('')
+    expect(queryDialog().getByLabelText('对比版本（可选）')).toHaveValue('')
     expect(screen.queryByText('发布版本对比')).not.toBeInTheDocument()
   })
 
@@ -327,11 +374,11 @@ describe('Process release metadata page', () => {
     submit()
     expect(await screen.findByText('正在查询发布元数据')).toBeInTheDocument()
     const signal = vi.mocked(processReleasesApi.get).mock.calls[0][2]!
-    expect(screen.getByRole('button', {name: '查询发布'})).toBeDisabled()
     edit('release-new')
-    expect(signal.aborted).toBe(true)
+    expect(signal.aborted).toBe(false)
     submit()
     expect(await screen.findByText('expenseModel')).toBeInTheDocument()
+    expect(signal.aborted).toBe(true)
     await act(async () => { complete(release('release-old', 'oldModel')) })
     expect(screen.queryByText('oldModel')).not.toBeInTheDocument()
     expect(processReleasesApi.get).toHaveBeenNthCalledWith(2, '20', 'release-new', expect.any(AbortSignal))
@@ -353,7 +400,7 @@ describe('Process release metadata page', () => {
     expect(signal.aborted).toBe(true)
     await act(async () => { complete(release('release-1', 'oldModel')) })
     expect(screen.queryByText('oldModel')).not.toBeInTheDocument()
-    if (allowed) expect(screen.getByLabelText('发布版本')).toHaveValue('')
+    if (allowed) expect(queryDialog().getByLabelText('发布版本')).toHaveValue('')
     else expect(screen.getByText('当前身份不能访问此页面。')).toBeInTheDocument()
   })
 
@@ -364,6 +411,8 @@ describe('Process release metadata page', () => {
     enterRelease('auto-7')
     fireEvent.click(screen.getByRole('button', {name: '查询 V2 发布'}))
 
+    expect(await screen.findByText('expenseFlow')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', {name: '查看发布设计'}))
     expect(await screen.findByText('expenseFlow@auto-7')).toBeInTheDocument()
     expect(processActivationsApi.getRelease).toHaveBeenCalledExactlyOnceWith('20', 'auto-7', expect.any(AbortSignal))
     expect(processReleasesApi.get).not.toHaveBeenCalled()
@@ -416,7 +465,9 @@ describe('Process release metadata page', () => {
     expect(await screen.findByText('正在查询发布元数据')).toBeInTheDocument()
     const signal = vi.mocked(processActivationsApi.getRelease).mock.calls[0][2]!
     enterRelease('auto-new')
-    expect(signal.aborted).toBe(true)
+    expect(signal.aborted).toBe(false)
+    fireEvent.click(queryDialog().getByRole('button', {name: '查询 V2 发布'}))
+    await waitFor(() => expect(signal.aborted).toBe(true))
     await act(async () => { complete(v2Release('auto-old')) })
     expect(screen.queryByText('expenseFlow@auto-old')).not.toBeInTheDocument()
     expect(processReleasesApi.get).not.toHaveBeenCalled()
@@ -427,7 +478,7 @@ describe('Process release metadata page', () => {
     compare('release-older')
     selectV2()
     selectV1()
-    expect(screen.getByLabelText('对比版本（可选）')).toHaveValue('')
+    expect(queryDialog().getByLabelText('对比版本（可选）')).toHaveValue('')
     expect(processReleasesApi.get).not.toHaveBeenCalled()
     expect(processActivationsApi.getRelease).not.toHaveBeenCalled()
   })

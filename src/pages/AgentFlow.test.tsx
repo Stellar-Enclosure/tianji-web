@@ -30,6 +30,7 @@ it('opens an existing run and observes its persisted events and cancellation', a
   const fetcher = vi.fn((input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input), 'https://example.test')
     const method = init?.method ?? 'GET'
+    if (url.pathname === '/tianshu/api/v1/tianshu/i18n/runtime/pages') return Promise.resolve(json({success: true, data: {pages: {}}}))
     if (url.pathname.endsWith('/agent-runs') && method === 'GET') return Promise.resolve(json({items: [current], nextCursor: null}))
     if (url.pathname.endsWith('/run-1/events')) {
       return Promise.resolve(new Response(new ReadableStream<Uint8Array>({start(controller) {
@@ -58,11 +59,14 @@ it('opens an existing run and observes its persisted events and cancellation', a
   expect(await screen.findByText('research')).toBeInTheDocument()
   expect(screen.queryByRole('button', {name: '启动运行'})).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', {name: '查看'}))
+  fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
   expect(await screen.findByText(/#1 RUN_QUEUED/)).toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', {name: '取消运行'}))
   await waitFor(() => expect(screen.getByText('已取消')).toBeInTheDocument())
   expect(await screen.findByText(/#2 RUN_STATUS_CHANGED/)).toBeInTheDocument()
-  const requests = fetcher.mock.calls.map(([, init]) => init as RequestInit)
+  const requests = fetcher.mock.calls.filter(([input]) =>
+    new URL(String(input), 'https://example.test').pathname.startsWith('/api/tianji/')).map(([, init]) => init as RequestInit)
+  expect(requests.some(request => request.method === 'POST')).toBe(true)
   expect(fetcher.mock.calls.some(([input, init]) => new URL(String(input), 'https://example.test').pathname.endsWith('/agent-runs')
     && init?.method === 'POST')).toBe(false)
   expect(requests.every(request => request.credentials === 'omit')).toBe(true)
@@ -89,10 +93,12 @@ it('resumes the last observed event after reauthorization only for the same veri
   </Routes></MemoryRouter>)
 
   const beforeReauthorization = openRun()
+  fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
   await screen.findByText(/#1 RUN_QUEUED/)
   beforeReauthorization.unmount()
 
   const sameActor = openRun()
+  fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
   await screen.findByText(/#2 RUN_QUEUED/)
   expect(screen.queryByText(/#1 RUN_QUEUED/)).not.toBeInTheDocument()
   sameActor.unmount()
@@ -102,6 +108,7 @@ it('resumes the last observed event after reauthorization only for the same veri
     ...signed, identity: {...signed.identity, subject: 'another-operator'},
   }})
   openRun()
+  fireEvent.click(await screen.findByRole('button', {name: '读取事件记录'}))
   await screen.findByText(/#1 RUN_QUEUED/)
   expect(observed).toEqual([
     {cursor: '0', lastEventId: null},

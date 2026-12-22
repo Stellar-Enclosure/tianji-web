@@ -2,15 +2,16 @@ import {SearchOutlined} from '@ant-design/icons'
 import {
   ApiError,
   WorkspaceList,
-  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Form, Input, Space, Typography} from 'antd'
+import {Alert, Button, Card, Form, Input, Modal, Space, Typography} from 'antd'
 import {useLayoutEffect, useMemo, useRef, useState, type FormEvent} from 'react'
 import {Link} from 'react-router-dom'
 import {agentApi, type AgentRun, type AgentRunPage} from '../api/agent'
+import {processAutomationApi, type AutomationInstanceDTO} from '../api/processAutomation'
+import {isProcessInstanceId} from '../api/processWorkerFailures'
 import {processAgentOutcomesApi, type ProcessAgentOutcome, type ProcessAgentOutcomePage} from '../api/processAgentOutcomes'
 import {processMigrationPreflightApi, type ProcessMigrationPreflight, type ProcessMigrationPreflightStatus, type ProcessMigrationTarget} from '../api/processMigrationPreflight'
 import {isProcessReleaseVersion, processReleasesApi} from '../api/processReleases'
@@ -22,6 +23,7 @@ import {useAuth} from '../auth/AuthContext'
 import {useTianjiPageI18n, type BilingualDictionary} from '../i18n/tianshuI18n'
 import {getRunStatusOptions, StatusTag} from './AgentRunsPage'
 
+const INSTANCES = 'tianji.page.processInstances'
 const PAGE = 'tianji.page.processCorrelations'
 const PROCESS_INSTANCE_PAGE = 'tianji.page.processInstance'
 const AGENT_PAGE = 'tianji.page.runs'
@@ -31,13 +33,16 @@ const TIME_EXAMPLE = '2026-11-05T00:00:00Z'
 
 const I18N = {
   'zh-CN': {
-    title: '流程关联查询',
-    subtitle: '查询当前身份启动的流程回执，按需读取单个流程实例详情。',
+    title: '流程实例',
+    byInstance: '按实例查询', byCorrelation: '按关联查询', queryInstance: '查询实例',
+    instanceLabel: '流程实例标识', invalidInstance: '请输入有效的流程实例标识。',
+    deniedLookup: '当前身份不能查找流程实例。', emptyInstance: '按实例标识查询流程运行',
+    colDefinition: '定义标识', colState: '状态', retry: '重试', lastDay: '最近 24 小时',
     denied: '当前身份不能访问此页面。',
     invalidUtc: '请输入有效的 UTC 时间。',
     invalidWindow: '请输入有效且不超过 31 天的 UTC 查询时间窗。',
     invalidCorrelationId: '请输入有效的关联标识。',
-    loadingList: '正在查询流程关联回执',
+    loadingList: '正在查询流程实例',
     errNextPage: '暂时无法读取下一页，请重新查询关联。',
     errListFailed: '暂时无法读取流程关联回执。',
     errDetailNotFound: '当前无法读取该流程实例详情。',
@@ -53,14 +58,11 @@ const I18N = {
     toLabel: '结束时间（UTC，不含）',
     queryBtn: '查询关联',
     resetBtn: '重置',
-    startReceiptsTitle: '流程启动回执',
     sourceStartReceipt: '来源：Process START 回执',
     correlationIdField: '关联标识：{id}',
     observedAtLabel: '观察时间：',
-    totalPrefix: '共 ',
-    totalSuffix: ' 条',
     emptyPage: '当前时间窗无流程启动回执',
-    emptyPrompt: '请输入关联标识与时间窗后点击查询关联',
+    emptyPrompt: '按实例标识或关联标识查询流程运行',
     loadingDetail: '正在读取流程实例详情',
     detailCardTitle: '流程实例详情',
     sourceInstanceSnapshot: '来源：Process 实例快照',
@@ -139,13 +141,16 @@ const I18N = {
     colDecidedAt: '决定时间',
   },
   'en-US': {
-    title: 'Process Correlation Lookup',
-    subtitle: '',
+    title: 'Process Instances',
+    byInstance: 'Find by instance', byCorrelation: 'Find by correlation', queryInstance: 'Look Up Instance',
+    instanceLabel: 'Process Instance ID', invalidInstance: 'Please enter a valid process instance ID.',
+    deniedLookup: 'Current identity cannot look up process instances.', emptyInstance: 'Find a process by instance ID',
+    colDefinition: 'Definition key', colState: 'Status', retry: 'Retry', lastDay: 'Last 24 hours',
     denied: 'Current identity cannot access this page.',
     invalidUtc: 'Please enter a valid UTC timestamp.',
     invalidWindow: 'Please enter a valid UTC time window not exceeding 31 days.',
     invalidCorrelationId: 'Please enter a valid correlation ID.',
-    loadingList: 'Querying process correlation receipts',
+    loadingList: 'Loading process instances',
     errNextPage: 'Temporarily unable to load next page. Please query again.',
     errListFailed: 'Temporarily unable to read process correlation receipts.',
     errDetailNotFound: 'Unable to read this process instance details.',
@@ -161,14 +166,11 @@ const I18N = {
     toLabel: 'End Time (UTC, exclusive)',
     queryBtn: 'Query Correlations',
     resetBtn: 'Reset',
-    startReceiptsTitle: 'Process Start Receipts',
     sourceStartReceipt: 'Source: Process START receipts',
     correlationIdField: 'Correlation ID: {id}',
     observedAtLabel: 'Observed At: ',
-    totalPrefix: 'Total ',
-    totalSuffix: ' items',
     emptyPage: 'No process start receipts in this time window',
-    emptyPrompt: 'Enter correlation ID and time window, then click Query Correlations',
+    emptyPrompt: 'Find a process by instance or correlation ID',
     loadingDetail: 'Loading process instance details',
     detailCardTitle: 'Process Instance Details',
     sourceInstanceSnapshot: 'Source: Process instance snapshot',
@@ -249,9 +251,12 @@ const I18N = {
 } as const satisfies BilingualDictionary
 
 type LookupForm = Pick<ProcessCorrelationQuery, 'correlationId' | 'fromInclusive' | 'toExclusive'>
+type InstanceRow = Pick<AutomationInstanceDTO, 'instanceId' | 'definitionKey' | 'releaseVersion' | 'state' | 'submittedAt'>
+type Search = {instanceId: string} | ProcessCorrelationQuery
 type ListState = {phase: 'idle' | 'loading'}
+  | {phase: 'instance'; row: InstanceRow}
   | {phase: 'page'; query: ProcessCorrelationQuery; page: ProcessCorrelationPage}
-  | {phase: 'error'; message: string}
+  | {phase: 'error'; message: string; query: Search}
 type DetailState = {phase: 'idle' | 'loading'}
   | {phase: 'snapshot'; snapshot: ProcessInstanceSnapshot; selection: number}
   | {phase: 'error'; message: string}
@@ -264,8 +269,8 @@ type ProcessAgentOutcomeState = {phase: 'idle' | 'loading'}
   | {phase: 'error'; message: string}
 type ProcessAgentOutcomeRow = ProcessAgentOutcome & {rowIndex: number}
 
-function UtcTime({value}: {value: string}) {
-  return <time dateTime={value}>{value} UTC</time>
+function LocalTime({value}: {value: string}) {
+  return <time dateTime={value} title={value}>{new Date(value).toLocaleString()}</time>
 }
 
 const validation = (valid: (value: unknown) => boolean, message: string) =>
@@ -277,24 +282,33 @@ function authFailed(failure: unknown) {
     || failure.status === 409 && failure.code === 'TIANJI_TENANT_CONTEXT_CHANGED')
 }
 
-export default function ExecutionTimelinePage() {
+export default function ExecutionTimelinePage({instances = false}: {instances?: boolean}) {
   const {status, authorization, allows} = useAuth('process')
   const {t} = useTianjiPageI18n('processCorrelations', I18N)
-  if (status !== 'ready' || !authorization || !allows(PAGE)) {
-    return <Alert type="warning" showIcon title={t('denied')} />
+  if (status !== 'ready' || !authorization || !allows(instances ? INSTANCES : PAGE)) {
+    return <Alert type="warning" showIcon title={t(instances ? 'deniedLookup' : 'denied')} />
   }
   const {identity, binding} = authorization
+  const byInstance = allows(INSTANCES) && allows(PROCESS_INSTANCE_PAGE)
+  const byCorrelation = allows(PAGE)
   return <ProcessCorrelationLookup
-    key={JSON.stringify([identity.issuer, identity.tenantId, identity.subject, binding.requestEpoch])}
-    tenant={identity.tenantId} />
+    key={JSON.stringify([identity.issuer, identity.tenantId, identity.subject, binding.requestEpoch, byInstance, byCorrelation])}
+    tenant={identity.tenantId} byInstance={byInstance} byCorrelation={byCorrelation} />
 }
 
-function ProcessCorrelationLookup({tenant}: {tenant: string}) {
+function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
+  tenant: string; byInstance: boolean; byCorrelation: boolean
+}) {
   const {embedded} = useEmbeddedWorkbench()
   const {allows} = useAuth()
   const {t} = useTianjiPageI18n('processCorrelations', I18N)
   const currentAllows = useRef(allows)
+  const [dialog, setDialog] = useState<'instance' | 'correlation' | 'start'>()
   const [form] = Form.useForm<LookupForm>()
+  const [instanceForm] = Form.useForm<{instanceId: string}>()
+  const [lastQuery, setLastQuery] = useState<LookupForm>()
+  const [previousPages, setPreviousPages] = useState<ProcessCorrelationQuery[]>([])
+  const [lastId, setLastId] = useState('')
   const [list, setList] = useState<ListState>({phase: 'idle'})
   const [detail, setDetail] = useState<DetailState>({phase: 'idle'})
   const [agentWindow, setAgentWindow] = useState<LookupForm>()
@@ -308,23 +322,12 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
     read.current = null
   }, [])
 
-  const edit = () => {
-    sequence.current += 1
-    read.current?.controller.abort()
-    read.current = null
-    form.setFields([{name: 'correlationId', errors: []}, {name: 'fromInclusive', errors: []},
-      {name: 'toExclusive', errors: []}])
-    setList(prev => prev.phase === 'idle' ? prev : {phase: 'idle'})
-    setDetail(prev => prev.phase === 'idle' ? prev : {phase: 'idle'})
-    setAgentWindow(prev => prev === undefined ? prev : undefined)
+  const recentDay = () => {
+    const now = Date.now()
+    form.setFieldsValue({fromInclusive: new Date(now - 86_400_000).toISOString(), toExclusive: new Date(now).toISOString()})
   }
 
-  const reset = () => {
-    form.setFieldsValue({correlationId: '', fromInclusive: '', toExclusive: ''})
-    edit()
-  }
-
-  const beginRead = (kind: PendingRead['kind']) => {
+  const beginRead = (kind: PendingRead['kind'], resource = PAGE) => {
     read.current?.controller.abort()
     const controller = new AbortController()
     const request = ++sequence.current
@@ -332,25 +335,36 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
     return {
       signal: controller.signal,
       generation: request,
-      isCurrent: () => !controller.signal.aborted && sequence.current === request && currentAllows.current(PAGE),
+      isCurrent: () => !controller.signal.aborted && sequence.current === request && currentAllows.current(resource),
       finish: () => { if (read.current?.controller === controller) read.current = null },
     }
   }
 
-  const load = async (query: ProcessCorrelationQuery) => {
-    if (read.current?.kind === 'list' || !currentAllows.current(PAGE) || !isProcessCorrelationQuery(query)
-      || form.getFieldValue('correlationId') !== query.correlationId
-      || form.getFieldValue('fromInclusive') !== query.fromInclusive
-      || form.getFieldValue('toExclusive') !== query.toExclusive) return
-    const request = beginRead('list')
+  const load = async (query: Search, trail: ProcessCorrelationQuery[] = []) => {
+    const byId = 'instanceId' in query
+    if (byId ? !byInstance || !currentAllows.current(PROCESS_INSTANCE_PAGE) || !isProcessInstanceId(query.instanceId)
+      : !byCorrelation || !currentAllows.current(PAGE) || !isProcessCorrelationQuery(query)) return
+    const request = beginRead('list', byId ? PROCESS_INSTANCE_PAGE : PAGE)
+    setDialog(undefined)
+    setPreviousPages(trail)
     setList({phase: 'loading'})
     setDetail({phase: 'idle'})
+    if (byId || !query.cursor) setAgentWindow(undefined)
     try {
-      const page = await processCorrelationsApi.list(tenant, query, request.signal)
-      if (request.isCurrent()) {
-        setList({phase: 'page', query, page})
+      if (byId) {
+        setLastId(query.instanceId)
+        const {instanceId, definitionKey, releaseVersion, state, submittedAt} =
+          await processAutomationApi.get(tenant, query.instanceId, request.signal)
+        if (request.isCurrent()) setList({phase: 'instance', row: {instanceId, definitionKey, releaseVersion, state, submittedAt}})
+      } else {
         const {correlationId, fromInclusive, toExclusive} = query
-        setAgentWindow({correlationId, fromInclusive, toExclusive})
+        const criteria = {correlationId, fromInclusive, toExclusive}
+        setLastQuery(criteria)
+        const page = await processCorrelationsApi.list(tenant, query, request.signal)
+        if (request.isCurrent()) {
+          setList({phase: 'page', query, page})
+          setAgentWindow(criteria)
+        }
       }
     } catch (failure) {
       if (!request.isCurrent()) return
@@ -359,7 +373,10 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
         setAgentWindow(undefined)
         return
       }
-      setList({phase: 'error', message: query.cursor ? t('errNextPage') : t('errListFailed')})
+      const message = byId
+        ? t(failure instanceof ApiError && failure.status === 404 ? 'errDetailNotFound' : 'errDetailFailed')
+        : t(query.cursor ? 'errNextPage' : 'errListFailed')
+      setList({phase: 'error', message, query})
     } finally {
       request.finish()
     }
@@ -376,7 +393,12 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
 
   const next = () => {
     if (list.phase !== 'page' || list.page.nextCursor === null) return
-    void load({...list.query, cursor: list.page.nextCursor})
+    void load({...list.query, cursor: list.page.nextCursor}, [...previousPages, list.query])
+  }
+
+  const previous = () => {
+    const query = previousPages.at(-1)
+    if (query) void load(query, previousPages.slice(0, -1))
   }
 
   const openDetail = async (receipt: ProcessCorrelationReceipt) => {
@@ -414,7 +436,7 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
       key: 'submittedAt',
       fieldType: 'datetime',
       width: 220,
-      render: (_, row) => <UtcTime value={row.submittedAt} />,
+      render: (_, row) => <LocalTime value={row.submittedAt} />,
     },
     {
       title: t('colActions'),
@@ -428,145 +450,63 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
   ], [t])
 
   const receiptItems = useMemo(() => (list.phase === 'page' ? [...list.page.items] : []), [list])
+  const refreshQuery = list.phase === 'instance' ? {instanceId: list.row.instanceId}
+    : list.phase === 'page' || list.phase === 'error' ? list.query : undefined
+  const showAside = detail.phase !== 'idle' || (agentWindow && allows(AGENT_PAGE))
+  const close = () => setDialog(undefined)
 
   return (
-    <section
-      aria-labelledby={embedded ? undefined : 'process-correlations-title'}
-      aria-label={embedded ? t('title') : undefined}
-      className="workspace-list-page"
-    >
-      {!embedded && (
-        <div className="page-heading" style={{flex: '0 0 auto'}}>
-          <div>
-            <Typography.Title id="process-correlations-title" level={2}>{t('title')}</Typography.Title>
-            {t('subtitle') && <Typography.Text type="secondary">{t('subtitle')}</Typography.Text>}
-          </div>
-        </div>
-      )}
+    <section aria-labelledby={embedded ? undefined : 'process-correlations-title'}
+      aria-label={embedded ? t('title') : undefined} className="workspace-list-page">
+      {!embedded && <div className="page-heading">
+        <Typography.Title id="process-correlations-title" level={2}>{t('title')}</Typography.Title>
+      </div>}
       <div className="workspace-split-body">
         <div className="workspace-split-main" style={{gap: 8}}>
-          {list.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loadingList')}</div>}
-          {list.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={list.message} />}
+          {list.phase === 'loading' && <div role="status">{t('loadingList')}</div>}
+          {list.phase === 'error' && <Alert type="warning" showIcon title={list.message}
+            action={<Button onClick={() => void load(list.query, previousPages)}>{t('retry')}</Button>} />}
           <WorkspaceList
             ariaLabel={t('title')}
             preserveTableOnEmpty
-            filters={(
-              <Form
-                form={form}
-                layout="inline"
-                className="workspace-inline-form"
-                initialValues={{correlationId: '', fromInclusive: '', toExclusive: ''}}
-                onValuesChange={edit}
-                onFinish={submit}
-                onFinishFailed={({errorFields}) => {
-                  const first = errorFields[0]
-                  if (first) form.focusField(first.name)
-                }}
-              >
-                <WorkspaceSearchField label={t('correlationIdLabel')} htmlFor="process-correlation-id">
-                  <Form.Item
-                    name="correlationId"
-                    style={{marginBottom: 0}}
-                    validateTrigger="onSubmit"
-                    rules={[validation(isProcessCorrelationId, t('invalidCorrelationId'))]}
-                  >
-                    <Input
-                      id="process-correlation-id"
-                      aria-label={t('correlationIdLabel')}
-                      autoComplete="off"
-                      maxLength={128}
-                      style={{width: 180}}
-                      placeholder={t('correlationIdPlaceholder')}
-                    />
-                  </Form.Item>
-                </WorkspaceSearchField>
-                <WorkspaceSearchField label={t('fromLabel')} htmlFor="process-correlation-from">
-                  <Form.Item
-                    name="fromInclusive"
-                    style={{marginBottom: 0}}
-                    validateTrigger="onSubmit"
-                    rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
-                  >
-                    <Input
-                      id="process-correlation-from"
-                      aria-label={t('fromLabel')}
-                      autoComplete="off"
-                      maxLength={27}
-                      style={{width: 205}}
-                      placeholder={TIME_EXAMPLE}
-                    />
-                  </Form.Item>
-                </WorkspaceSearchField>
-                <WorkspaceSearchField label={t('toLabel')} htmlFor="process-correlation-to">
-                  <Form.Item
-                    name="toExclusive"
-                    style={{marginBottom: 0}}
-                    validateTrigger="onSubmit"
-                    rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}
-                  >
-                    <Input
-                      id="process-correlation-to"
-                      aria-label={t('toLabel')}
-                      autoComplete="off"
-                      maxLength={27}
-                      style={{width: 205}}
-                      placeholder={TIME_EXAMPLE}
-                    />
-                  </Form.Item>
-                </WorkspaceSearchField>
-                <Form.Item>
-                  <Space>
-                    <Button
-                      type="primary"
-                      htmlType="submit"
-                      icon={<SearchOutlined aria-hidden="true" />}
-                      aria-label={t('queryBtn')}
-                      disabled={list.phase === 'loading'}
-                    >
-                      {t('queryBtn')}
-                    </Button>
-                    <Button onClick={reset}>{t('resetBtn')}</Button>
-                  </Space>
-                </Form.Item>
-              </Form>
-            )}
-            actions={list.phase === 'page' ? (
-              <Space wrap size="middle">
-                <Typography.Text strong>{t('startReceiptsTitle')}</Typography.Text>
-                <Typography.Text type="secondary">{t('sourceStartReceipt')}</Typography.Text>
-                <Typography.Text>{t('correlationIdField', {id: list.page.correlationId})}</Typography.Text>
-                <Typography.Text>{t('observedAtLabel')}<UtcTime value={list.page.observedAt} /></Typography.Text>
-              </Space>
-            ) : undefined}
-            footer={<span>{t('totalPrefix')}<strong>{receiptItems.length}</strong>{t('totalSuffix')}</span>}
-            pagination={list.phase === 'page' && list.page.nextCursor !== null ? {
-              mode: 'cursor',
-              hasMore: true,
-              loadingMore: false,
-              onNext: next,
-            } : undefined}
-            pageState={{
-              loading: false,
-              error: null,
-              empty: false,
-            }}
-            table={(
-              <WorkspaceTable<ProcessCorrelationReceipt>
-                rowKey="instanceId"
-                loading={list.phase === 'loading'}
-                dataSource={receiptItems}
-                columns={columns}
-                locale={{
-                  emptyText: list.phase === 'page'
-                    ? t('emptyPage')
-                    : t('emptyPrompt'),
-                }}
-              />
-            )}
+            showRefresh={!!refreshQuery}
+            onRefresh={refreshQuery ? () => load(refreshQuery, previousPages) : undefined}
+            actions={<Space wrap>
+              {byInstance && <Button type="primary" icon={<SearchOutlined aria-hidden="true" />}
+                onClick={() => setDialog('instance')}>{t('byInstance')}</Button>}
+              {byCorrelation && <>
+                <Button type={byInstance ? 'default' : 'primary'} icon={<SearchOutlined aria-hidden="true" />}
+                  onClick={() => setDialog('correlation')}>{t('byCorrelation')}</Button>
+                <Button onClick={() => setDialog('start')}>{t('startReceiptCardTitle')}</Button>
+              </>}
+            </Space>}
+            footer={list.phase === 'page' ? <Space wrap size="middle">
+              <Typography.Text type="secondary">{t('sourceStartReceipt')}</Typography.Text>
+              <Typography.Text>{t('correlationIdField', {id: list.page.correlationId})}</Typography.Text>
+              <Typography.Text>{t('observedAtLabel')}<LocalTime value={list.page.observedAt} /></Typography.Text>
+            </Space> : undefined}
+            pagination={list.phase === 'page' && (list.page.nextCursor !== null || previousPages.length > 0)
+              ? {mode: 'cursor', hasMore: list.page.nextCursor !== null, pageSize: 20, onNext: next,
+                  hasPrevious: previousPages.length > 0, onPrevious: previous} : undefined}
+            pageState={{loading: false, error: null, empty: false}}
+            table={list.phase === 'instance'
+              ? <WorkspaceTable<InstanceRow> key="instance" rowKey="instanceId" dataSource={[list.row]} columns={[
+                  {title: t('colInstanceId'), dataIndex: 'instanceId', fieldType: 'text', code: true, width: 220},
+                  {title: t('colDefinition'), dataIndex: 'definitionKey', fieldType: 'text', strong: true, width: 190},
+                  {title: t('colState'), dataIndex: 'state', fieldType: 'enum', width: 130},
+                  {title: t('colReleaseVersion'), dataIndex: 'releaseVersion', fieldType: 'text', width: 140},
+                  {title: t('colSubmittedAt'), dataIndex: 'submittedAt', fieldType: 'datetime', width: 190,
+                    render: (_, row) => <LocalTime value={row.submittedAt} />},
+                  {title: t('colActions'), key: 'actions', isAction: true, width: 145, render: (_, row) =>
+                    <Link to={'/process-instances/' + encodeURIComponent(row.instanceId)}>{t('viewInstance')}</Link>},
+                ]} />
+              : <WorkspaceTable<ProcessCorrelationReceipt> key="receipts" rowKey="instanceId" rowNumberOffset={previousPages.length * 20}
+                  loading={list.phase === 'loading'} dataSource={receiptItems} columns={columns}
+                  locale={{emptyText: list.phase === 'page' ? t('emptyPage') : list.phase === 'idle'
+                    ? t(byCorrelation ? 'emptyPrompt' : 'emptyInstance') : null}} />}
           />
         </div>
-        <div className="workspace-split-aside">
-          <ProcessStartReceiptLookup tenant={tenant} isCurrent={() => currentAllows.current(PAGE)} />
+        {showAside && <aside className="workspace-split-aside">
           {detail.phase === 'loading' && <div role="status">{t('loadingDetail')}</div>}
           {detail.phase === 'error' && <Alert type="warning" showIcon title={detail.message} />}
           {detail.phase === 'snapshot' && <Card variant="borderless" className="surface-card" title={t('detailCardTitle')}>
@@ -580,21 +520,57 @@ function ProcessCorrelationLookup({tenant}: {tenant: string}) {
               <Typography.Text>{t('releaseVersionField', {version: detail.snapshot.releaseVersion})}</Typography.Text>
               <Typography.Text>{t('businessKeyField', {key: detail.snapshot.businessKey})}</Typography.Text>
               <Typography.Text>{t('statusField', {status: detail.snapshot.status})}</Typography.Text>
-              <Typography.Text>{t('submittedAtLabel')}<UtcTime value={detail.snapshot.submittedAt} /></Typography.Text>
+              <Typography.Text>{t('submittedAtLabel')}<LocalTime value={detail.snapshot.submittedAt} /></Typography.Text>
               <Typography.Text>{t('finishedAtLabel')}{detail.snapshot.finishedAt === null
-                ? t('unrecorded') : <UtcTime value={detail.snapshot.finishedAt} />}</Typography.Text>
+                ? t('unrecorded') : <LocalTime value={detail.snapshot.finishedAt} />}</Typography.Text>
             </Space>
           </Card>}
           {detail.phase === 'snapshot' && <ProcessAgentOutcomeLookup key={detail.selection}
             tenant={tenant} instanceId={detail.snapshot.instanceId}
             isSelectionCurrent={() => sequence.current === detail.selection && currentAllows.current(PAGE)} />}
-          {detail.phase === 'snapshot' && allows(RELEASE_PAGE) && <ProcessMigrationPreflightLookup key={detail.selection}
+          {detail.phase === 'snapshot' && allows(RELEASE_PAGE) && <ProcessMigrationPreflightLookup key={`preflight-${detail.selection}`}
             tenant={tenant} instance={detail.snapshot}
             isSelectionCurrent={() => sequence.current === detail.selection && currentAllows.current(PAGE)
               && currentAllows.current(RELEASE_PAGE)} />}
-          {agentWindow && allows(AGENT_PAGE) && <OwnerAgentCorrelationLookup tenant={tenant} query={agentWindow} />}
-        </div>
+          {agentWindow && allows(AGENT_PAGE) && <OwnerAgentCorrelationLookup key={JSON.stringify(agentWindow)} tenant={tenant} query={agentWindow} />}
+        </aside>}
       </div>
+      {dialog === 'instance' && <Modal open title={t('byInstance')} okText={t('queryInstance')}
+        onOk={() => instanceForm.submit()} onCancel={close}>
+        <Form form={instanceForm} layout="vertical" clearOnDestroy initialValues={{instanceId: lastId}}
+          onFinish={(values: {instanceId: string}) => void load(values)}>
+          <Form.Item name="instanceId" label={t('instanceLabel')} validateTrigger="onSubmit"
+            rules={[validation(isProcessInstanceId, t('invalidInstance'))]}>
+            <Input maxLength={255} autoComplete="off" />
+          </Form.Item>
+        </Form>
+      </Modal>}
+      {dialog === 'correlation' && <Modal open title={t('byCorrelation')} okText={t('queryBtn')}
+        onOk={() => form.submit()} onCancel={close}
+        footer={(_, {OkBtn, CancelBtn}) => <Space wrap>
+          <Button onClick={() => form.setFieldsValue({correlationId: '', fromInclusive: '', toExclusive: ''})}>{t('resetBtn')}</Button>
+          <CancelBtn /><OkBtn />
+        </Space>}>
+        <Form form={form} layout="vertical" clearOnDestroy onFinish={submit}
+          initialValues={lastQuery ?? {correlationId: '', fromInclusive: '', toExclusive: ''}}>
+          <Form.Item name="correlationId" label={t('correlationIdLabel')} validateTrigger="onSubmit"
+            rules={[validation(isProcessCorrelationId, t('invalidCorrelationId'))]}>
+            <Input maxLength={128} autoComplete="off" placeholder={t('correlationIdPlaceholder')} />
+          </Form.Item>
+          <Form.Item name="fromInclusive" label={t('fromLabel')} validateTrigger="onSubmit"
+            rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}>
+            <Input maxLength={27} autoComplete="off" placeholder={TIME_EXAMPLE} />
+          </Form.Item>
+          <Form.Item name="toExclusive" label={t('toLabel')} validateTrigger="onSubmit"
+            rules={[validation(isProcessCorrelationUtc, t('invalidUtc'))]}>
+            <Input maxLength={27} autoComplete="off" placeholder={TIME_EXAMPLE} />
+          </Form.Item>
+          <Button size="small" onClick={recentDay}>{t('lastDay')}</Button>
+        </Form>
+      </Modal>}
+      {dialog === 'start' && <Modal open title={t('startReceiptCardTitle')} footer={null} onCancel={close}>
+        <ProcessStartReceiptLookup tenant={tenant} isCurrent={() => currentAllows.current(PAGE)} />
+      </Modal>}
     </section>
   )
 }
@@ -645,8 +621,7 @@ function ProcessStartReceiptLookup({tenant, isCurrent}: {tenant: string; isCurre
     }
   }
 
-  return <Card title={t('startReceiptCardTitle')} variant="borderless" className="surface-card">
-    <form onSubmit={submit}>
+  return <form onSubmit={submit}>
       <Space orientation="vertical" className="full-width">
         <Typography.Text type="secondary">{t('startReceiptHint')}</Typography.Text>
         <label htmlFor="start-receipt-command">{t('startCommandLabel')}</label>
@@ -663,11 +638,10 @@ function ProcessStartReceiptLookup({tenant, isCurrent}: {tenant: string; isCurre
         {state.phase === 'receipt' && <>
           <Typography.Text type="secondary">{t('startSourceApplied')}</Typography.Text>
           <Typography.Text>{t('startReceiptInstanceId', {id: state.receipt.instanceId})}</Typography.Text>
-          <Typography.Text>{t('startReceiptRecordedAt')}<UtcTime value={state.receipt.recordedAt} /></Typography.Text>
+          <Typography.Text>{t('startReceiptRecordedAt')}<LocalTime value={state.receipt.recordedAt} /></Typography.Text>
         </>}
       </Space>
-    </form>
-  </Card>
+  </form>
 }
 
 function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}: {
@@ -773,7 +747,7 @@ function ProcessMigrationPreflightLookup({tenant, instance, isSelectionCurrent}:
         <Typography.Text strong>{preflightLabels[report.status]}</Typography.Text>
         <Typography.Text>{t('preflightReleasePair', {source: report.sourceReleaseVersion, target: report.targetReleaseVersion})}</Typography.Text>
         {report.activityId && <Typography.Text>{t('preflightActivity', {id: report.activityId})}</Typography.Text>}
-        <Typography.Text>{t('observedAtLabel')}<UtcTime value={report.observedAt} /></Typography.Text>
+        <Typography.Text>{t('observedAtLabel')}<LocalTime value={report.observedAt} /></Typography.Text>
       </>}
     </Space>
   </Card>
@@ -833,7 +807,7 @@ function OwnerAgentCorrelationLookup({tenant, query}: {tenant: string; query: Lo
       key: 'createdAt',
       fieldType: 'datetime',
       width: 210,
-      render: (_, run) => <UtcTime value={run.createdAt} />,
+      render: (_, run) => <LocalTime value={run.createdAt} />,
     },
   ], [canReadAgentDetail, isEn, t])
   const nextCursor = state.phase === 'page' ? state.page.nextCursor : null
@@ -904,7 +878,7 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       key: 'dispatchRecordedAt',
       fieldType: 'datetime',
       width: 210,
-      render: (_, row) => <UtcTime value={row.dispatchRecordedAt} />,
+      render: (_, row) => <LocalTime value={row.dispatchRecordedAt} />,
     },
     {
       title: t('colReceivedAt'),
@@ -912,7 +886,7 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       key: 'receivedAt',
       fieldType: 'datetime',
       width: 210,
-      render: (_, row) => row.receivedAt === null ? t('unrecorded') : <UtcTime value={row.receivedAt} />,
+      render: (_, row) => row.receivedAt === null ? t('unrecorded') : <LocalTime value={row.receivedAt} />,
     },
     {
       title: t('colDecidedAt'),
@@ -920,7 +894,7 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       key: 'decidedAt',
       fieldType: 'datetime',
       width: 210,
-      render: (_, row) => row.decidedAt === null ? t('unrecorded') : <UtcTime value={row.decidedAt} />,
+      render: (_, row) => row.decidedAt === null ? t('unrecorded') : <LocalTime value={row.decidedAt} />,
     },
   ], [t])
   const nextCursor = state.phase === 'page' ? state.page.nextCursor : null
@@ -933,7 +907,7 @@ function ProcessAgentOutcomeLookup({tenant, instanceId, isSelectionCurrent}: {
       {state.phase === 'loading' && <div role="status">{t('outcomeLoading')}</div>}
       {state.phase === 'error' && <Alert type="warning" showIcon title={state.message} />}
       {state.phase === 'page' && <>
-        <Typography.Text>{t('outcomeObservedAt')}<UtcTime value={state.page.observedAt} /></Typography.Text>
+        <Typography.Text>{t('outcomeObservedAt')}<LocalTime value={state.page.observedAt} /></Typography.Text>
         <WorkspaceTable<ProcessAgentOutcomeRow> rowKey="rowIndex" dataSource={state.page.items.map((row, rowIndex) => ({...row, rowIndex}))}
           columns={columns} locale={{emptyText: t('outcomeEmpty')}} />
       </>}

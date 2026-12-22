@@ -4,12 +4,11 @@ import {
   DEFAULT_WORKSPACE_PAGE_SIZE,
   DEFAULT_WORKSPACE_PAGE_SIZE_OPTIONS,
   WorkspaceList,
-  WorkspaceSearchField,
   WorkspaceTable,
   type WorkspaceTableColumn,
   useEmbeddedWorkbench,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {Alert, Button, Card, Form, Input, Select, Space, Tag, Typography} from 'antd'
+import {Alert, Button, Card, Drawer, Form, Input, Modal, Select, Space, Tag, Typography} from 'antd'
 import {useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {Link} from 'react-router-dom'
 import {processActivationsApi, type AutomationReleaseDTO} from '../api/processActivations'
@@ -28,8 +27,6 @@ const I18N = {
   'zh-CN': {
     title: '流程发布元数据',
     denied: '当前身份不能访问此页面。',
-    subtitleV1: '输入已知发布版本，查看传统流程模型元数据。填写对比版本可查看差异。',
-    subtitleV2: '输入已知发布版本，查看固定的 V2 模型源、生效状态与技术流程图。',
     invalidVersion: '请输入有效的发布版本。',
     invalidComparison: '请输入有效的对比版本。',
     duplicateComparison: '对比版本必须与发布版本不同。',
@@ -43,6 +40,8 @@ const I18N = {
     comparisonVersionPlaceholder: '可选对比版本',
     queryV1: '查询发布',
     queryV2: '查询 V2 发布',
+    cancel: '取消',
+    retry: '重试',
     reset: '重置',
     colModelType: '模型类型',
     colDefinitionKey: '定义标识',
@@ -77,6 +76,7 @@ const I18N = {
     summaryManifestDiff: '不同',
     summaryManifestMatch: 'Manifest 摘要：{result}',
     summaryV2Design: 'V2 流程发布设计',
+    viewV2Design: '查看发布设计',
     summaryProcessDef: '流程定义：{key}',
     copyToDraft: '复制为草稿',
     noDifferences: '未发现模型元数据差异。',
@@ -101,8 +101,6 @@ const I18N = {
   'en-US': {
     title: 'Process Release Metadata',
     denied: 'Current identity cannot access this page.',
-    subtitleV1: '',
-    subtitleV2: '',
     invalidVersion: 'Please enter a valid release version.',
     invalidComparison: 'Please enter a valid comparison version.',
     duplicateComparison: 'Comparison version must differ from the release version.',
@@ -116,6 +114,8 @@ const I18N = {
     comparisonVersionPlaceholder: 'Optional comparison version',
     queryV1: 'Query Release',
     queryV2: 'Query V2 Release',
+    cancel: 'Cancel',
+    retry: 'Retry',
     reset: 'Reset',
     colModelType: 'Model Type',
     colDefinitionKey: 'Definition Key',
@@ -150,6 +150,7 @@ const I18N = {
     summaryManifestDiff: 'Different',
     summaryManifestMatch: 'Manifest Digest: {result}',
     summaryV2Design: 'V2 Process Release Design',
+    viewV2Design: 'View Release Design',
     summaryProcessDef: 'Process Definition: {key}',
     copyToDraft: 'Copy as Draft',
     noDifferences: 'No model metadata differences found.',
@@ -179,7 +180,10 @@ const MODEL_TYPE_OPTIONS = [
   {value: 'DMN', label: 'DMN'},
 ] as const
 
+type ReleaseFormat = 'v1' | 'v2'
 type LookupForm = {releaseVersion: string; comparisonVersion?: string}
+type ReleaseQuery = Readonly<{mode: ReleaseFormat; releaseVersion: string; comparisonVersion: string}>
+type FixedModel = AutomationReleaseDTO['artifact']['models'][number]
 type LookupState = {phase: 'idle' | 'loading'}
   | {phase: 'snapshot'; snapshot: ProcessRelease}
   | {phase: 'v2-snapshot'; snapshot: AutomationReleaseDTO}
@@ -256,18 +260,21 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
   const {t} = useTianjiPageI18n('processReleases', I18N)
   const currentAllows = useRef(allows)
   const [form] = Form.useForm<LookupForm>()
-  const [mode, setMode] = useState<'v1' | 'v2'>('v1')
+  const [mode, setMode] = useState<ReleaseFormat>('v1')
+  const [queryOpen, setQueryOpen] = useState(false)
+  const [submittedQuery, setSubmittedQuery] = useState<ReleaseQuery>()
+  const [designOpen, setDesignOpen] = useState(false)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [state, setState] = useState<LookupState>({phase: 'idle'})
   const [pageNo, setPageNo] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_WORKSPACE_PAGE_SIZE)
-  const read = useRef<AbortController | null>(null)
+  const read = useRef<{query: ReleaseQuery; controller: AbortController} | null>(null)
   const sequence = useRef(0)
 
   useLayoutEffect(() => { currentAllows.current = allows }, [allows])
   useLayoutEffect(() => () => {
     sequence.current += 1
-    read.current?.abort()
+    read.current?.controller.abort()
     read.current = null
   }, [])
 
@@ -370,38 +377,66 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
     ]
   }, [t])
 
-  const edit = () => {
-    sequence.current += 1
-    read.current?.abort()
-    read.current = null
+  const fixedModelColumns: WorkspaceTableColumn<FixedModel>[] = useMemo(() => [
+    {
+      title: t('colModelType'),
+      dataIndex: 'type',
+      fieldType: 'enum',
+      filterOptions: MODEL_TYPE_OPTIONS,
+      width: 110,
+      render: (_, row) => <Tag style={{margin: 0}}>{row.type}</Tag>,
+    },
+    {title: t('colDefinitionKey'), dataIndex: 'definitionKey', fieldType: 'text', strong: true, width: 240},
+  ], [t])
+
+  const clearErrors = () => {
     form.setFields([{name: 'releaseVersion', errors: []}, {name: 'comparisonVersion', errors: []}])
-    setState({phase: 'idle'})
-    setSelectedNodeId(null)
-    setPageNo(1)
   }
 
   const reset = () => {
+    setMode('v1')
     form.setFieldsValue({releaseVersion: '', comparisonVersion: ''})
-    edit()
+    clearErrors()
   }
 
-  const changeMode = (next: 'v1' | 'v2') => {
+  const changeMode = (next: ReleaseFormat) => {
     if (next === mode) return
     setMode(next)
-    edit()
     form.setFieldValue('comparisonVersion', '')
+    clearErrors()
   }
 
-  const load = async ({releaseVersion, comparisonVersion = ''}: LookupForm) => {
+  useLayoutEffect(() => {
+    if (queryOpen) {
+      form.setFields([
+        {name: 'releaseVersion', value: submittedQuery?.releaseVersion ?? '', errors: []},
+        {name: 'comparisonVersion', value: submittedQuery?.comparisonVersion ?? '', errors: []},
+      ])
+    }
+  }, [form, queryOpen, submittedQuery])
+
+  const openQuery = () => {
+    setMode(submittedQuery?.mode ?? 'v1')
+    setQueryOpen(true)
+  }
+
+  const load = async (query: ReleaseQuery) => {
+    const {mode, releaseVersion, comparisonVersion} = query
     const comparing = mode === 'v1' && comparisonVersion !== ''
-    if (read.current || !currentAllows.current(PAGE) || !isProcessReleaseVersion(releaseVersion)
-      || comparing && (!isProcessReleaseVersion(comparisonVersion) || comparisonVersion === releaseVersion)
-      || form.getFieldValue('releaseVersion') !== releaseVersion
-      || (form.getFieldValue('comparisonVersion') ?? '') !== comparisonVersion) return
+    if (!currentAllows.current(PAGE) || !isProcessReleaseVersion(releaseVersion)
+      || comparing && (!isProcessReleaseVersion(comparisonVersion) || comparisonVersion === releaseVersion)) return
+    const pending = read.current?.query
+    if (pending?.mode === mode && pending.releaseVersion === releaseVersion
+      && pending.comparisonVersion === comparisonVersion) return
+    read.current?.controller.abort()
     const controller = new AbortController()
     const request = ++sequence.current
     const isCurrent = () => !controller.signal.aborted && sequence.current === request && currentAllows.current(PAGE)
-    read.current = controller
+    read.current = {query, controller}
+    setSubmittedQuery(query)
+    setSelectedNodeId(null)
+    setDesignOpen(false)
+    setPageNo(1)
     setState({phase: 'loading'})
     try {
       if (mode === 'v2') {
@@ -433,13 +468,13 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
       if (failure instanceof ApiError) {
         if (failure.status === 401 || failure.status === 403
           || failure.status === 409 && failure.code === 'TIANJI_TENANT_CONTEXT_CHANGED') {
+          setSubmittedQuery(undefined)
+          setQueryOpen(false)
           setState({phase: 'idle'})
           return
         }
         if (failure.status === 400 && !comparing) {
-          form.setFields([{name: 'releaseVersion', errors: [t('invalidVersion')]}])
-          form.focusField('releaseVersion')
-          setState({phase: 'idle'})
+          setState({phase: 'error', message: t('invalidVersion')})
           return
         }
       }
@@ -450,9 +485,11 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
           ? unavailable ? t('errCompareNotFound') : t('errCompareFailed')
           : unavailable ? t('errV1NotFound') : t('errV1Failed')})
     } finally {
-      if (read.current === controller) read.current = null
+      if (read.current?.controller === controller) read.current = null
     }
   }
+
+  const refresh = () => submittedQuery === undefined ? undefined : load(submittedQuery)
 
   const differences = useMemo(() => (
     state.phase === 'comparison' ? compareModels(state.baseline, state.comparison) : []
@@ -505,6 +542,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
       <Typography.Text strong>{t('summaryV2Design')}</Typography.Text>
       <Typography.Text>{t('summaryReleaseVersion', {version: state.snapshot.releaseVersion})}</Typography.Text>
       <Typography.Text>{t('summaryProcessDef', {key: state.snapshot.graph.definitionKey})}</Typography.Text>
+      <Button onClick={() => setDesignOpen(true)}>{t('viewV2Design')}</Button>
       {allows(COPY) && (
         <Link
           to="/process-definitions/new"
@@ -517,19 +555,36 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
   ) : undefined
 
   const tableContent = state.phase === 'comparison' ? (
-    differences.length === 0 ? (
-      <div style={{padding: 24}}>
-        <Typography.Text>{t('noDifferences')}</Typography.Text>
-      </div>
-    ) : (
-      <WorkspaceTable<ModelDifference>
-        rowKey={row => modelKey(row.model)}
-        dataSource={pagedDifferences}
-        columns={comparisonColumns}
-      />
-    )
+    <WorkspaceTable<ModelDifference>
+      rowKey={row => modelKey(row.model)}
+      dataSource={pagedDifferences}
+      columns={comparisonColumns}
+      locale={{emptyText: t('noDifferences')}}
+    />
   ) : state.phase === 'v2-snapshot' ? (
-    <div style={{padding: 16}}>
+    <WorkspaceTable<FixedModel>
+      rowKey={row => row.type + ':' + row.definitionKey}
+      dataSource={state.snapshot.artifact.models.slice((pageNo - 1) * pageSize, pageNo * pageSize)}
+      columns={fixedModelColumns}
+      locale={{emptyText: t('emptySnapshot')}}
+    />
+  ) : (
+    <WorkspaceTable<ProcessReleaseModel>
+      rowKey={row => row.type + ':' + row.definitionKey}
+      loading={state.phase === 'loading'}
+      dataSource={[...pagedSnapshotModels]}
+      columns={columns}
+      locale={{emptyText: state.phase === 'snapshot' ? t('emptySnapshot') : state.phase === 'idle' ? t('emptyPrompt') : ' '}}
+    />
+  )
+
+  const designDetail = state.phase === 'v2-snapshot' ? (
+    <Drawer
+      open={designOpen}
+      onClose={() => setDesignOpen(false)}
+      title={t('summaryV2Design')}
+      size="min(100vw, 1100px)"
+    >
       <Card variant="borderless" className="surface-card">
         <Space orientation="vertical" size="middle" className="full-width">
           <DescriptionsBlock release={state.snapshot} t={t} />
@@ -575,22 +630,8 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
           </div>
         </Space>
       </Card>
-    </div>
-  ) : (
-    <WorkspaceTable<ProcessReleaseModel>
-      rowKey={row => row.type + ':' + row.definitionKey}
-      loading={state.phase === 'loading'}
-      dataSource={[...pagedSnapshotModels]}
-      columns={columns}
-      locale={{
-        emptyText: state.phase === 'snapshot'
-          ? t('emptySnapshot')
-          : t('emptyPrompt'),
-      }}
-    />
-  )
-
-  const subtitle = mode === 'v1' ? t('subtitleV1') : t('subtitleV2')
+    </Drawer>
+  ) : null
 
   return (
     <section
@@ -602,104 +643,22 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
         <div className="page-heading" style={{flex: '0 0 auto'}}>
           <div>
             <Typography.Title id="process-release-title" level={2}>{t('title')}</Typography.Title>
-            {subtitle && <Typography.Text type="secondary">{subtitle}</Typography.Text>}
           </div>
         </div>
       )}
       {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loading')}</div>}
-      {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message} />}
+      {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message}
+        action={<Button size="small" onClick={() => void refresh()}>{t('retry')}</Button>} />}
       <WorkspaceList
         ariaLabel={t('title')}
         preserveTableOnEmpty
-        filters={(
-          <Form
-            form={form}
-            layout="inline"
-            className="workspace-inline-form"
-            initialValues={{releaseVersion: '', comparisonVersion: ''}}
-            onValuesChange={edit}
-            onFinish={values => void load(values)}
-            onFinishFailed={({errorFields}) => {
-              const first = errorFields[0]
-              if (first) form.focusField(first.name)
-            }}
-          >
-            <WorkspaceSearchField label={t('formatLabel')} htmlFor="process-release-format">
-              <Form.Item style={{marginBottom: 0}}>
-                <Select
-                  id="process-release-format"
-                  aria-label={t('formatLabel')}
-                  value={mode}
-                  style={{width: 160}}
-                  options={[{value: 'v1', label: t('formatV1')}, {value: 'v2', label: t('formatV2')}]}
-                  onChange={(value: 'v1' | 'v2') => changeMode(value)}
-                />
-              </Form.Item>
-            </WorkspaceSearchField>
-            <WorkspaceSearchField label={t('releaseVersionLabel')} htmlFor="process-release-version">
-              <Form.Item
-                name="releaseVersion"
-                style={{marginBottom: 0}}
-                validateTrigger="onSubmit"
-                rules={[{validator: (_, value: unknown) => isProcessReleaseVersion(value)
-                  ? Promise.resolve() : Promise.reject(new Error(t('invalidVersion')))}]}
-              >
-                <Input
-                  id="process-release-version"
-                  aria-label={t('releaseVersionLabel')}
-                  autoComplete="off"
-                  maxLength={128}
-                  style={{width: 210}}
-                  placeholder={t('releaseVersionPlaceholder')}
-                />
-              </Form.Item>
-            </WorkspaceSearchField>
-            {mode === 'v1' && (
-              <WorkspaceSearchField label={t('comparisonVersionLabel')} htmlFor="process-release-comparison">
-                <Form.Item
-                  name="comparisonVersion"
-                  style={{marginBottom: 0}}
-                  validateTrigger="onSubmit"
-                  rules={[{validator: (_, value: unknown) => {
-                    if (value === undefined || value === '') return Promise.resolve()
-                    if (!isProcessReleaseVersion(value)) return Promise.reject(new Error(t('invalidComparison')))
-                    return value === form.getFieldValue('releaseVersion')
-                      ? Promise.reject(new Error(t('duplicateComparison'))) : Promise.resolve()
-                  }}]}
-                >
-                  <Input
-                    id="process-release-comparison"
-                    aria-label={t('comparisonVersionLabel')}
-                    autoComplete="off"
-                    maxLength={128}
-                    style={{width: 210}}
-                    placeholder={t('comparisonVersionPlaceholder')}
-                  />
-                </Form.Item>
-              </WorkspaceSearchField>
-            )}
-            <Form.Item>
-              <Space>
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  icon={<SearchOutlined aria-hidden="true" />}
-                  aria-label={mode === 'v1' ? t('queryV1') : t('queryV2')}
-                  disabled={state.phase === 'loading'}
-                >
-                  {mode === 'v1' ? t('queryV1') : t('queryV2')}
-                </Button>
-                <Button onClick={reset}>{t('reset')}</Button>
-              </Space>
-            </Form.Item>
-          </Form>
-        )}
-        actions={actionSummary}
-        pageState={{
-          loading: false,
-          error: null,
-          empty: false,
-        }}
+        actions={<>
+          <Button type="primary" icon={<SearchOutlined aria-hidden="true" />} onClick={openQuery}>{t('queryV1')}</Button>
+          {actionSummary}
+        </>}
+        showRefresh={submittedQuery !== undefined && state.phase !== 'loading'}
+        onRefresh={refresh}
+        pageState={{loading: false, error: null, empty: false}}
         pagination={{
           mode: 'page',
           current: pageNo,
@@ -717,6 +676,86 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
         }}
         table={tableContent}
       />
+      <Modal
+        open={queryOpen}
+        title={t('queryV1')}
+        okText={mode === 'v1' ? t('queryV1') : t('queryV2')}
+        cancelText={t('cancel')}
+        cancelButtonProps={{'aria-label': t('cancel')}}
+        onOk={() => form.submit()}
+        onCancel={() => setQueryOpen(false)}
+        destroyOnHidden
+        footer={(_, {OkBtn, CancelBtn}) => (
+          <Space>
+            <Button aria-label={t('reset')} onClick={reset}>{t('reset')}</Button>
+            <CancelBtn />
+            <OkBtn />
+          </Space>
+        )}
+      >
+          <Form
+            form={form}
+            layout="vertical"
+            initialValues={{releaseVersion: submittedQuery?.releaseVersion ?? '', comparisonVersion: submittedQuery?.comparisonVersion ?? ''}}
+            onValuesChange={clearErrors}
+            onFinish={({releaseVersion, comparisonVersion}) => {
+              if (!queryOpen) return
+              setQueryOpen(false)
+              void load({mode, releaseVersion, comparisonVersion: mode === 'v1' ? comparisonVersion ?? '' : ''})
+            }}
+            onFinishFailed={({errorFields}) => {
+              const first = errorFields[0]
+              if (first) form.focusField(first.name)
+            }}
+          >
+              <Form.Item label={t('formatLabel')} htmlFor="process-release-format">
+                <Select
+                  id="process-release-format"
+                  aria-label={t('formatLabel')}
+                  value={mode}
+                  options={[{value: 'v1', label: t('formatV1')}, {value: 'v2', label: t('formatV2')}]}
+                  onChange={(value: 'v1' | 'v2') => changeMode(value)}
+                />
+              </Form.Item>
+              <Form.Item
+                name="releaseVersion"
+                label={t('releaseVersionLabel')}
+                validateTrigger="onSubmit"
+                rules={[{validator: (_, value: unknown) => isProcessReleaseVersion(value)
+                  ? Promise.resolve() : Promise.reject(new Error(t('invalidVersion')))}]}
+              >
+                <Input
+                  id="process-release-version"
+                  aria-label={t('releaseVersionLabel')}
+                  autoComplete="off"
+                  maxLength={128}
+                  placeholder={t('releaseVersionPlaceholder')}
+                />
+              </Form.Item>
+            {mode === 'v1' && (
+                <Form.Item
+                  name="comparisonVersion"
+                  label={t('comparisonVersionLabel')}
+                  validateTrigger="onSubmit"
+                  rules={[{validator: (_, value: unknown) => {
+                    if (value === undefined || value === '') return Promise.resolve()
+                    if (!isProcessReleaseVersion(value)) return Promise.reject(new Error(t('invalidComparison')))
+                    return value === form.getFieldValue('releaseVersion')
+                      ? Promise.reject(new Error(t('duplicateComparison'))) : Promise.resolve()
+                  }}]}
+                >
+                  <Input
+                    id="process-release-comparison"
+                    aria-label={t('comparisonVersionLabel')}
+                    autoComplete="off"
+                    maxLength={128}
+                    placeholder={t('comparisonVersionPlaceholder')}
+                  />
+                </Form.Item>
+            )}
+          </Form>
+      </Modal>
+      {designDetail}
     </section>
   )
 }

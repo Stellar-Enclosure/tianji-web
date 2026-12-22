@@ -1,6 +1,8 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {MemoryRouter, Route, Routes} from 'react-router-dom'
 import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {agentChatTurnsApi} from '../api/agentChatTurns'
+import {agentContextApi} from '../api/agentContext'
 import {agentApi} from '../api/agent'
 import {useAuth} from '../auth/AuthContext'
 import {authorization, run} from '../test/fixtures'
@@ -44,6 +46,51 @@ describe('Agent run list', () => {
     fireEvent.click(screen.getByRole('button', {name: '查看'}))
     expect(await screen.findByText('详情页面')).toBeInTheDocument()
     expect(agentApi.list).toHaveBeenCalledWith('20', undefined, expect.any(AbortSignal))
+  })
+
+  it('opens the context from a run or a known chat run ID, without navigating or reading the body', async () => {
+    const read = vi.spyOn(agentContextApi, 'getManifest').mockRejectedValue(new Error('unavailable'))
+    const body = vi.spyOn(agentContextApi, 'getContent')
+    render(view())
+    await screen.findByText('research')
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', {name: '查看上下文'}))
+    await waitFor(() => expect(read).toHaveBeenCalledWith('20', 'run-1', expect.any(AbortSignal)))
+    expect(screen.queryByText('详情页面')).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name: /Close|关闭/}))
+    fireEvent.click(screen.getByRole('button', {name: '查询上下文'}))
+    const field = screen.getByRole('textbox', {name: '运行 ID'})
+    fireEvent.change(field, {target: {value: '../run'}})
+    fireEvent.click(screen.getByRole('button', {name: '确认查询'}))
+    expect(await screen.findByText('请输入有效的运行 ID')).toBeInTheDocument()
+    fireEvent.change(field, {target: {value: 'chat-run-2'}})
+    fireEvent.click(screen.getByRole('button', {name: '确认查询'}))
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith('20', 'chat-run-2', expect.any(AbortSignal)))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(body).not.toHaveBeenCalled()
+  })
+
+  it('opens a chat turn even when that run is absent from the ledger', async () => {
+    const list = vi.spyOn(agentChatTurnsApi, 'list').mockResolvedValue([{
+      chatId: 'chat-1', title: '对账历史', agentKey: 'accounting', messageCount: 2, updatedAt: '2026-12-20T01:02:03Z',
+    }])
+    const turns = vi.spyOn(agentChatTurnsApi, 'turns').mockResolvedValue([{
+      runId: 'chat-run-42', agentKey: 'accounting', status: 'COMPLETED', modelName: 'chat-model', createdAt: '2026-12-20T01:02:03Z',
+    }])
+    const manifest = vi.spyOn(agentContextApi, 'getManifest').mockRejectedValue(new Error('unavailable'))
+    render(view())
+    expect(await screen.findByText('research')).toBeInTheDocument()
+    expect(list).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', {name: '会话上下文'}))
+    expect(await screen.findByText('对账历史')).toBeInTheDocument()
+    expect(turns).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('查看轮次'))
+    expect(await screen.findByText('chat-run-42')).toBeInTheDocument()
+    expect(turns).toHaveBeenCalledExactlyOnceWith('20', 'chat-1', expect.any(AbortSignal))
+    expect(manifest).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('查看上下文'))
+    await waitFor(() => expect(manifest).toHaveBeenCalledExactlyOnceWith('20', 'chat-run-42', expect.any(AbortSignal)))
+    expect(agentApi.get).not.toHaveBeenCalled()
   })
 
   it('does not render a late page from the previous tenant', async () => {

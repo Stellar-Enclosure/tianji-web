@@ -220,7 +220,7 @@ function parseManifest(raw: unknown): TurnContextManifest {
     contentAvailable: Boolean(raw.contentAvailable),
     contentSha256: typeof raw.contentSha256 === 'string' ? raw.contentSha256 : null,
     contentExpiresAt: typeof raw.contentExpiresAt === 'string' ? raw.contentExpiresAt : null,
-    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
     previousTurnDiff,
   }
 }
@@ -260,13 +260,17 @@ export const agentContextApi = {
     if (!isRunId(runId)) throw new Error('运行标识无效')
     const url = `/api/tianji/v1/agent-runs/${encodeURIComponent(runId)}/context-manifest`
     const raw = await requestJson<unknown>(url, tenant, {method: 'GET', cache: 'no-store', signal})
-    return parseManifest(raw)
+    const manifest = parseManifest(raw)
+    if (manifest.runId !== runId) throw new Error('上下文清单与所选运行不匹配')
+    return manifest
   },
 
   async getContent(tenant: string, runId: string, signal?: AbortSignal): Promise<TurnContextContent> {
     if (!isRunId(runId)) throw new Error('运行标识无效')
     const url = `/api/tianji/v1/agent-runs/${encodeURIComponent(runId)}/context-content`
     const raw = await requestJson<unknown>(url, tenant, {method: 'GET', cache: 'no-store', signal})
-    return parseContent(raw)
+    const content = parseContent(raw)
+    if (content.runId !== runId) throw new Error('上下文正文与所选运行不匹配')
+    return content
   },
 }

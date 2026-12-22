@@ -145,6 +145,9 @@ describe('RunContextObservabilityPanel in AgentRunDetailPage', () => {
     fireEvent.click(screen.getByRole('button', {name: '展开完整上下文正文'}))
     await waitFor(() => expect(agentContextApi.getContent).toHaveBeenCalledWith('20', 'run-1', expect.any(AbortSignal)))
     expect(await screen.findByText(/Check token \[REDACTED\] and SOP 77001/)).toBeInTheDocument()
+    expect(screen.getByText(/User investigates T1_RECON_9001/)).toBeInTheDocument()
+    expect(screen.getByText(/Prefer markdown tables/)).toBeInTheDocument()
+    expect(screen.getByText(/SOP 77001<\/retrieved_evidence>/)).toBeInTheDocument()
     expect(screen.getByText(/According to SOP \[1\], run full reconciliation\./)).toBeInTheDocument()
   })
 

@@ -7,6 +7,8 @@ export const references = defineResourceReferences([
   {key: 'tianji.api.agent.result', usage: 'CALLS'},
   {key: 'tianji.api.agent.events', usage: 'CALLS'},
   {key: 'tianji.api.agent.recovery.disposition', usage: 'CALLS'},
+  {key: 'tianji.api.agent.chatList', usage: 'CALLS'},
+  {key: 'tianji.api.agent.chatGet', usage: 'CALLS'},
   {key: 'tianji.api.agent.contextManifestSelf', usage: 'CALLS'},
   {key: 'tianji.api.agent.contextContentSelf', usage: 'CALLS'},
   {key: 'tianji.api.agent.memoryCenterOverview', usage: 'CALLS'},

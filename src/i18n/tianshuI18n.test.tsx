@@ -175,12 +175,17 @@ describe('tianshuI18n', () => {
     const zhPages = buildTianjiCatalogPages(checker, 'zh-CN')
     const enPages = buildTianjiCatalogPages(checker, 'en-US')
 
-    expect(zhPages[0]).toEqual(expect.objectContaining({
+    expect(zhPages[0].pageId).toBe('tianji.page.dashboard')
+    expect(enPages[0].pageId).toBe('tianji.page.dashboard')
+    expect(zhPages.some(page => page.pageId === 'tianji.page.processCorrelations')).toBe(false)
+    expect(zhPages.find(page => page.pageId === 'tianji.page.processInstances')?.label).toBe('流程实例')
+    expect(enPages.find(page => page.pageId === 'tianji.page.cases')?.label).toBe('Case Plan Items')
+    expect(zhPages.find(page => page.pageId === 'tianji.page.processDefinitions')).toEqual(expect.objectContaining({
       pageId: 'tianji.page.processDefinitions',
       label: '流程设计',
       groupLabel: '编排设计',
     }))
-    expect(enPages[0]).toEqual(expect.objectContaining({
+    expect(enPages.find(page => page.pageId === 'tianji.page.processDefinitions')).toEqual(expect.objectContaining({
       pageId: 'tianji.page.processDefinitions',
       label: 'Process Design',
       groupLabel: 'Orchestration Design',

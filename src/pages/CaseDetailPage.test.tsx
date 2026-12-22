@@ -63,21 +63,24 @@ describe('Current-user formal Case detail', () => {
   it('validates an exact Case ID locally and navigates from lookup without inventing list, start, or history calls', async () => {
     vi.mocked(casesApi.get).mockResolvedValueOnce(caseInstance({caseInstanceId: 'case\u00a0'}))
     render(view('/cases'))
-    expect(await screen.findByRole('heading', {name: '案件查询'})).toBeInTheDocument()
+    expect(await screen.findByRole('heading', {name: '案件计划项'})).toBeInTheDocument()
     expect(casesApi.get).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-region="table"]')).toBeInTheDocument()
+    expect(screen.queryByLabelText('案件标识')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', {name: '查询案件'}))
     const input = screen.getByLabelText('案件标识')
     fireEvent.change(input, {target: {value: ' case-1'}})
-    fireEvent.click(screen.getByRole('button', {name: '查询案件'}))
+    fireEvent.click(screen.getByRole('button', {name: '确认查询'}))
     expect(await screen.findByText('请输入有效案件标识')).toBeInTheDocument()
     expect(casesApi.get).not.toHaveBeenCalled()
     fireEvent.change(input, {target: {value: 'case\u00a0'}})
-    fireEvent.click(screen.getByRole('button', {name: '查询案件'}))
+    fireEvent.click(screen.getByRole('button', {name: '确认查询'}))
     await screen.findByText(/\bexpense-1\b/)
     expect(casesApi.get).toHaveBeenCalledWith('20', {caseInstanceId: 'case\u00a0'}, expect.any(AbortSignal))
     expect(Object.keys(casesApi).sort()).toEqual(['actPlanItem', 'get'])
   })
 
-  it('shows only current server facts, raw UTC instants, and the exact server action subset', async () => {
+  it('shows only current server facts, localized instants with original UTC attributes, and the exact server action subset', async () => {
     const current = caseInstance({planItems: [
       casePlanItem({availableActions: ['START']}),
       casePlanItem({planItemInstanceId: 'supplemental-1', planItemDefinitionKey: 'supplementalTask', state: 'DISABLED',
@@ -94,7 +97,9 @@ describe('Current-user formal Case detail', () => {
     await screen.findByText(/\bexpense-1\b/)
     expect(screen.getByText('案件已提交')).toBeInTheDocument()
     expect(screen.getByText('案件当前进行中')).toBeInTheDocument()
-    expect(document.querySelector('time[datetime="2026-11-04T08:00:00.123456789Z"]')).toHaveTextContent(/UTC/)
+    expect(document.querySelector('time[datetime="2026-11-04T08:00:00.123456789Z"]')).toHaveTextContent(new Intl.DateTimeFormat('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).format(new Date('2026-11-04T08:00:00.123456789Z')))
     expect(screen.getByText(/当前接口不提供完整案件历史/)).toBeInTheDocument()
     const primary = screen.getByText('primaryTask').closest('tr')!
     expect(within(primary).getByText('启动计划项').closest('button')).toBeEnabled()
@@ -113,7 +118,9 @@ describe('Current-user formal Case detail', () => {
       finishedAt: '2026-11-04T08:31:00Z', planItems: []}))
     const rendered = render(view())
     await screen.findByText('案件已结束（COMPLETED）')
-    expect(document.querySelector('time[datetime="2026-11-04T08:30:00.000000001Z"]')).toHaveTextContent(/UTC/)
+    expect(document.querySelector('time[datetime="2026-11-04T08:30:00.000000001Z"]')).toHaveTextContent(new Intl.DateTimeFormat('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).format(new Date('2026-11-04T08:30:00.000000001Z')))
     expect(screen.queryByRole('button', {name: /计划项/})).not.toBeInTheDocument()
     expect(screen.queryByText(/计划项发生时间/)).not.toBeInTheDocument()
     rendered.unmount()
@@ -218,7 +225,7 @@ describe('Current-user formal Case detail', () => {
     await confirmAction('启动计划项')
     expect(await screen.findByText(/操作结果暂时未知/)).toBeInTheDocument()
     expect(casesApi.actPlanItem).toHaveBeenCalledTimes(1)
-    expect(screen.getByLabelText('案件标识')).toBeDisabled()
+    expect(screen.getByRole('button', {name: '查询案件'})).toBeDisabled()
     expect(screen.getByRole('button', {name: '刷新当前状态'})).toBeDisabled()
     await act(async () => { await Promise.resolve() })
     expect(casesApi.actPlanItem).toHaveBeenCalledTimes(1)
