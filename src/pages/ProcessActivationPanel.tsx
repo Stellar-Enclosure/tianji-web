@@ -1,3 +1,4 @@
+import {isTianquanSessionSnapshot} from '../auth/tianquanSession'
 import {ApiError, WorkspaceTable, type WorkspaceTableColumn} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {allowsSnapshotRequirement} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import {Alert, Button, Descriptions, Empty, Modal, Space, Tag, Typography} from 'antd'
@@ -196,14 +197,16 @@ export function ProcessActivationPanel({definitionKey, releaseVersion, baseRelea
   const {status, authorization, allows} = useAuth('process')
   const {t} = useTianjiPageI18n('processActivation', I18N)
   const canRead = status === 'ready' && !!authorization
-    && allowsSnapshotRequirement(authorization.snapshot, authorization.binding, READ_REQUIREMENT)
+    && allowsSnapshotRequirement(authorization.snapshot, authorization.binding, isTianquanSessionSnapshot(authorization.snapshot)
+      ? {mode: 'ANY', codes: ['tianji.page.defs', 'tianji.page.processReleases']} : READ_REQUIREMENT)
   if (!canRead || !authorization) {
     return <section aria-label={t('title')}>
       <Alert type="warning" showIcon title={t('cannotView')} />
     </section>
   }
   const {identity, binding} = authorization
-  const permissionGrant = allowsSnapshotRequirement(authorization.snapshot, authorization.binding, ACTIVATE_REQUIREMENT)
+  const permissionGrant = allowsSnapshotRequirement(authorization.snapshot, authorization.binding, isTianquanSessionSnapshot(authorization.snapshot)
+    ? {mode: 'ALL', codes: ['tianji.page.defs', 'tianji:proc:publish']} : ACTIVATE_REQUIREMENT)
   const canActivate = permissionGrant && allows(ACTIVATE_BUTTON)
   const ownerScope = JSON.stringify([identity.issuer, identity.subject, identity.tenantId, binding.requestEpoch, definitionKey])
   return <ActivationObservation key={ownerScope} tenantId={identity.tenantId} issuer={identity.issuer}

@@ -170,6 +170,13 @@ describe('tianshuI18n', () => {
     expect(screen.getAllByTestId('page-title').at(-1)).toHaveTextContent('Process Design')
   })
 
+  it('exposes the same correlation list and lookup dialog for a correlation-only grant', () => {
+    const pages = buildTianjiCatalogPages({allows: key => key === 'tianji.page.processCorrelations'})
+    expect(pages.map(({pageId, pattern}) => ({pageId, pattern}))).toEqual([
+      {pageId: 'tianji.page.processCorrelations', pattern: '/operations/process-correlations'},
+    ])
+  })
+
   it('builds localized workbench catalog pages for both zh-CN and en-US', () => {
     const checker = {allows: () => true}
     const zhPages = buildTianjiCatalogPages(checker, 'zh-CN')
@@ -180,13 +187,13 @@ describe('tianshuI18n', () => {
     expect(zhPages.some(page => page.pageId === 'tianji.page.processCorrelations')).toBe(false)
     expect(zhPages.find(page => page.pageId === 'tianji.page.processInstances')?.label).toBe('流程实例')
     expect(enPages.find(page => page.pageId === 'tianji.page.cases')?.label).toBe('Case Plan Items')
-    expect(zhPages.find(page => page.pageId === 'tianji.page.processDefinitions')).toEqual(expect.objectContaining({
-      pageId: 'tianji.page.processDefinitions',
+    expect(zhPages.find(page => page.pageId === 'tianji.page.defs')).toEqual(expect.objectContaining({
+      pageId: 'tianji.page.defs',
       label: '流程设计',
       groupLabel: '编排设计',
     }))
-    expect(enPages.find(page => page.pageId === 'tianji.page.processDefinitions')).toEqual(expect.objectContaining({
-      pageId: 'tianji.page.processDefinitions',
+    expect(enPages.find(page => page.pageId === 'tianji.page.defs')).toEqual(expect.objectContaining({
+      pageId: 'tianji.page.defs',
       label: 'Process Design',
       groupLabel: 'Orchestration Design',
     }))

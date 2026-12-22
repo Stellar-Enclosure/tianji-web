@@ -144,11 +144,16 @@ const SHELL_I18N = {
 
 const legacyBookmarks = ['/tasks', '/tasks/:taskId', '/memory'] as const
 const landingPages = [
+  ['tianji.page.dashboard', '/workbench'],
   ['tianji.page.processDefinitions', '/process-definitions'],
   ['tianji.page.processReleases', '/operations/process-releases'],
   ['tianji.page.processInstances', '/process-instances'],
   ['tianji.page.runs', '/runs'],
   ['tianji.page.cases', '/cases'],
+  ['tianji.page.workerFailures', '/operations/worker-failures'],
+  ['tianji.page.processCorrelations', '/operations/process-correlations'],
+  ['tianji.page.memoryCenter', '/agent-memory'],
+  ['tianji.page.agentContextOverview', '/operations/agent-context-overview'],
 ] as const
 const loginResource = (pathname: string): TianjiResource => {
   const key = matchTianjiRoute(pathname)?.route.resourceKey
@@ -218,7 +223,7 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
           children: [
             {index: true, element: <Navigate replace to="/workbench" />},
             {path: 'dashboard', element: <Navigate replace to="/workbench" />},
-            {path: 'workbench', element: <RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>},
+            {path: 'workbench', element: <RequireResource resource="tianji.page.dashboard"><DashboardPage /></RequireResource>},
             {path: '__workbench/idle', element: null},
             {path: 'process-definitions', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
             {path: 'process-definitions/new', element: <RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>},
@@ -449,9 +454,9 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
   const landing = landingPages.find(([resource]) => allows(resource))?.[1]
   return <Routes>
     <Route element={<Shell />}>
-      <Route index element={landing ? <Navigate to="/workbench" replace /> : <Result status="403" title={t('noAccessiblePages')} />} />
+      <Route index element={landing ? <Navigate to={landing} replace /> : <Result status="403" title={t('noAccessiblePages')} />} />
       <Route path="/dashboard" element={<Navigate to="/workbench" replace />} />
-      <Route path="/workbench" element={<RequireResource resource="tianji.app.console"><DashboardPage /></RequireResource>} />
+      <Route path="/workbench" element={<RequireResource resource="tianji.page.dashboard"><DashboardPage /></RequireResource>} />
       <Route path="/process-definitions" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/new" element={<RequireResource resource="tianji.page.processDefinitions"><ProcessDefinitionWorkspacePage /></RequireResource>} />
       <Route path="/process-definitions/drafts/:draftId" element={<RequireResource resource="tianji.page.processDraftEditor"><ProcessDraftEditorPage /></RequireResource>} />
@@ -523,13 +528,14 @@ function Shell({children}: {children?: ReactNode} = {}) {
   const config: EnterpriseLayoutConfig = {
     platformName: t('platformName'),
     navigation: [
-      ...(allows('tianji.app.console') ? [{key: 'dashboard', label: t('navDashboard'), path: '/workbench',
+      ...(allows('tianji.page.dashboard') ? [{key: 'dashboard', label: t('navDashboard'), path: '/workbench',
         activePathPrefixes: ['/workbench', '/dashboard'], icon: <DashboardOutlined />}] : []),
       ...(allows('tianji.menu.processDefinitions') ? [{key: 'processDefinitions', label: t('navProcessDefinitions'), path: '/process-definitions',
         activePathPrefixes: ['/process-definitions'], icon: <FolderOpenOutlined />}] : []),
       ...(allows('tianji.menu.processReleases') ? [{key: 'processReleases', label: t('navProcessReleases'), path: '/operations/process-releases',
         activePathPrefixes: ['/operations/process-releases'], icon: <FileTextOutlined />}] : []),
-      ...(allows('tianji.menu.processInstances') ? [{key: 'processInstances', label: t('navProcessInstances'), path: '/process-instances',
+      ...(allows('tianji.menu.processInstances') || allows('tianji.menu.processCorrelations') ? [{key: 'processInstances', label: t('navProcessInstances'),
+        path: allows('tianji.menu.processInstances') ? '/process-instances' : '/operations/process-correlations',
         activePathPrefixes: ['/process-instances', '/operations/process-correlations'], icon: <FileSearchOutlined />}] : []),
       ...(allows('tianji.menu.workerFailures') ? [{key: 'workerFailures', label: t('navWorkerFailures'), path: '/operations/worker-failures',
         activePathPrefixes: ['/operations/worker-failures'], icon: <WarningOutlined />}] : []),

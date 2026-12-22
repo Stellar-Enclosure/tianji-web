@@ -28,7 +28,7 @@ export interface TianjiPermissionChecker {
 export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
   {
     id: 'tianji.page.dashboard',
-    resourceKey: 'tianji.app.console',
+    resourceKey: 'tianji.page.dashboard',
     pattern: '/workbench',
     title: '编排运行总览',
     titleEn: 'Orchestration Overview',
@@ -37,7 +37,7 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
     queryKeys: [],
   },
   {
-    id: 'tianji.page.processDefinitions',
+    id: 'tianji.page.defs',
     resourceKey: 'tianji.page.processDefinitions',
     pattern: '/process-definitions',
     title: '流程设计',
@@ -252,9 +252,10 @@ export const tianjiWorkbenchRoutes: readonly TianjiWorkbenchRoute[] = [
 
 const catalogOrder: readonly string[] = [
   'tianji.page.dashboard',
-  'tianji.page.processDefinitions',
+  'tianji.page.defs',
   'tianji.page.processReleases',
   'tianji.page.processInstances',
+  'tianji.page.processCorrelations',
   'tianji.page.workerFailures',
   'tianji.page.runs',
   'tianji.page.memoryCenter',
@@ -280,7 +281,9 @@ export const buildTianjiCatalogPages = (
   const descriptors: AppPageDescriptor[] = []
   for (const id of catalogOrder) {
     const route = byId.get(id)
-    if (!route || !route.navVisible || !canAccessTianjiRoute(checker, route)) continue
+    if (!route || !canAccessTianjiRoute(checker, route)) continue
+    const correlationOnly = id === 'tianji.page.processCorrelations' && !checker.allows('tianji.page.processInstances')
+    if (!route.navVisible && !correlationOnly) continue
     descriptors.push({
       pageId: route.id,
       pattern: route.pattern,

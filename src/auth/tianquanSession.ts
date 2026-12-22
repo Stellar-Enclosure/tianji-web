@@ -1,45 +1,9 @@
 import type {PermissionSnapshot} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
-import {
-  CANCEL,
-  CASE_PLAN_ITEM_ACT,
-  CASE_READ,
-  PROCESS_CANCEL,
-  PROCESS_DATA_READ,
-  PROCESS_DIAGNOSTIC_READ,
-  PROCESS_NODE_RETRY,
-  PROCESS_OBSERVE,
-  PROCESS_READ,
-  PROCESS_RELEASE_ACTIVATE,
-  PROCESS_RELEASE_PUBLISH,
-  PROCESS_RELEASE_READ,
-  PROCESS_START,
-  PROCESS_WORKER_RECOVER,
-  READ,
-} from '../permissions/permissions'
-
 export const TIANQUAN_SESSION_ISSUER = 'https://tianquan.stellar.internal/session'
 export const TIANQUAN_TOKEN_KEY = 'stellar.tianquan.access_token'
 export const TIANQUAN_SESSION_HINT_KEY = 'stellar.tianquan.session_active'
 const CSRF_HEADER = 'X-Tianquan-Requested-By'
 const CSRF_HEADER_VALUE = 'stellar-web'
-
-export const TIANQUAN_TIANJI_PERMS = [
-  READ,
-  CANCEL,
-  CASE_READ,
-  CASE_PLAN_ITEM_ACT,
-  PROCESS_READ,
-  PROCESS_WORKER_RECOVER,
-  PROCESS_RELEASE_READ,
-  PROCESS_RELEASE_PUBLISH,
-  PROCESS_RELEASE_ACTIVATE,
-  PROCESS_OBSERVE,
-  PROCESS_DATA_READ,
-  PROCESS_DIAGNOSTIC_READ,
-  PROCESS_NODE_RETRY,
-  PROCESS_START,
-  PROCESS_CANCEL,
-] as const
 
 export interface StellarTianquanAuthBridge {
   readonly getAccessToken: () => string | null

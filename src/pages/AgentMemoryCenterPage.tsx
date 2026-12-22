@@ -1,3 +1,4 @@
+import {isTianquanSessionSnapshot} from '../auth/tianquanSession'
 import {SearchOutlined} from '@ant-design/icons'
 import {
   DEFAULT_WORKSPACE_PAGE_SIZE,
@@ -312,7 +313,7 @@ function MemoryTabWorkspace({
   onScopeChange: (scope: string | undefined) => void; criteria: SearchCriteria;
   onCriteriaChange: (criteria: SearchCriteria) => void;
 }) {
-  const {allows} = useAuth('agent')
+  const {allows, authorization} = useAuth('agent')
   const [notify, notifyContext] = useTianjiNotify()
   const {locale, t} = useTianjiPageI18n('memoryCenter', I18N)
   const [draft, setDraft] = useState<SearchCriteria | null>(null)
@@ -342,6 +343,7 @@ function MemoryTabWorkspace({
   const canForget = allows('tianji.button.memoryCenter.forget')
   const canToggle = allows('tianji.button.memoryCenter.toggleProfile')
   const canViewContext = allows('tianji.page.runDetail')
+    && (!isTianquanSessionSnapshot(authorization?.snapshot) || allows('tianji.button.memoryCenter.viewContext'))
 
   const triggerReload = useCallback(() => setReloadTick(v => v + 1), [])
 

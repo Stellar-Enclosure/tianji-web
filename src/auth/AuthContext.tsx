@@ -5,7 +5,7 @@ import {isPermissionSnapshot, snapshotContext, type PermissionSnapshot,
   type PermissionSnapshotContext} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import {isCanonicalTenant, setAuthFailureHandler} from '../api/client'
 import {readStoredLocale} from '../i18n/tianshuI18n'
-import {permissionResource, resourceRegistry} from '../permissions/registry'
+import {allowsTianquanResource, permissionResource, resourceRegistry} from '../permissions/registry'
 import {gatewayAuth, permissionPaths, type TianjiResource} from './gatewayAuth'
 import {clearAgentEventCheckpoint} from './agentEventCheckpoint'
 import {
@@ -13,7 +13,7 @@ import {
   isTianquanSessionActive,
   setTianquanSessionActive,
   TIANQUAN_SESSION_ISSUER,
-  TIANQUAN_TIANJI_PERMS,
+  isTianquanSessionSnapshot,
 } from './tianquanSession'
 
 export type Authorization = Readonly<{
@@ -42,12 +42,14 @@ type ScopedAuthorization = Authorization & {permissionEpoch: number}
 type Authorizations = Partial<Record<TianjiResource, ScopedAuthorization>>
 const AuthContext = createContext<(AuthValue & {authorizations: Authorizations; dualResources: boolean}) | null>(null)
 const resourceKinds = ['agent', 'process'] as const
-const homePermissions = {agent: ['tianji.page.runs'], process: ['tianji.page.processDefinitions',
-  'tianji.page.processReleases', 'tianji.page.processInstances', 'tianji.page.cases']}
+const homePermissions = {agent: ['tianji.page.dashboard', 'tianji.page.runs', 'tianji.page.memoryCenter', 'tianji.page.agentContextOverview'], process: ['tianji.page.processDefinitions',
+  'tianji.page.processReleases', 'tianji.page.processInstances', 'tianji.page.cases', 'tianji.page.workerFailures', 'tianji.page.processCorrelations']}
 const hasPermission = (resource: string, kind: TianjiResource, authorization?: ScopedAuthorization) => !!authorization
   && authorization.binding.requestEpoch === gatewayAuth.context.epoch
   && authorization.permissionEpoch === gatewayAuth.permissionContext(kind).epoch
-  && resourceRegistry.canAccessResource(resource, authorization.snapshot, authorization.binding)
+  && (isTianquanSessionSnapshot(authorization.snapshot)
+    ? allowsTianquanResource(resource, authorization.snapshot, authorization.binding)
+    : resourceRegistry.canAccessResource(resource, authorization.snapshot, authorization.binding))
 const canOpenConsole = (authorizations: Authorizations, dual: boolean) => dual
   ? resourceKinds.some(kind => homePermissions[kind].some(key => hasPermission(key, kind, authorizations[kind])))
   : hasPermission('tianji.app.console', 'agent', authorizations.agent)
@@ -86,6 +88,28 @@ async function loadTianquanSessionAuthorizations(
   const tenantId = String(me.tenantId)
   if (!isCanonicalTenant(tenantId)) return null
   const subject = (me.username || me.realName || (me.userId ? `user-${me.userId}` : 'user')).trim().slice(0, 256) || 'user'
+  let permissionCodes: string[] = []
+  try {
+    const scopeResponse = await fetch('/tianquan/api/v1/tianquan/me/data-scope?appCode=tianji', {
+      headers: {Authorization: `Bearer ${token}`, Accept: 'application/json'}, signal,
+    })
+    if (scopeResponse.ok && !signal?.aborted) {
+      const result = await scopeResponse.json() as {
+        success?: boolean
+        data?: {tenantId?: number | string; username?: string; pageCodes?: string[]; actionCodes?: string[]}
+      }
+      const scope = result.data
+      if (result.success && scope && String(scope.tenantId) === tenantId && scope.username === subject
+          && Array.isArray(scope.pageCodes) && Array.isArray(scope.actionCodes)) {
+        permissionCodes = Array.from(new Set([
+          ...scope.pageCodes.filter(code => code.startsWith('tianji.page.')),
+          ...scope.actionCodes.filter(code => code.startsWith('tianji:')),
+        ]))
+      }
+    }
+  } catch {
+    // Keep the verified Tianquan actor but grant no permissions when its scope cannot be loaded.
+  }
   const expiresAt = Date.now() + 8 * 3600 * 1000
   const {namespace, environment} = runtimePermissionScope(
     import.meta.env.VITE_PERMISSION_NAMESPACE,
@@ -114,7 +138,7 @@ async function loadTianquanSessionAuthorizations(
     authVersion: '1',
     policyVersion: '1',
     activeRoleContext: {applicationCode: 'tianji', rootRoleIds: ['1'], effectiveRoleIds: ['1']},
-    permissionCodes: [...TIANQUAN_TIANJI_PERMS],
+    permissionCodes,
     snapshotExpiresAt: new Date(expiresAt).toISOString(),
   }
   const binding = snapshotContext(snapshot, requestEpoch)
@@ -555,6 +579,9 @@ export function AuthProvider({children}: {children: ReactNode}) {
   }, [])
   const allows = useCallback((resource: string) => {
     if (resource === 'tianji.app.console') return canOpenConsole(authorizations, dualResources)
+    if (resource === 'tianji.page.dashboard' && dualResources) {
+      return resourceKinds.some(kind => hasPermission(resource, kind, authorizations[kind]))
+    }
     const kind = dualResources ? permissionResource(resource) : 'agent'
     return hasPermission(resource, kind, authorizations[kind])
   }, [authorizations, dualResources])

@@ -1,3 +1,4 @@
+import {isTianquanSessionSnapshot} from '../auth/tianquanSession'
 import {EditOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined} from '@ant-design/icons'
 import {Alert, Badge, Button, Input, Modal, Select, Space, Splitter, Tag, Typography} from 'antd'
 import {
@@ -1875,8 +1876,8 @@ export default function ProcessDefinitionWorkspacePage() {
   const canCopy = canView && allows(COPY)
   const canSaveDraft = canView && allows(SAVE_DRAFT)
   const canStart = canView && allows(START_ACTION)
-    && current.snapshot.permissionCodes.includes(PROCESS_READ_CODE)
-    && current.snapshot.permissionCodes.includes(PROCESS_START_CODE)
+    && (isTianquanSessionSnapshot(current.snapshot) || (current.snapshot.permissionCodes.includes(PROCESS_READ_CODE)
+      && current.snapshot.permissionCodes.includes(PROCESS_START_CODE)))
   const key = JSON.stringify([identity.issuer, identity.subject, identity.tenantId, binding.requestEpoch, canView, location.pathname])
   return <OwnerDraftWorkspace key={key} tenant={identity.tenantId} issuer={identity.issuer} subject={identity.subject}
     epoch={binding.requestEpoch} canView={canView} canCreate={canCreate} canCopy={canCopy} canSaveDraft={canSaveDraft} startEnabled={canStart} />
