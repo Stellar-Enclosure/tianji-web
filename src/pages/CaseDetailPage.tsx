@@ -65,6 +65,7 @@ const I18N = {
     confirmBody: '确认{action}：{key}（{id}）。实际后续状态以刷新结果为准。',
     terminateWarning: '只终止所选计划项，不表示终止整个案件或完成流程。',
     errAcceptedStale: '操作已接受，当前状态暂不可用，请重新读取当前案件。',
+    queryDenied: '案件查询被拒绝，请核对案件访问权限及当前环境是否已启用案件服务。',
     errNotFound: '该案件当前不可见、状态已变化或入口尚未启用，请重新查询核对。',
     errLoadFailed: '无法读取当前案件状态，请核对连接、当前权限或服务配置后重试。',
     errNoCrypto: '当前环境无法生成安全的请求标识。',
@@ -116,6 +117,7 @@ const I18N = {
     confirmBody: 'Confirm {action}: {key} ({id}). Subsequent state will reflect the refreshed server snapshot.',
     terminateWarning: 'Terminates only the selected plan item; does not terminate the entire case or complete the process.',
     errAcceptedStale: 'Action accepted, but current state is temporarily unavailable. Please reload the case.',
+    queryDenied: 'Case lookup was denied. Check your permissions and whether the Case service is enabled.',
     errNotFound: 'Case is not visible, has changed state, or the entry is not enabled. Please verify and query again.',
     errLoadFailed: 'Unable to load case state. Check connection, permissions, or service configuration and retry.',
     errNoCrypto: 'Unable to generate a secure request ID in this environment.',
@@ -204,10 +206,9 @@ function CaseDetailContent({tenant, caseInstanceId, readResource}: {tenant: stri
     } catch (failure) {
       if (!controller.signal.aborted && serial === sequence.current) {
         setCurrent(undefined)
-        setError(accepted ? tRef.current('errAcceptedStale')
-          : failure instanceof ApiError && failure.status === 404
-            ? tRef.current('errNotFound')
-            : tRef.current('errLoadFailed'))
+        const status = failure instanceof ApiError ? failure.status : undefined
+        const errorKey = status === 403 ? 'queryDenied' : status === 404 ? 'errNotFound' : 'errLoadFailed'
+        setError(tRef.current(accepted ? 'errAcceptedStale' : errorKey))
       }
     } finally {
       if (read.current === controller) read.current = null

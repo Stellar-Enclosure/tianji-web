@@ -315,6 +315,16 @@ describe('Process release metadata page', () => {
     expect(screen.queryByText('发布版本对比')).not.toBeInTheDocument()
   })
 
+  it('shows a permission denial when the page grant survives a forbidden release read', async () => {
+    vi.mocked(processReleasesApi.get).mockRejectedValueOnce(new ApiError('internal', 403, 'TIANJI_PERMISSION_DENIED'))
+    render(<DefinitionReleasePage />)
+    edit('release-base')
+    submit()
+    expect(await screen.findByText(/当前身份无权查询该发布版本/)).toBeInTheDocument()
+    expect(screen.queryByText('internal')).not.toBeInTheDocument()
+    expect(processReleasesApi.get).toHaveBeenCalledTimes(1)
+  })
+
   it('clears a comparison on tenant-context failure without rendering a side result', async () => {
     vi.mocked(processReleasesApi.get).mockResolvedValueOnce(release('release-base'))
       .mockRejectedValueOnce(new ApiError('private tenant diagnostic', 409, 'TIANJI_TENANT_CONTEXT_CHANGED'))

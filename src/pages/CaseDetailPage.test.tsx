@@ -200,6 +200,15 @@ describe('Current-user formal Case detail', () => {
     expect(casesApi.get).toHaveBeenCalledTimes(2)
   })
 
+  it('reports a forbidden Case read even when the frontend still has a page grant', async () => {
+    vi.mocked(casesApi.get).mockRejectedValueOnce(new ApiError('private denial', 403, 'TIANJI_PERMISSION_DENIED'))
+    render(view())
+    expect(await screen.findByText(/案件查询被拒绝/)).toBeInTheDocument()
+    expect(screen.queryByText('private denial')).toBeNull()
+    expect(casesApi.get).toHaveBeenCalledTimes(1)
+    expect(casesApi.actPlanItem).not.toHaveBeenCalled()
+  })
+
   it('reports a hidden or changed Case on 404 without claiming that it completed', async () => {
     vi.mocked(casesApi.get).mockRejectedValueOnce(new ApiError('hidden', 404, 'TIANJI_RESOURCE_NOT_FOUND'))
     render(view())

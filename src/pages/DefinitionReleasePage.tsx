@@ -25,6 +25,7 @@ const COPY = 'tianji.button.processDefinitions.copy'
 
 const I18N = {
   'zh-CN': {
+    queryDenied: '当前身份无权查询该发布版本。',
     title: '流程发布元数据',
     denied: '当前身份不能访问此页面。',
     invalidVersion: '请输入有效的发布版本。',
@@ -99,6 +100,7 @@ const I18N = {
     descDependencyManifest: '依赖清单 SHA-256：',
   },
   'en-US': {
+    queryDenied: 'You do not have permission to read this release.',
     title: 'Process Release Metadata',
     denied: 'Current identity cannot access this page.',
     invalidVersion: 'Please enter a valid release version.',
@@ -184,7 +186,7 @@ type ReleaseFormat = 'v1' | 'v2'
 type LookupForm = {releaseVersion: string; comparisonVersion?: string}
 type ReleaseQuery = Readonly<{mode: ReleaseFormat; releaseVersion: string; comparisonVersion: string}>
 type FixedModel = AutomationReleaseDTO['artifact']['models'][number]
-type LookupState = {phase: 'idle' | 'loading'}
+type LookupState = {phase: 'idle' | 'loading' | 'forbidden'}
   | {phase: 'snapshot'; snapshot: ProcessRelease}
   | {phase: 'v2-snapshot'; snapshot: AutomationReleaseDTO}
   | {phase: 'comparison'; baseline: ProcessRelease; comparison: ProcessRelease}
@@ -470,7 +472,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
           || failure.status === 409 && failure.code === 'TIANJI_TENANT_CONTEXT_CHANGED') {
           setSubmittedQuery(undefined)
           setQueryOpen(false)
-          setState({phase: 'idle'})
+          setState({phase: failure.status === 403 ? 'forbidden' : 'idle'})
           return
         }
         if (failure.status === 400 && !comparing) {
@@ -647,6 +649,7 @@ function ProcessReleaseLookup({tenant}: {tenant: string}) {
         </div>
       )}
       {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loading')}</div>}
+      {state.phase === 'forbidden' && <Alert type="warning" showIcon title={t('queryDenied')} />}
       {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message}
         action={<Button size="small" onClick={() => void refresh()}>{t('retry')}</Button>} />}
       <WorkspaceList

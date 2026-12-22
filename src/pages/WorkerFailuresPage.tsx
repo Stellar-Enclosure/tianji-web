@@ -21,6 +21,7 @@ const PROCESS_INSTANCE_PAGE = 'tianji.page.processInstance'
 
 const I18N = {
   'zh-CN': {
+    queryDenied: '当前身份无权查询该 Worker 失败快照。',
     title: 'Worker 失败观察',
     denied: '当前身份不能访问此页面。',
     invalidId: '请输入有效的流程实例标识。',
@@ -69,6 +70,7 @@ const I18N = {
     reportedUnverified: '报告结果尚未验证',
   },
   'en-US': {
+    queryDenied: 'You do not have permission to read this Worker failure snapshot.',
     title: 'Worker Failure Observations',
     denied: 'Current identity cannot access this page.',
     invalidId: 'Please enter a valid process instance ID.',
@@ -119,7 +121,7 @@ const I18N = {
 } as const satisfies BilingualDictionary
 
 type LookupForm = {instanceId: string}
-type LookupState = {phase: 'idle' | 'loading'}
+type LookupState = {phase: 'idle' | 'loading' | 'forbidden'}
   | {phase: 'snapshot'; snapshot: ProcessWorkerFailures}
   | {phase: 'error'; message: string}
 
@@ -263,7 +265,7 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
           || failure.status === 409 && failure.code === 'TIANJI_TENANT_CONTEXT_CHANGED') {
           setSubmittedId(undefined)
           setQueryOpen(false)
-          setState({phase: 'idle'})
+          setState({phase: failure.status === 403 ? 'forbidden' : 'idle'})
           return
         }
         if (failure.status === 400) {
@@ -297,6 +299,7 @@ function WorkerFailureLookup({tenant}: {tenant: string}) {
         </div>
       )}
       {state.phase === 'loading' && <div role="status" style={{flex: '0 0 auto'}}>{t('loading')}</div>}
+      {state.phase === 'forbidden' && <Alert type="warning" showIcon title={t('queryDenied')} />}
       {state.phase === 'error' && <Alert type="warning" showIcon style={{flex: '0 0 auto'}} title={state.message}
         action={<Button size="small" onClick={() => void refresh()}>{t('retryBtn')}</Button>} />}
       <WorkspaceList

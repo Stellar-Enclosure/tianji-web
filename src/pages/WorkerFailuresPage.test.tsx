@@ -259,6 +259,15 @@ describe('Worker failure observations', () => {
     expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(2)
   })
 
+  it('shows a permission denial when the page grant survives a forbidden snapshot read', async () => {
+    vi.mocked(processWorkerFailuresApi.get).mockRejectedValueOnce(new ApiError('internal', 403, 'TIANJI_PERMISSION_DENIED'))
+    render(view())
+    observe(INSTANCE)
+    expect(await screen.findByText(/当前身份无权查询该 Worker 失败快照/)).toBeInTheDocument()
+    expect(screen.queryByText('internal')).not.toBeInTheDocument()
+    expect(processWorkerFailuresApi.get).toHaveBeenCalledTimes(1)
+  })
+
   it('suppresses a duplicate pending submission and ignores a late response after editing the ID', async () => {
     const old = deferred<Snapshot>()
     const current = deferred<Snapshot>()

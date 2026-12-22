@@ -34,6 +34,8 @@ const TIME_EXAMPLE = '2026-11-05T00:00:00Z'
 const I18N = {
   'zh-CN': {
     title: '流程实例',
+    instanceDenied: '当前身份无权查询该流程实例。', correlationDenied: '当前身份无权查询该流程关联。',
+    startDenied: '当前身份无权查询该启动回执。', instanceUnavailable: '流程实例服务暂不可用，请稍后重试。',
     byInstance: '按实例查询', byCorrelation: '按关联查询', queryInstance: '查询实例',
     instanceLabel: '流程实例标识', invalidInstance: '请输入有效的流程实例标识。',
     deniedLookup: '当前身份不能查找流程实例。', emptyInstance: '按实例标识查询流程运行',
@@ -142,6 +144,8 @@ const I18N = {
   },
   'en-US': {
     title: 'Process Instances',
+    instanceDenied: 'You do not have permission to read this instance.', correlationDenied: 'Access to this process correlation was denied.',
+    startDenied: 'Access to this START receipt was denied.', instanceUnavailable: 'The instance service is temporarily unavailable. Please retry later.',
     byInstance: 'Find by instance', byCorrelation: 'Find by correlation', queryInstance: 'Look Up Instance',
     instanceLabel: 'Process Instance ID', invalidInstance: 'Please enter a valid process instance ID.',
     deniedLookup: 'Current identity cannot look up process instances.', emptyInstance: 'Find a process by instance ID',
@@ -254,6 +258,7 @@ type LookupForm = Pick<ProcessCorrelationQuery, 'correlationId' | 'fromInclusive
 type InstanceRow = Pick<AutomationInstanceDTO, 'instanceId' | 'definitionKey' | 'releaseVersion' | 'state' | 'submittedAt'>
 type Search = {instanceId: string} | ProcessCorrelationQuery
 type ListState = {phase: 'idle' | 'loading'}
+  | {phase: 'forbidden'; byId: boolean}
   | {phase: 'instance'; row: InstanceRow}
   | {phase: 'page'; query: ProcessCorrelationQuery; page: ProcessCorrelationPage}
   | {phase: 'error'; message: string; query: Search}
@@ -369,13 +374,13 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
     } catch (failure) {
       if (!request.isCurrent()) return
       if (authFailed(failure)) {
-        setList({phase: 'idle'})
+        setList(failure instanceof ApiError && failure.status === 403 ? {phase: 'forbidden', byId} : {phase: 'idle'})
         setAgentWindow(undefined)
         return
       }
-      const message = byId
-        ? t(failure instanceof ApiError && failure.status === 404 ? 'errDetailNotFound' : 'errDetailFailed')
-        : t(query.cursor ? 'errNextPage' : 'errListFailed')
+      const status = failure instanceof ApiError ? failure.status : undefined
+      const detailKey = status === 503 ? 'instanceUnavailable' : status === 404 ? 'errDetailNotFound' : 'errDetailFailed'
+      const message = byId ? t(detailKey) : t(query.cursor ? 'errNextPage' : 'errListFailed')
       setList({phase: 'error', message, query})
     } finally {
       request.finish()
@@ -412,7 +417,7 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
     } catch (failure) {
       if (!request.isCurrent()) return
       if (authFailed(failure)) {
-        setList({phase: 'idle'})
+        setList(failure instanceof ApiError && failure.status === 403 ? {phase: 'forbidden', byId: true} : {phase: 'idle'})
         setDetail({phase: 'idle'})
         setAgentWindow(undefined)
         return
@@ -464,6 +469,7 @@ function ProcessCorrelationLookup({tenant, byInstance, byCorrelation}: {
       <div className="workspace-split-body">
         <div className="workspace-split-main" style={{gap: 8}}>
           {list.phase === 'loading' && <div role="status">{t('loadingList')}</div>}
+          {list.phase === 'forbidden' && <Alert type="warning" showIcon title={t(list.byId ? 'instanceDenied' : 'correlationDenied')} />}
           {list.phase === 'error' && <Alert type="warning" showIcon title={list.message}
             action={<Button onClick={() => void load(list.query, previousPages)}>{t('retry')}</Button>} />}
           <WorkspaceList
@@ -613,7 +619,8 @@ function ProcessStartReceiptLookup({tenant, isCurrent}: {tenant: string; isCurre
       if (acceptsResult()) setState({phase: 'receipt', receipt})
     } catch (failure) {
       if (!acceptsResult()) return
-      if (authFailed(failure)) setState({phase: 'idle'})
+      if (failure instanceof ApiError && failure.status === 403) setState({phase: 'error', message: t('startDenied')})
+      else if (authFailed(failure)) setState({phase: 'idle'})
       else if (failure instanceof ApiError && failure.status === 404) setState({phase: 'unobserved'})
       else setState({phase: 'error', message: t('startFailed')})
     } finally {
