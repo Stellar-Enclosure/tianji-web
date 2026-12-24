@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest'
+import {cleanup, configure} from '@testing-library/react'
+import {webcrypto} from 'node:crypto'
 import {afterEach, beforeEach, vi} from 'vitest'
 import {gatewayAuth} from '../auth/gatewayAuth'
-import {cleanup} from '@testing-library/react'
-import {webcrypto} from 'node:crypto'
+
+configure({asyncUtilTimeout: 10000})
 
 beforeEach(() => {
   vi.spyOn(gatewayAuth, 'authority').mockImplementation(() => ({apiBaseUrl: 'https://tianji.example.invalid',

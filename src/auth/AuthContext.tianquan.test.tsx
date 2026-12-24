@@ -2,7 +2,13 @@ import {act, cleanup, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {AuthProvider, useAuth} from './AuthContext'
 import {gatewayAuth} from './gatewayAuth'
-import {isTianquanSessionActive, setTianquanSessionActive, TIANQUAN_SESSION_ISSUER, TIANQUAN_TOKEN_KEY} from './tianquanSession'
+import {
+  isTianquanSessionActive,
+  resetTianquanSessionForTest,
+  setTianquanSessionActive,
+  TIANQUAN_SESSION_ISSUER,
+  TIANQUAN_TOKEN_KEY,
+} from './tianquanSession'
 import {requestJson} from '../api/client'
 
 function AuthProbe() {
@@ -41,6 +47,7 @@ describe('Tianji Tianquan session bridge', () => {
   afterEach(() => {
     cleanup()
     storage.clear()
+    resetTianquanSessionForTest()
     setTianquanSessionActive(false)
     vi.restoreAllMocks()
     vi.unstubAllGlobals()

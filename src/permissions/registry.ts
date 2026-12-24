@@ -1,5 +1,9 @@
-import {allowsSnapshotRequirement, type PermissionSnapshot, type PermissionSnapshotContext} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
-import {FrontendResourceRegistry} from '@stellar-enclosure/stellar-enclosure-tianquan-jianshen-react-sdk'
+import {
+  allowsSnapshotRequirement,
+  FrontendResourceRegistry,
+  type PermissionSnapshot,
+  type PermissionSnapshotContext,
+} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import type {TianjiResource} from '../auth/gatewayAuth'
 import {references} from './references'
 import {resources} from './resources'

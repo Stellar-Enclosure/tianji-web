@@ -8,6 +8,7 @@ import {
   type EnterpriseLayoutConfig,
   type WorkbenchHost,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {Alert, Button, Card, ConfigProvider, Result, Spin, Tag} from 'antd'
 import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
@@ -176,23 +177,39 @@ export default function App({
   readonly router?: ReturnType<typeof createConsoleRouter>
   readonly workbenchHost?: WorkbenchHost
 }) {
+  const [qc] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+            refetchOnWindowFocus: false,
+          },
+        },
+      }),
+  )
+  useEffect(() => () => qc.clear(), [qc])
   const {isEn} = useTianjiLocale()
   const runtimeWindow = window as WujieWorkbenchWindow
   const resolvedHost = workbenchHost ?? runtimeWindow.$wujie?.props?.workbenchHost ?? runtimeWindow.__WUJIE?.props?.workbenchHost
   if (resolvedHost) {
     return (
-      <ConfigProvider locale={isEn ? enUS : zhCN}>
-        <TianjiWorkbenchRouter workbenchHost={resolvedHost} />
-      </ConfigProvider>
+      <QueryClientProvider client={qc}>
+        <ConfigProvider locale={isEn ? enUS : zhCN}>
+          <TianjiWorkbenchRouter workbenchHost={resolvedHost} />
+        </ConfigProvider>
+      </QueryClientProvider>
     )
   }
   if (!router) {
     throw new Error('Standalone App requires router')
   }
   return (
-    <ConfigProvider locale={isEn ? enUS : zhCN}>
-      <RouterProvider router={router} />
-    </ConfigProvider>
+    <QueryClientProvider client={qc}>
+      <ConfigProvider locale={isEn ? enUS : zhCN}>
+        <RouterProvider router={router} />
+      </ConfigProvider>
+    </QueryClientProvider>
   )
 }
 

@@ -1,12 +1,23 @@
-import {useCallback, useEffect, useMemo, useState, useSyncExternalStore} from 'react'
+import {
+  clearTianshuRuntimeI18nCache,
+  getPortalLocaleHost,
+  interpolateTianshuText,
+  isEnglishLocale,
+  normalizePlatformLocale,
+  readPlatformLocale,
+  TIANSHU_LOCALE_CHANGE_EVENT,
+  TIANSHU_LOCALE_STORAGE_KEY,
+  usePlatformLocale,
+  writePlatformLocale,
+} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {useCallback, useEffect, useMemo, useState} from 'react'
 import {readTianquanAccessToken} from '../auth/tianquanSession'
 
 export type TianjiLocale = 'zh-CN' | 'en-US'
 
-export const LOCALE_STORAGE_KEY = 'stellar.portal.tianshu.locale'
-export const LOCALE_CHANGE_EVENT = 'stellar:locale-change'
+export const LOCALE_STORAGE_KEY = TIANSHU_LOCALE_STORAGE_KEY
+export const LOCALE_CHANGE_EVENT = TIANSHU_LOCALE_CHANGE_EVENT
 
-const SUPPORTED_LOCALES: readonly TianjiLocale[] = ['zh-CN', 'en-US']
 const CACHE_TTL_MS = 30_000
 const TIANSHU_RUNTIME_PAGES_PATH = '/tianshu/api/v1/tianshu/i18n/runtime/pages'
 
@@ -19,12 +30,6 @@ export interface TianshuLocaleConnection {
 export interface TianshuLocaleHost {
   readonly getPreferredLocale: () => string | undefined
   readonly connect: (connection: TianshuLocaleConnection) => () => void
-}
-
-interface WujieLocaleWindow extends Window {
-  $wujie?: {props?: {tianshuLocaleHost?: TianshuLocaleHost}}
-  __WUJIE?: {props?: {tianshuLocaleHost?: TianshuLocaleHost}}
-  __WUJIE_RAW_WINDOW__?: Window
 }
 
 export type BilingualDictionary<K extends string = string> = Readonly<{
@@ -54,223 +59,33 @@ interface CacheEntry {
 interface RuntimePagesEnvelope {
   readonly success?: boolean
   readonly data?: {
-    readonly locale?: string
-    readonly defaultLocale?: string
     readonly pages?: Record<string, Record<string, unknown>>
     readonly elements?: Record<string, unknown>
   }
 }
 
 export function normalizeLocale(raw: unknown): TianjiLocale {
-  return typeof raw === 'string' && raw.trim().toLowerCase().startsWith('en') ? 'en-US' : 'zh-CN'
+  return isEnglishLocale(normalizePlatformLocale(raw)) ? 'en-US' : 'zh-CN'
 }
 
 export function getWujieLocaleHost(): TianshuLocaleHost | undefined {
-  if (typeof window === 'undefined') return undefined
-  const win = window as WujieLocaleWindow
-  return win.$wujie?.props?.tianshuLocaleHost ?? win.__WUJIE?.props?.tianshuLocaleHost
-}
-
-function getSafeParentWindow(): Window | undefined {
-  if (typeof window === 'undefined') return undefined
-  try {
-    if (window.parent && window.parent !== window) return window.parent
-  } catch {
-    // ignore cross-origin parent
-  }
-  try {
-    const rawParent = (window as WujieLocaleWindow).__WUJIE_RAW_WINDOW__?.parent
-    if (rawParent && rawParent !== window) return rawParent
-  } catch {
-    // ignore cross-origin raw parent
-  }
-  return undefined
+  return getPortalLocaleHost() as TianshuLocaleHost | undefined
 }
 
 export function readStoredLocale(): TianjiLocale {
-  try {
-    const hostPreferred = getWujieLocaleHost()?.getPreferredLocale()
-    if (hostPreferred && hostPreferred.trim()) {
-      return normalizeLocale(hostPreferred)
-    }
-  } catch {
-    // ignore bridge errors
-  }
-  try {
-    const own = typeof window !== 'undefined' ? window.localStorage.getItem(LOCALE_STORAGE_KEY) : null
-    if (own && own.trim()) return normalizeLocale(own)
-  } catch {
-    // ignore storage errors
-  }
-  try {
-    const parentWin = getSafeParentWindow()
-    const parentVal = parentWin?.localStorage.getItem(LOCALE_STORAGE_KEY)
-    if (parentVal && parentVal.trim()) return normalizeLocale(parentVal)
-  } catch {
-    // cross-origin parent ignored safely
-  }
-  return 'zh-CN'
+  return normalizeLocale(readPlatformLocale())
 }
 
 export function applyStoredLocale(next: TianjiLocale): void {
-  try {
-    window.localStorage.setItem(LOCALE_STORAGE_KEY, next)
-  } catch {
-    // ignore storage errors
-  }
-  try {
-    document.documentElement.lang = next
-    window.dispatchEvent(new CustomEvent<TianjiLocale>(LOCALE_CHANGE_EVENT, {detail: next}))
-  } catch {
-    // ignore non-DOM environments
-  }
-  try {
-    const parentWin = getSafeParentWindow()
-    if (parentWin) {
-      parentWin.localStorage.setItem(LOCALE_STORAGE_KEY, next)
-      parentWin.dispatchEvent(new CustomEvent<TianjiLocale>(LOCALE_CHANGE_EVENT, {detail: next}))
-    }
-  } catch {
-    // cross-origin parent ignored safely
-  }
-}
-
-// Module-level store so all components stay synchronously in lockstep and
-// only one window/parent/host bridge subscription is active at a time.
-let currentLocale: TianjiLocale = readStoredLocale()
-const localeListeners = new Set<() => void>()
-let detachRuntimeListeners: (() => void) | undefined
-let disconnectHostBridge: (() => void) | undefined
-let connectedHostRef: TianshuLocaleHost | undefined
-let connectedHostLocale: TianjiLocale | undefined
-
-function notifyLocaleListeners(): void {
-  localeListeners.forEach(listener => listener())
-}
-
-function updateLocaleInMemory(next: TianjiLocale): void {
-  if (currentLocale === next) return
-  currentLocale = next
-  syncHostBridge()
-  notifyLocaleListeners()
-}
-
-function setGlobalLocale(next: TianjiLocale): void {
-  const normalized = normalizeLocale(next)
-  currentLocale = normalized
-  applyStoredLocale(normalized)
-  syncHostBridge()
-  notifyLocaleListeners()
-}
-
-function syncHostBridge(): void {
-  if (localeListeners.size === 0) {
-    disconnectHostBridge?.()
-    disconnectHostBridge = undefined
-    connectedHostRef = undefined
-    connectedHostLocale = undefined
-    return
-  }
-  const host = getWujieLocaleHost()
-  if (!host) {
-    disconnectHostBridge?.()
-    disconnectHostBridge = undefined
-    connectedHostRef = undefined
-    connectedHostLocale = undefined
-    return
-  }
-  if (connectedHostRef === host && connectedHostLocale === currentLocale) return
-  disconnectHostBridge?.()
-  connectedHostRef = host
-  connectedHostLocale = currentLocale
-  try {
-    disconnectHostBridge = host.connect({
-      locale: currentLocale,
-      locales: SUPPORTED_LOCALES,
-      changeLocale: async (requested: string) => {
-        const normalized = normalizeLocale(requested)
-        setGlobalLocale(normalized)
-        return true
-      },
-    })
-  } catch {
-    disconnectHostBridge = undefined
-  }
-}
-
-function attachRuntimeListeners(): void {
-  if (detachRuntimeListeners || typeof window === 'undefined') return
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== LOCALE_STORAGE_KEY) return
-    updateLocaleInMemory(readStoredLocale())
-  }
-  const handleCustom = (event: Event) => {
-    const detail = (event as CustomEvent<unknown>).detail
-    updateLocaleInMemory(detail !== undefined && detail !== null ? normalizeLocale(detail) : readStoredLocale())
-  }
-  window.addEventListener('storage', handleStorage)
-  window.addEventListener(LOCALE_CHANGE_EVENT, handleCustom)
-
-  let removeParentListener: (() => void) | undefined
-  const parentWin = getSafeParentWindow()
-  if (parentWin) {
-    try {
-      parentWin.addEventListener(LOCALE_CHANGE_EVENT, handleCustom)
-      removeParentListener = () => {
-        try {
-          parentWin.removeEventListener(LOCALE_CHANGE_EVENT, handleCustom)
-        } catch {
-          // ignore
-        }
-      }
-    } catch {
-      // ignore cross-origin parent
-    }
-  }
-
-  detachRuntimeListeners = () => {
-    window.removeEventListener('storage', handleStorage)
-    window.removeEventListener(LOCALE_CHANGE_EVENT, handleCustom)
-    removeParentListener?.()
-    detachRuntimeListeners = undefined
-  }
-}
-
-function subscribeLocale(listener: () => void): () => void {
-  const isFirst = localeListeners.size === 0
-  localeListeners.add(listener)
-  if (isFirst) {
-    currentLocale = readStoredLocale()
-    attachRuntimeListeners()
-  }
-  syncHostBridge()
-  return () => {
-    localeListeners.delete(listener)
-    if (localeListeners.size === 0) {
-      detachRuntimeListeners?.()
-      syncHostBridge()
-    }
-  }
-}
-
-function getLocaleSnapshot(): TianjiLocale {
-  if (localeListeners.size === 0) {
-    currentLocale = readStoredLocale()
-  }
-  return currentLocale
+  writePlatformLocale(normalizeLocale(next))
 }
 
 export function useTianjiLocale(): TianjiLocaleState {
-  const locale = useSyncExternalStore(subscribeLocale, getLocaleSnapshot, () => 'zh-CN' as TianjiLocale)
-
+  const {locale: rawLocale, setLocale: setSharedLocale, toggleLocale} = usePlatformLocale()
+  const locale = normalizeLocale(rawLocale)
   const setLocale = useCallback((next: TianjiLocale) => {
-    setGlobalLocale(next)
-  }, [])
-
-  const toggleLocale = useCallback(() => {
-    setGlobalLocale(currentLocale === 'en-US' ? 'zh-CN' : 'en-US')
-  }, [])
-
+    setSharedLocale(normalizeLocale(next))
+  }, [setSharedLocale])
   return useMemo(() => ({
     locale,
     isEn: locale === 'en-US',
@@ -279,13 +94,13 @@ export function useTianjiLocale(): TianjiLocaleState {
   }), [locale, setLocale, toggleLocale])
 }
 
-// 30s in-memory runtime override cache + in-flight request deduplication
 const runtimeCache = new Map<string, CacheEntry>()
 const inFlightRequests = new Map<string, Promise<Readonly<Record<string, string>>>>()
 
 export function clearTianjiI18nCache(): void {
   runtimeCache.clear()
   inFlightRequests.clear()
+  clearTianshuRuntimeI18nCache()
 }
 
 function cacheKeyOf(locale: TianjiLocale, pageCode: string): string {
@@ -293,10 +108,11 @@ function cacheKeyOf(locale: TianjiLocale, pageCode: string): string {
 }
 
 function readValidCache(locale: TianjiLocale, pageCode: string): Readonly<Record<string, string>> | undefined {
-  const entry = runtimeCache.get(cacheKeyOf(locale, pageCode))
+  const key = cacheKeyOf(locale, pageCode)
+  const entry = runtimeCache.get(key)
   if (!entry) return undefined
   if (Date.now() > entry.expiresAt) {
-    runtimeCache.delete(cacheKeyOf(locale, pageCode))
+    runtimeCache.delete(key)
     return undefined
   }
   return entry.overrides
@@ -305,17 +121,11 @@ function readValidCache(locale: TianjiLocale, pageCode: string): Readonly<Record
 function extractOverrides(payload: RuntimePagesEnvelope | null | undefined, pageCode: string): Readonly<Record<string, string>> {
   if (!payload || payload.success === false || !payload.data) return {}
   const merged: Record<string, string> = {}
-  const pages = payload.data.pages
-  const commonEntries = pages?.common
-  if (commonEntries && typeof commonEntries === 'object') {
-    for (const [key, value] of Object.entries(commonEntries)) {
-      if (typeof value === 'string' && value.length > 0) merged[key] = value
-    }
-  }
-  const pageEntries = pages?.[pageCode]
-  if (pageEntries && typeof pageEntries === 'object') {
-    for (const [key, value] of Object.entries(pageEntries)) {
-      if (typeof value === 'string' && value.length > 0) merged[key] = value
+  for (const section of [payload.data.pages?.common, payload.data.pages?.[pageCode]]) {
+    if (section && typeof section === 'object') {
+      for (const [k, v] of Object.entries(section)) {
+        if (typeof v === 'string' && v.length > 0) merged[k] = v
+      }
     }
   }
   const elements = payload.data.elements
@@ -324,15 +134,12 @@ function extractOverrides(payload: RuntimePagesEnvelope | null | undefined, page
     const pagePrefix = `${pageCode}.`
     for (const [rawKey, value] of Object.entries(elements)) {
       if (typeof value !== 'string' || value.length === 0) continue
-      if (rawKey.startsWith(pagePrefix)) {
-        const key = rawKey.slice(pagePrefix.length)
-        if (!Object.hasOwn(merged, key)) merged[key] = value
-      } else if (rawKey.startsWith(commonPrefix)) {
-        const key = rawKey.slice(commonPrefix.length)
-        if (!Object.hasOwn(merged, key)) merged[key] = value
-      } else if (!Object.hasOwn(merged, rawKey)) {
-        merged[rawKey] = value
-      }
+      const key = rawKey.startsWith(pagePrefix)
+        ? rawKey.slice(pagePrefix.length)
+        : rawKey.startsWith(commonPrefix)
+          ? rawKey.slice(commonPrefix.length)
+          : rawKey
+      if (!Object.hasOwn(merged, key)) merged[key] = value
     }
   }
   return merged
@@ -344,33 +151,23 @@ async function fetchRuntimePageOverrides(
 ): Promise<Readonly<Record<string, string>>> {
   const cached = readValidCache(locale, pageCode)
   if (cached) return cached
-
   const key = cacheKeyOf(locale, pageCode)
   const existing = inFlightRequests.get(key)
   if (existing) return existing
 
   const request = (async (): Promise<Readonly<Record<string, string>>> => {
-    if (typeof globalThis.fetch !== 'function') {
-      return {}
-    }
+    if (typeof globalThis.fetch !== 'function') return {}
     const url = `${TIANSHU_RUNTIME_PAGES_PATH}?pageCodes=common,${encodeURIComponent(pageCode)}&locale=${encodeURIComponent(locale)}&appCode=tianji`
     const headers: Record<string, string> = {Accept: 'application/json'}
     const token = readTianquanAccessToken()
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
-    }
+    if (token) headers.Authorization = `Bearer ${token}`
     try {
-      const response = await globalThis.fetch(url, {
-        method: 'GET',
-        headers,
-        credentials: 'same-origin',
-      })
-      if (!response || !response.ok) {
+      const response = await globalThis.fetch(url, {method: 'GET', headers, credentials: 'same-origin'})
+      if (!response?.ok) {
         runtimeCache.set(key, {overrides: {}, expiresAt: Date.now() + CACHE_TTL_MS})
         return {}
       }
-      const payload = (await response.json()) as RuntimePagesEnvelope
-      const overrides = extractOverrides(payload, pageCode)
+      const overrides = extractOverrides((await response.json()) as RuntimePagesEnvelope, pageCode)
       runtimeCache.set(key, {overrides, expiresAt: Date.now() + CACHE_TTL_MS})
       return overrides
     } catch {
@@ -378,9 +175,7 @@ async function fetchRuntimePageOverrides(
       return {}
     }
   })().finally(() => {
-    if (inFlightRequests.get(key) === request) {
-      inFlightRequests.delete(key)
-    }
+    if (inFlightRequests.get(key) === request) inFlightRequests.delete(key)
   })
 
   inFlightRequests.set(key, request)
@@ -389,7 +184,7 @@ async function fetchRuntimePageOverrides(
 
 export function formatI18nTemplate(template: string, params?: I18nParams): string {
   if (!params) return template
-  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, token: string) =>
+  return interpolateTianshuText(template, params).replace(/\{([A-Za-z0-9_]+)\}/g, (match, token: string) =>
     Object.hasOwn(params, token) ? String(params[token]) : match,
   )
 }
@@ -402,31 +197,29 @@ export function useTianjiPageI18n<K extends string>(
 ): TianjiPageI18n<K> {
   const localeState = useTianjiLocale()
   const {locale} = localeState
-  const [remoteState, setRemoteState] = useState<Readonly<{key: string; overrides: Readonly<Record<string, string>>}>>(() => {
-    const cached = readValidCache(locale, pageCode)
-    return {key: cacheKeyOf(locale, pageCode), overrides: cached ?? EMPTY_OVERRIDES}
-  })
-
   const currentKey = cacheKeyOf(locale, pageCode)
+  const [remoteState, setRemoteState] = useState<Readonly<{key: string; overrides: Readonly<Record<string, string>>}>>(() => ({
+    key: currentKey,
+    overrides: readValidCache(locale, pageCode) ?? EMPTY_OVERRIDES,
+  }))
 
   useEffect(() => {
     let active = true
     const cached = readValidCache(locale, pageCode)
     if (cached) {
       queueMicrotask(() => {
-        if (!active) return
-        setRemoteState(prev => (prev.key === currentKey && prev.overrides === cached ? prev : {key: currentKey, overrides: cached}))
+        if (active) setRemoteState(prev => (prev.key === currentKey && prev.overrides === cached ? prev : {key: currentKey, overrides: cached}))
       })
       return () => { active = false }
     }
     void fetchRuntimePageOverrides(locale, pageCode).then(overrides => {
-      if (!active) return
-      setRemoteState(prev => {
-        if (Object.keys(overrides).length === 0 && Object.keys(prev.overrides).length === 0 && prev.key === currentKey) {
-          return prev
-        }
-        return {key: currentKey, overrides}
-      })
+      if (active) {
+        setRemoteState(prev =>
+          Object.keys(overrides).length === 0 && Object.keys(prev.overrides).length === 0 && prev.key === currentKey
+            ? prev
+            : {key: currentKey, overrides},
+        )
+      }
     })
     return () => { active = false }
   }, [currentKey, locale, pageCode])
@@ -439,21 +232,14 @@ export function useTianjiPageI18n<K extends string>(
     const merged = {...base} as Record<K, string>
     for (const key of Object.keys(base) as K[]) {
       const override = activeOverrides[key]
-      if (typeof override === 'string' && override.length > 0) {
-        merged[key] = override
-      }
+      if (typeof override === 'string' && override.length > 0) merged[key] = override
     }
     return merged as Readonly<Record<K, string>>
   }, [activeOverrides, fallback, locale])
 
   const t = useCallback((key: K, params?: I18nParams): string => {
-    const template = messages[key] ?? fallback[locale][key] ?? String(key)
-    return formatI18nTemplate(template, params)
+    return formatI18nTemplate(messages[key] ?? fallback[locale][key] ?? String(key), params)
   }, [fallback, locale, messages])
 
-  return useMemo(() => ({
-    ...localeState,
-    messages,
-    t,
-  }), [localeState, messages, t])
+  return useMemo(() => ({...localeState, messages, t}), [localeState, messages, t])
 }
