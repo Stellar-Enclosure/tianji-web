@@ -14,11 +14,9 @@ import enUS from 'antd/locale/en_US'
 import zhCN from 'antd/locale/zh_CN'
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react'
 import {createBrowserRouter, createMemoryRouter, Link, matchPath, Navigate, Outlet, Route, RouterProvider, Routes, useLocation, useNavigate} from 'react-router-dom'
-import {AuthProvider, useAuth, type PermissionRefreshes} from './auth/AuthContext'
-import {gatewayAuth, LOGIN_CALLBACK, POPUP_CALLBACK, type TianjiResource} from './auth/gatewayAuth'
+import {AuthProvider, useAuth} from './auth/AuthContext'
 import {TianjiNotifyProvider} from './components/GlobalNotify'
 import {useTianjiLocale, useTianjiPageI18n, type BilingualDictionary} from './i18n/tianshuI18n'
-import {permissionResource} from './permissions/registry'
 import AgentContextOverviewPage from './pages/AgentContextOverviewPage'
 import AgentMemoryCenterPage from './pages/AgentMemoryCenterPage'
 import AgentRunDetailPage from './pages/AgentRunDetailPage'
@@ -156,10 +154,6 @@ const landingPages = [
   ['tianji.page.memoryCenter', '/agent-memory'],
   ['tianji.page.agentContextOverview', '/operations/agent-context-overview'],
 ] as const
-const loginResource = (pathname: string): TianjiResource => {
-  const key = matchTianjiRoute(pathname)?.route.resourceKey
-  return key ? permissionResource(key) : 'agent'
-}
 
 export function createConsoleRouter() {
   const configuredBase: string = import.meta.env.VITE_BASE_PATH ?? '/'
@@ -271,13 +265,9 @@ function TianjiWorkbenchRouter({workbenchHost}: {readonly workbenchHost: Workben
 }
 
 function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: WorkbenchHost}) {
-  const {status, error, retry, authorization, allows, permissionRefreshes, refreshPermission} = useAuth()
+  const {status, error, retry, authorization, allows} = useAuth()
   const {locale, t} = useTianjiPageI18n('shell', SHELL_I18N)
   const navigate = useNavigate()
-  const permissionActions = permissionRefreshButtons(permissionRefreshes, refreshPermission, {
-    agent: t('refreshAgent'),
-    process: t('refreshProcess'),
-  })
 
   const pages = useMemo(() => {
     if (!authorization) return []
@@ -323,8 +313,8 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
               status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
               title={status === 'expired' ? t('authExpiredTitle') : status === 'forbidden' ? t('authForbiddenTitle') : status === 'error' ? t('authErrorTitle') : t('authInvalidSessionTitle')}
               subTitle={error ?? (status === 'expired' ? t('authExpiredSubTitle') : status === 'forbidden' ? t('authForbiddenSubTitle') : t('authReturnPortalSubTitle'))}
-              extra={status === 'error' || (status === 'expired' && !permissionActions.length)
-                ? <Button onClick={() => void retry()}>{status === 'expired' ? t('reverify') : t('retry')}</Button> : permissionActions}
+              extra={status === 'error' || status === 'expired'
+                ? <Button onClick={() => void retry()}>{status === 'expired' ? t('reverify') : t('retry')}</Button> : undefined}
             />
           </Card>
         </main>
@@ -344,7 +334,7 @@ function TianjiWorkbenchBridge({workbenchHost}: {readonly workbenchHost: Workben
             boxSizing: 'border-box',
           }}
         >
-          <AuthorizationButtons />
+          {error && <span role="status">{error}</span>}
           <Outlet />
         </div>
       )
@@ -365,33 +355,11 @@ function ConsoleEntry() {
   const {pathname} = useLocation()
   const legacy = legacyBookmarks.some(path => matchPath({path, caseSensitive: true, end: true}, pathname) !== null)
   const [sessionStarted, setSessionStarted] = useState(!legacy)
-  if (matchPath({path: LOGIN_CALLBACK, caseSensitive: true, end: true}, pathname)) return <OAuthCallback popup={false} />
-  if (matchPath({path: POPUP_CALLBACK, caseSensitive: true, end: true}, pathname)) return <OAuthCallback popup />
   if (!sessionStarted) {
     if (legacy) return <LegacyBusinessHandoff />
     setSessionStarted(true)
   }
   return <TianjiNotifyProvider><AuthProvider><SessionRoutes legacy={legacy} /></AuthProvider></TianjiNotifyProvider>
-}
-
-function OAuthCallback({popup}: {popup: boolean}) {
-  const {locale} = useTianjiLocale()
-  const msg = SHELL_I18N[locale]
-  const navigate = useNavigate()
-  const [address] = useState(() => window.location.href)
-  const [state, setState] = useState<'pending' | 'done' | 'failed'>('pending')
-  useEffect(() => {
-    let active = true
-    void gatewayAuth.completeCallback(address, popup).then(returnTo => {
-      if (!active) return
-      if (returnTo) void navigate(returnTo, {replace: true})
-      else setState('done')
-    }, () => { if (active) setState('failed') })
-    return () => { active = false }
-  }, [address, popup, navigate])
-  return <main className="auth-shell"><Result status={state === 'failed' ? 'error' : 'info'}
-    title={state === 'failed' ? msg.callbackFailed : state === 'done' ? msg.callbackDone : msg.callbackPending}
-    extra={state === 'failed' && !popup ? <Link to="/">{msg.returnConsole}</Link> : undefined} /></main>
 }
 
 function LegacyBusinessHandoff({canReturn = false}: {canReturn?: boolean}) {
@@ -445,12 +413,9 @@ function SessionLoading() {
 }
 
 function SessionRoutes({legacy}: {legacy: boolean}) {
-  const {status, error, login, retry, allows, standaloneUrl, missingResources, popupUnavailable, permissionRefreshes, refreshPermission} = useAuth()
+  const {status, error, login, retry, allows} = useAuth()
   const {t} = useTianjiPageI18n('shell', SHELL_I18N)
   const {pathname} = useLocation()
-  const resourceLabels: Record<TianjiResource, string> = {agent: t('resourceAgent'), process: t('resourceProcess')}
-  const refreshLabels: Record<TianjiResource, string> = {agent: t('refreshAgent'), process: t('refreshProcess')}
-  const permissionActions = permissionRefreshButtons(permissionRefreshes, refreshPermission, refreshLabels)
   if (legacy) return <LegacyBusinessHandoff canReturn={status === 'ready' && allows('tianji.app.console')} />
   if (status === 'loading') return <Shell><SessionLoading /></Shell>
   if (status !== 'ready') {
@@ -458,14 +423,11 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
       <Result status={status === 'forbidden' ? '403' : status === 'error' ? 'error' : 'info'}
         title={status === 'expired' ? t('authExpiredTitle') : status === 'forbidden' ? t('authForbiddenTitle') : status === 'error' ? t('authErrorTitle') : t('authSignInTitle')}
         subTitle={error ?? (status === 'expired' ? t('authExpiredSubTitle') : status === 'forbidden' ? t('authForbiddenSubTitle') : t('authSignInSubTitle'))}
-        extra={[
-          ...(status === 'signed-out' ? [<Button key="login" type="primary" onClick={() => login(pathname, loginResource(pathname))}>{t('signIn')}</Button>,
-            standaloneUrl && <a key="standalone" href={standaloneUrl} target="_blank" rel="noopener noreferrer">{t('openStandalone')}</a>]
-            : [...(permissionActions.length > 0 ? permissionActions
-              : [<Button key="retry" type="primary" onClick={() => void retry()}>{t('reverify')}</Button>]),
-              ...authorizationButtons(missingResources, resource => login(pathname, resource), resourceLabels)]),
-          popupUnavailable && <Button key="same-tab" onClick={() => login(pathname, popupUnavailable, true)}>{t('authorizeInTab')}</Button>,
-        ]} />
+        extra={
+          status === 'signed-out'
+            ? [<Button key="login" type="primary" onClick={() => login(pathname)}>{t('signIn')}</Button>]
+            : [<Button key="retry" type="primary" onClick={() => void retry()}>{t('reverify')}</Button>]
+        } />
     </Card></main>
   }
   const landing = landingPages.find(([resource]) => allows(resource))?.[1]
@@ -493,53 +455,16 @@ function SessionRoutes({legacy}: {legacy: boolean}) {
   </Routes>
 }
 
-function authorizationButtons(
-  resources: readonly TianjiResource[] | undefined,
-  login: (resource: TianjiResource) => void,
-  resourceLabels: Record<TianjiResource, string>,
-) {
-  return (resources ?? []).map(resource =>
-    <Button key={resource} onClick={() => login(resource)}>{resourceLabels[resource]}</Button>)
-}
-
-function permissionRefreshButtons(
-  refreshes: Readonly<PermissionRefreshes> | undefined,
-  refresh: ((resource: TianjiResource) => Promise<void>) | undefined,
-  refreshLabels: Record<TianjiResource, string>,
-) {
-  return refresh ? (['agent', 'process'] as const).flatMap(kind => {
-    const state = refreshes?.[kind]
-    return state ? [<Button key={kind + '-permissions'} loading={state === 'checking'}
-      onClick={() => void refresh(kind)}>{refreshLabels[kind]}</Button>] : []
-  }) : []
-}
-
-function AuthorizationButtons() {
-  const {login, error, missingResources, popupUnavailable, permissionRefreshes, refreshPermission} = useAuth()
-  const {locale} = useTianjiLocale()
-  const msg = SHELL_I18N[locale]
-  const {pathname} = useLocation()
-  return <>{authorizationButtons(missingResources, resource => login(pathname, resource), {agent: msg.resourceAgent, process: msg.resourceProcess})}
-    {permissionRefreshButtons(permissionRefreshes, refreshPermission, {agent: msg.refreshAgent, process: msg.refreshProcess})}
-    {popupUnavailable && <Button onClick={() => login(pathname, popupUnavailable, true)}>{msg.authorizeInTab}</Button>}
-    {error && <span role="status">{error}</span>}</>
-}
-
 function RequireResource({resource, children}: {resource: string; children: ReactNode}) {
-  const {allows, login, missingResources} = useAuth()
+  const {allows} = useAuth()
   const {locale} = useTianjiLocale()
   const msg = SHELL_I18N[locale]
-  const {pathname} = useLocation()
-  const kind = permissionResource(resource)
   if (allows(resource)) return children
-  const resourceLabels: Record<TianjiResource, string> = {agent: msg.resourceAgent, process: msg.resourceProcess}
-  const grant = missingResources?.includes(kind)
-    ? <Button onClick={() => login(pathname, kind)}>{resourceLabels[kind]}</Button> : undefined
-  return <Alert type="warning" showIcon message={msg.pageAccessDenied} action={grant} />
+  return <Alert type="warning" showIcon message={msg.pageAccessDenied} />
 }
 
 function Shell({children}: {children?: ReactNode} = {}) {
-  const {authorization, allows, logout} = useAuth()
+  const {authorization, allows, logout, error} = useAuth()
   const {t, toggleLocale} = useTianjiPageI18n('shell', SHELL_I18N)
   const embedded = (window as Window & {$wujie?: {props?: {embedded?: boolean}}}).$wujie?.props?.embedded === true
   const config: EnterpriseLayoutConfig = {
@@ -565,12 +490,11 @@ function Shell({children}: {children?: ReactNode} = {}) {
       <>
         <Tag color="success">{t('sessionVerified')}</Tag>
         {!embedded && <Button size="small" onClick={toggleLocale}>{t('switchLang')}</Button>}
-        <AuthorizationButtons />
+        {error && <span role="status">{error}</span>}
       </>
     ) : undefined,
     user: authorization ? {name: authorization.identity.subject, description: t('tenantPrefix', {tenantId: authorization.identity.tenantId}),
-      menu: [{key: 'logout', label: t('logout'), icon: <LogoutOutlined />, onClick: () => void logout()},
-        {key: 'sso-logout', label: t('ssoLogout'), icon: <LogoutOutlined />, onClick: () => void logout(true)}]} : undefined,
+      menu: [{key: 'logout', label: t('logout'), icon: <LogoutOutlined />, onClick: () => void logout()}]} : undefined,
     footer: {version: '0.0.1'},
     labels: {mainMenu: t('labelMainMenu'), userMenu: t('labelUserMenu'), openNavigation: t('labelOpenNavigation'), version: t('labelVersion')},
     contentStyle: {

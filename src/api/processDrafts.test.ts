@@ -64,13 +64,14 @@ function expectRequest(call: Parameters<typeof fetch>, method: string, path: str
   const uri = new URL(String(url), 'https://example.test')
   expect(uri.pathname).toBe(prefix + base + path)
   expect(uri.search).toBe(query)
-  expect(init).toMatchObject({method, cache: 'no-store', credentials: 'omit'})
+  expect(init).toMatchObject({method, cache: 'no-store', credentials: 'same-origin'})
   const headers = new Headers(init?.headers)
   expect(headers.get('X-Egon-Tianji-Tenant')).toBe('20')
+  expect(headers.get('X-CSRF')).toBe('1')
+  expect(headers.has('Authorization')).toBe(false)
   if (body === undefined) {
     expect(init?.body).toBeUndefined()
   } else {
-    expect(headers.get('X-CSRF-TOKEN')).toBeNull()
     expect(headers.get('Content-Type')).toContain('application/json')
     expect(JSON.parse(String(init?.body))).toEqual(body)
   }

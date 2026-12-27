@@ -69,9 +69,9 @@ it('keeps the expense fixture as a formal Case projection only', async () => {
   for (const [, init] of fetcher.mock.calls) {
     const headers = new Headers(init?.headers)
     expect(init?.method).toBe('POST')
-    expect(init?.credentials).toBe('omit')
+    expect(init?.credentials).toBe('same-origin')
     expect(headers.get('X-Egon-Tianji-Tenant')).toBe('20')
-    expect(headers.get('X-CSRF-TOKEN')).toBeNull()
-    expect(headers.get('Authorization')).toBe('Bearer tianji-resource-token')
+    expect(headers.get('X-CSRF')).toBe('1')
+    expect(headers.has('Authorization')).toBe(false)
   }
 })

@@ -1,4 +1,4 @@
-import {ApiError, PublicOAuthError} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {gatewayAuth} from '../auth/gatewayAuth'
 import {TENANT_HEADER, createTianjiTransport, isCanonicalTenant, notifyAuthFailure} from './client'
 import {eventPath, isAgentEvent, type AgentEvent} from './agent'
@@ -32,8 +32,7 @@ export async function observeAgentRun(options: Readonly<{
     throw new AgentStreamError('INVALID_STREAM')
   }
   if (options.signal.aborted) return
-  const context = gatewayAuth.usesDualResources() ? gatewayAuth.permissionContext('agent') : gatewayAuth.context
-  const captured = context.capture(options.signal)
+  const captured = gatewayAuth.context.capture(options.signal)
   const transport = (() => {
     try { return createTianjiTransport(options.tenantId, 'agent', CONNECT_TIMEOUT) }
     catch (failure) { throwStreamFailure(failure); throw failure }
@@ -94,10 +93,6 @@ export async function observeAgentRun(options: Readonly<{
 
 function throwStreamFailure(failure: unknown): void {
   if (failure instanceof AgentStreamError) throw failure
-  if (failure instanceof PublicOAuthError && failure.code === 'AUTHORIZATION_REQUIRED') {
-    notifyAuthFailure('unauthenticated')
-    throw new AgentStreamError('AUTH_CHANGED')
-  }
   if (!(failure instanceof ApiError)) return
   switch (failure.status) {
     case 401:

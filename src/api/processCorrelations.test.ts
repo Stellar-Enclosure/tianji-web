@@ -60,12 +60,12 @@ describe('Owned Process correlation read transport', () => {
     expect(urls[1].pathname).toBe(prefix + '/api/tianji/v1/process-instances/instance%20%2F%2B%E8%B4%A6')
     expect(urls[1].search).toBe('')
     for (const [, request] of fetcher.mock.calls) {
-      expect(request).toMatchObject({method: 'GET', credentials: 'omit', cache: 'no-store'})
+      expect(request).toMatchObject({method: 'GET', credentials: 'same-origin', cache: 'no-store'})
       expect(request?.body).toBeUndefined()
       const headers = new Headers(request?.headers)
       expect(headers.get('X-Egon-Tianji-Tenant')).toBe('20')
-      expect(headers.get('Authorization')).toBe('Bearer tianji-resource-token')
-      expect(headers.get('X-CSRF-TOKEN')).toBeNull()
+      expect(headers.has('Authorization')).toBe(false)
+      expect(headers.get('X-CSRF')).toBe('1')
       expect(request?.signal?.aborted).toBe(true)
     }
     expect(controller.signal.aborted).toBe(false)

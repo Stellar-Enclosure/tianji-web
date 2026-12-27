@@ -74,7 +74,7 @@ const unmount = () => {
     root?.unmount()
   } finally {
     if (!resolveWorkbenchHost()) {
-      void gatewayAuth.logout().catch(() => gatewayAuth.invalidate())
+      gatewayAuth.invalidate()
     }
     router?.dispose()
     router = undefined

@@ -72,26 +72,17 @@ const open = (path: string, codes: string[], ready = false) => {
   return {router, ...render(<App router={router} />)}
 }
 
-it.each([['/auth/oidc/callback/test', false], ['/auth/oidc/popup/test', true]] as const)(
-  'processes the PUBLIC callback %s before starting the protected console', async (path, popup) => {
-    const complete = vi.spyOn(gatewayAuth, 'completeCallback').mockResolvedValueOnce(undefined)
-    open(path, [])
-    expect(await screen.findByText('授权已返回')).toBeInTheDocument()
-    expect(complete).toHaveBeenCalledWith(expect.stringContaining(path), popup)
-    expect(enterAuth).not.toHaveBeenCalled()
-  })
-
 describe('Console entry and Process route ownership', () => {
-  it('selects Process for a direct sign-in link to a Process page', async () => {
+  it('starts BFF sign-in with the direct return path for a Process page', async () => {
     window.history.replaceState(null, '', '/process-instances')
-    const current = {...auth([]), status: 'signed-out' as const, missingResources: ['agent', 'process'] as const}
+    const current = {...auth([]), status: 'signed-out' as const}
     vi.mocked(useAuth).mockReturnValue(current)
     const router = createConsoleRouter()
     routers.push(router)
     render(<App router={router} />)
 
     fireEvent.click(await screen.findByRole('button', {name: /^登\s*录$/}))
-    expect(current.login).toHaveBeenCalledWith('/process-instances', 'process')
+    expect(current.login).toHaveBeenCalledWith('/process-instances')
   })
 
   it.each([

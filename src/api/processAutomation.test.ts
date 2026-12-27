@@ -55,10 +55,10 @@ function requestFor(fetcher: ReturnType<typeof stub>) {
   const uri = new URL(String(url), 'https://example.test')
   const prefix = new URL(gatewayAuth.authority('20').apiBaseUrl, 'https://example.test').pathname.replace(/\/$/, '')
   const headers = new Headers(init?.headers)
-  expect(init).toMatchObject({cache: 'no-store', credentials: 'omit'})
+  expect(init).toMatchObject({cache: 'no-store', credentials: 'same-origin'})
   expect(headers.get('X-Egon-Tianji-Tenant')).toBe('20')
-  expect(headers.get('Authorization')).toBe('Bearer tianji-resource-token')
-  if (init?.method === 'POST') expect(headers.get('X-CSRF-TOKEN')).toBeNull()
+  expect(headers.has('Authorization')).toBe(false)
+  expect(headers.get('X-CSRF')).toBe('1')
   return {path: uri.pathname.slice(prefix.length), query: uri.search, init}
 }
 

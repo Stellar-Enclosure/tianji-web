@@ -1,44 +1,69 @@
 import {
-  clearStandaloneTianquanToken,
-  ensureTianquanAccessToken,
-  readTianquanAccessToken,
-  resetTianquanSessionForTest,
-  TIANQUAN_SESSION_HINT_KEY,
+  BFF_AUTH_LOGIN_PATH,
+  BFF_AUTH_LOGOUT_PATH,
+  BFF_AUTH_ME_PATH,
+  STELLAR_CSRF_HEADER,
+  STELLAR_CSRF_HEADER_VALUE,
   TIANQUAN_SESSION_ISSUER,
-  TIANQUAN_TOKEN_KEY,
+  buildBffLoginUrl,
+  findTianquanHostBridge,
+  getStellarCsrfHeaders,
+  inspectTianquanSessionProfile,
+  isEmbeddedInPortal,
+  loadTianquanSessionProfile,
+  logoutTianquanSession,
+  readRuntimeApiPrefix,
+  redirectToBffLogin,
+  resetTianquanSessionForTest,
+  subscribeTianquanSessionEvents,
+  type LogoutTianquanSessionOptions,
+  type PublicOAuthIdentity,
+  type StellarSessionIdentity,
   type StellarTianquanAuthBridge,
+  type TianquanProfileInspectionResult,
+  type TianquanSessionProfile,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import type {PermissionSnapshot} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 
 export {
-  clearStandaloneTianquanToken,
-  ensureTianquanAccessToken,
-  readTianquanAccessToken,
-  resetTianquanSessionForTest,
-  TIANQUAN_SESSION_HINT_KEY,
+  BFF_AUTH_LOGIN_PATH,
+  BFF_AUTH_LOGOUT_PATH,
+  BFF_AUTH_ME_PATH,
+  STELLAR_CSRF_HEADER,
+  STELLAR_CSRF_HEADER_VALUE,
   TIANQUAN_SESSION_ISSUER,
-  TIANQUAN_TOKEN_KEY,
+  buildBffLoginUrl,
+  findTianquanHostBridge,
+  getStellarCsrfHeaders,
+  inspectTianquanSessionProfile,
+  isEmbeddedInPortal,
+  loadTianquanSessionProfile,
+  logoutTianquanSession,
+  readRuntimeApiPrefix,
+  redirectToBffLogin,
+  resetTianquanSessionForTest,
+  subscribeTianquanSessionEvents,
+  type LogoutTianquanSessionOptions,
+  type PublicOAuthIdentity,
+  type StellarSessionIdentity,
   type StellarTianquanAuthBridge,
+  type TianquanProfileInspectionResult,
+  type TianquanSessionProfile,
 }
 
-let tianquanSessionActive = false
-
-export function setTianquanSessionActive(active: boolean): void {
-  tianquanSessionActive = active
+export function resolveTianjiApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_BASE_PATH ?? import.meta.env.BASE_URL ?? '').trim()
+  const defaultBase = configured && configured !== '/' ? configured : '/tianji'
+  return readRuntimeApiPrefix(defaultBase)
 }
 
-export function isTianquanSessionActive(): boolean {
-  return tianquanSessionActive
-}
-
-export function tianquanApiBaseUrl(): string {
-  const configured = (import.meta.env.VITE_BASE_PATH ?? import.meta.env.BASE_URL ?? '/').replace(/\/$/, '')
-  const prefix = configured === '' || configured === '/' ? '' : configured
-  if (typeof window !== 'undefined' && window.location?.origin?.startsWith('https://')) {
-    return `${window.location.origin}${prefix}`
+export function withTianjiBasePath(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  const base = (import.meta.env.VITE_BASE_PATH ?? import.meta.env.BASE_URL ?? '/').replace(/\/+$/, '')
+  if (!base || base === '/' || normalizedPath === base || normalizedPath.startsWith(`${base}/`)) {
+    return normalizedPath
   }
-  const host = typeof window !== 'undefined' && window.location?.host ? window.location.host : 'tianji.stellar.internal'
-  return `https://${host}${prefix}`
+  return `${base}${normalizedPath}`
 }
 
 export function isTianquanSessionSnapshot(snapshot?: PermissionSnapshot | null): boolean {

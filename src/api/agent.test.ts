@@ -21,7 +21,7 @@ describe('Agent JSON client', () => {
   })
   afterEach(() => { gatewayAuth.context.invalidate(); setAuthFailureHandler(() => {}); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-  it('sends an authorized cancellation with the current tenant and Resource Bearer', async () => {
+  it('sends an authorized cancellation with the current tenant and same-origin BFF session', async () => {
     const result = {runId: 'run-1', accepted: true, status: 'CANCELLED', revision: 3}
     const fetcher = vi.fn().mockResolvedValue(json(result))
     vi.stubGlobal('fetch', fetcher)
@@ -30,9 +30,9 @@ describe('Agent JSON client', () => {
     const [url, request] = fetcher.mock.calls[0] as [string, RequestInit]
     expect(new URL(url, 'https://example.test').pathname).toMatch(/\/agent-runs\/run-1\/cancel$/)
     expect(request.method).toBe('POST')
-    expect(request.credentials).toBe('omit')
-    expect(new Headers(request.headers).get('Authorization')).toBe('Bearer tianji-resource-token')
-    expect(new Headers(request.headers).get('X-CSRF-TOKEN')).toBeNull()
+    expect(request.credentials).toBe('same-origin')
+    expect(new Headers(request.headers).has('Authorization')).toBe(false)
+    expect(new Headers(request.headers).get('X-CSRF')).toBe('1')
     expect(new Headers(request.headers).get('X-Egon-Tianji-Tenant')).toBe('20')
     expect(JSON.parse(String(request.body))).toEqual(command)
   })
@@ -69,7 +69,7 @@ describe('Agent JSON client', () => {
     expect(path.search).toBe('')
     expect(request.method ?? 'GET').toBe('GET')
     expect(request.body).toBeUndefined()
-    expect(request.credentials).toBe('omit')
+    expect(request.credentials).toBe('same-origin')
     expect(new Headers(request.headers).get('X-Egon-Tianji-Tenant')).toBe('20')
     expect(request.signal?.aborted).toBe(true)
     expect(controller.signal.aborted).toBe(false)
@@ -137,12 +137,12 @@ describe('Agent JSON client', () => {
       + '&toExclusive=2026-11-05T10%3A20%3A00.000002Z&cursor=v1.YW5jaG9y')
     expect(urls[1].search).toBe('?limit=20&cursor=legacy-token')
     const [, request] = fetcher.mock.calls[0]
-    expect(request).toMatchObject({method: 'GET', credentials: 'omit', cache: 'no-store'})
+    expect(request).toMatchObject({method: 'GET', credentials: 'same-origin', cache: 'no-store'})
     expect(request?.body).toBeUndefined()
     const headers = new Headers(request?.headers)
     expect(headers.get('X-Egon-Tianji-Tenant')).toBe('20')
-    expect(headers.get('Authorization')).toBe('Bearer tianji-resource-token')
-    expect(headers.get('X-CSRF-TOKEN')).toBeNull()
+    expect(headers.has('Authorization')).toBe(false)
+    expect(headers.get('X-CSRF')).toBe('1')
     controller.abort()
     expect(request?.signal?.aborted).toBe(true)
   })

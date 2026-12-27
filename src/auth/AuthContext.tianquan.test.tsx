@@ -1,18 +1,18 @@
-import {act, cleanup, render, screen, waitFor} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {AuthProvider, useAuth} from './AuthContext'
 import {gatewayAuth} from './gatewayAuth'
 import {
-  isTianquanSessionActive,
+  BFF_AUTH_LOGOUT_PATH,
+  BFF_AUTH_ME_PATH,
   resetTianquanSessionForTest,
-  setTianquanSessionActive,
   TIANQUAN_SESSION_ISSUER,
-  TIANQUAN_TOKEN_KEY,
+  type StellarTianquanAuthBridge,
 } from './tianquanSession'
 import {requestJson} from '../api/client'
 
 function AuthProbe() {
-  const {status, authorization, allows} = useAuth()
+  const {status, authorization, allows, login, logout} = useAuth()
   if (status === 'loading') return <div>loading</div>
   return (
     <div>
@@ -23,42 +23,43 @@ function AuthProbe() {
       <span data-testid="can-edit">{String(allows('tianji.button.processDraftEditor.save'))}</span>
       <span data-testid="can-publish">{String(allows('tianji.button.processDraftEditor.publish'))}</span>
       <span data-testid="can-runs">{String(allows('tianji.page.runs'))}</span>
+      <button type="button" onClick={() => login('/runs')}>login</button>
+      <button type="button" onClick={() => void logout()}>logout</button>
     </div>
   )
 }
 
-const storage = new Map<string, string>()
-const mockLocalStorage = {
-  getItem: (key: string) => storage.get(key) ?? null,
-  setItem: (key: string, value: string) => { storage.set(key, value) },
-  removeItem: (key: string) => { storage.delete(key) },
-  clear: () => { storage.clear() },
-  key: (index: number) => Array.from(storage.keys())[index] ?? null,
-  get length() { return storage.size },
-}
-
-describe('Tianji Tianquan session bridge', () => {
+describe('Tianji zero-token BFF session', () => {
   beforeEach(() => {
-    storage.clear()
-    vi.stubGlobal('localStorage', mockLocalStorage)
-    setTianquanSessionActive(false)
+    gatewayAuth.invalidate()
   })
 
   afterEach(() => {
+    delete (window as Window & {__STELLAR_TIANQUAN_AUTH__?: StellarTianquanAuthBridge}).__STELLAR_TIANQUAN_AUTH__
     cleanup()
-    storage.clear()
     resetTianquanSessionForTest()
-    setTianquanSessionActive(false)
+    gatewayAuth.invalidate()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
-  it('authenticates via Tianquan session token and routes API requests with bearer token', async () => {
-    localStorage.setItem(TIANQUAN_TOKEN_KEY, 'tq_tianji_test_token')
+  it('authenticates via GET /bff/auth/me + same-origin data-scope with X-CSRF: 1 and routes API requests without Authorization headers', async () => {
+    vi.stubEnv('VITE_BASE_PATH', '/tianji/')
+    const redirectToLogin = vi.fn()
+    ;(window as Window & {__STELLAR_TIANQUAN_AUTH__?: StellarTianquanAuthBridge}).__STELLAR_TIANQUAN_AUTH__ = {
+      getTenantCode: () => 'control',
+      redirectToLogin,
+    }
+
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url === '/tianquan/api/v1/tianquan/me/permissions') {
-        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer tq_tianji_test_token')
+      const headers = new Headers(init?.headers)
+      expect(headers.has('Authorization')).toBe(false)
+      expect(headers.get('X-CSRF')).toBe('1')
+      expect(init?.credentials).toBe('same-origin')
+
+      if (url === BFF_AUTH_ME_PATH) {
         return new Response(JSON.stringify({
           success: true,
           data: {
@@ -71,12 +72,27 @@ describe('Tianji Tianquan session bridge', () => {
           },
         }), {status: 200, headers: {'Content-Type': 'application/json'}})
       }
-      if (url.endsWith('/me/data-scope?appCode=tianji')) return new Response(JSON.stringify({success: true, data: {tenantId: 1, username: 'admin', pageCodes: ['tianji.page.defs', 'tianji.page.runs'], actionCodes: ['tianji:proc:edit', 'tianji:proc:publish']}}), {status: 200})
-      if (url.endsWith('/api/tianji/v1/agent-runs')) {
-        const headers = new Headers(init?.headers)
-        expect(headers.get('Authorization')).toBe('Bearer tq_tianji_test_token')
+      if (url === '/tianquan/api/v1/tianquan/me/data-scope?appCode=tianji') {
+        return new Response(JSON.stringify({
+          success: true,
+          data: {
+            tenantId: 1,
+            username: 'admin',
+            pageCodes: ['tianji.page.defs', 'tianji.page.runs'],
+            actionCodes: ['tianji:proc:edit', 'tianji:proc:publish'],
+          },
+        }), {status: 200, headers: {'Content-Type': 'application/json'}})
+      }
+      if (url === '/tianji/api/tianji/v1/agent-runs') {
         expect(headers.get('X-Egon-Tianji-Tenant')).toBe('1')
         return new Response(JSON.stringify({items: []}), {
+          status: 200,
+          headers: {'Content-Type': 'application/json'},
+        })
+      }
+      if (url === BFF_AUTH_LOGOUT_PATH) {
+        expect(init?.method).toBe('POST')
+        return new Response(JSON.stringify({success: true}), {
           status: 200,
           headers: {'Content-Type': 'application/json'},
         })
@@ -98,17 +114,25 @@ describe('Tianji Tianquan session bridge', () => {
     expect(screen.getByTestId('tenant').textContent).toBe('1')
     expect(screen.getByTestId('can-defs').textContent).toBe('true')
     expect(screen.getByTestId('can-runs').textContent).toBe('true')
-    expect(isTianquanSessionActive()).toBe(true)
 
     const result = await requestJson<{items: unknown[]}>('/api/tianji/v1/agent-runs', '1')
     expect(result.items).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', {name: 'login'}))
+    expect(redirectToLogin).toHaveBeenCalledWith('/tianji/runs')
+
+    fireEvent.click(screen.getByRole('button', {name: 'logout'}))
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === BFF_AUTH_LOGOUT_PATH)).toBe(true)
+    })
+    expect(screen.getByTestId('status').textContent).toBe('signed-out')
   })
 
   it('grants only scoped definitions and editing without publishing or unrelated agent access', async () => {
-    localStorage.setItem(TIANQUAN_TOKEN_KEY, 'tq_tianji_test_token')
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const data = url.endsWith('/me/permissions')
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false)
+      const data = url === BFF_AUTH_ME_PATH
         ? {tenantId: 1, username: 'editor', subscribedApps: ['tianji']}
         : url.endsWith('/me/data-scope?appCode=tianji')
           ? {tenantId: 1, username: 'editor', pageCodes: ['tianji.page.defs'], actionCodes: ['tianji:proc:edit']}
@@ -123,12 +147,10 @@ describe('Tianji Tianquan session bridge', () => {
     expect(screen.getByTestId('can-runs').textContent).toBe('false')
   })
 
-  it.each([false, true])('keeps the Tianquan console session ready when a business endpoint returns 403 (dualResources=%s)', async (dual) => {
-    vi.spyOn(gatewayAuth, 'usesDualResources').mockReturnValue(dual)
-    localStorage.setItem(TIANQUAN_TOKEN_KEY, 'tq_tianji_test_token')
+  it('keeps the BFF console session ready when a business endpoint returns 403', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url === '/tianquan/api/v1/tianquan/me/permissions') {
+      if (url === BFF_AUTH_ME_PATH) {
         return new Response(JSON.stringify({
           success: true,
           data: {
@@ -141,7 +163,17 @@ describe('Tianji Tianquan session bridge', () => {
           },
         }), {status: 200, headers: {'Content-Type': 'application/json'}})
       }
-      if (url.endsWith('/me/data-scope?appCode=tianji')) return new Response(JSON.stringify({success: true, data: {tenantId: 1, username: 'admin', pageCodes: ['tianji.page.defs', 'tianji.page.runs'], actionCodes: ['tianji:proc:edit', 'tianji:proc:publish']}}), {status: 200})
+      if (url.endsWith('/me/data-scope?appCode=tianji')) {
+        return new Response(JSON.stringify({
+          success: true,
+          data: {
+            tenantId: 1,
+            username: 'admin',
+            pageCodes: ['tianji.page.defs', 'tianji.page.runs'],
+            actionCodes: ['tianji:proc:edit', 'tianji:proc:publish'],
+          },
+        }), {status: 200, headers: {'Content-Type': 'application/json'}})
+      }
       if (url.endsWith('/api/tianji/v2/process-definitions/orderFlow/drafts')) {
         return new Response(JSON.stringify({code: 'TIANJI_PERMISSION_DENIED'}), {
           status: 403,
@@ -173,6 +205,5 @@ describe('Tianji Tianquan session bridge', () => {
 
     expect(screen.getByTestId('status').textContent).toBe('ready')
     expect(screen.getByTestId('can-defs').textContent).toBe('true')
-    expect(isTianquanSessionActive()).toBe(true)
   })
 })

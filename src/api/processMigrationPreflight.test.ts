@@ -36,8 +36,10 @@ describe('Process owner migration preflight client', () => {
     expect(uri.pathname).toBe(prefix + '/api/tianji/v1/process-instances/process%20%2F%2B%E8%B4%A6/migration-preflight')
     expect(Object.fromEntries(uri.searchParams)).toEqual({targetReleaseVersion: 'release-2',
       expectedTargetManifestSha256: 'a'.repeat(64)})
-    expect(request).toMatchObject({method: 'GET', cache: 'no-store', credentials: 'omit'})
+    expect(request).toMatchObject({method: 'GET', cache: 'no-store', credentials: 'same-origin'})
     expect(new Headers(request?.headers).get('X-Egon-Tianji-Tenant')).toBe('20')
+    expect(new Headers(request?.headers).get('X-CSRF')).toBe('1')
+    expect(new Headers(request?.headers).has('Authorization')).toBe(false)
     controller.abort()
     expect(request?.signal?.aborted).toBe(true)
   })

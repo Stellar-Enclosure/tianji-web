@@ -60,12 +60,12 @@ describe('Process-local Agent outcome reads', () => {
     expect(urls[0].search).toBe('')
     expect(urls[1].search).toBe('?cursor=' + cursor)
     for (const [, request] of fetcher.mock.calls) {
-      expect(request).toMatchObject({method: 'GET', credentials: 'omit', cache: 'no-store'})
+      expect(request).toMatchObject({method: 'GET', credentials: 'same-origin', cache: 'no-store'})
       expect(request?.body).toBeUndefined()
       const headers = new Headers(request?.headers)
       expect(headers.get('X-Egon-Tianji-Tenant')).toBe('20')
-      expect(headers.get('Authorization')).toBe('Bearer tianji-resource-token')
-      expect(headers.get('X-CSRF-TOKEN')).toBeNull()
+      expect(headers.has('Authorization')).toBe(false)
+      expect(headers.get('X-CSRF')).toBe('1')
       expect(request?.signal?.aborted).toBe(true)
     }
     expect(controller.signal.aborted).toBe(false)

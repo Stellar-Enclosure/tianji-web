@@ -1,6 +1,7 @@
 import {
   clearTianshuRuntimeI18nCache,
   getPortalLocaleHost,
+  getStellarCsrfHeaders,
   interpolateTianshuText,
   isEnglishLocale,
   normalizePlatformLocale,
@@ -11,7 +12,6 @@ import {
   writePlatformLocale,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useCallback, useEffect, useMemo, useState} from 'react'
-import {readTianquanAccessToken} from '../auth/tianquanSession'
 
 export type TianjiLocale = 'zh-CN' | 'en-US'
 
@@ -158,9 +158,7 @@ async function fetchRuntimePageOverrides(
   const request = (async (): Promise<Readonly<Record<string, string>>> => {
     if (typeof globalThis.fetch !== 'function') return {}
     const url = `${TIANSHU_RUNTIME_PAGES_PATH}?pageCodes=common,${encodeURIComponent(pageCode)}&locale=${encodeURIComponent(locale)}&appCode=tianji`
-    const headers: Record<string, string> = {Accept: 'application/json'}
-    const token = readTianquanAccessToken()
-    if (token) headers.Authorization = `Bearer ${token}`
+    const headers: Record<string, string> = {Accept: 'application/json', ...getStellarCsrfHeaders()}
     try {
       const response = await globalThis.fetch(url, {method: 'GET', headers, credentials: 'same-origin'})
       if (!response?.ok) {

@@ -65,22 +65,22 @@ it('opens an existing run and observes its persisted events and cancellation', a
   await waitFor(() => expect(screen.getByText('已取消')).toBeInTheDocument())
   expect(await screen.findByText(/#2 RUN_STATUS_CHANGED/)).toBeInTheDocument()
   const requests = fetcher.mock.calls.filter(([input]) =>
-    new URL(String(input), 'https://example.test').pathname.startsWith('/api/tianji/')).map(([, init]) => init as RequestInit)
+    new URL(String(input), 'https://example.test').pathname.includes('/api/tianji/')).map(([, init]) => init as RequestInit)
   expect(requests.some(request => request.method === 'POST')).toBe(true)
   expect(fetcher.mock.calls.some(([input, init]) => new URL(String(input), 'https://example.test').pathname.endsWith('/agent-runs')
     && init?.method === 'POST')).toBe(false)
-  expect(requests.every(request => request.credentials === 'omit')).toBe(true)
-  expect(requests.every(request => new Headers(request.headers).get('Authorization') === 'Bearer tianji-resource-token')).toBe(true)
+  expect(requests.every(request => request.credentials === 'same-origin')).toBe(true)
+  expect(requests.every(request => !new Headers(request.headers).has('Authorization'))).toBe(true)
+  expect(requests.every(request => new Headers(request.headers).get('X-CSRF') === '1')).toBe(true)
   expect(requests.every(request => new Headers(request.headers).get('X-Egon-Tianji-Tenant') === '20')).toBe(true)
-  expect(requests.filter(request => request.method === 'POST')
-    .every(request => new Headers(request.headers).get('X-CSRF-TOKEN') === null)).toBe(true)
 })
 
 it('resumes the last observed event after reauthorization only for the same verified actor and run', async () => {
   const observed: {cursor: string | null; lastEventId: string | null}[] = []
   const fetcher: typeof fetch = async (input, init) => {
-    const url = new URL(String(input))
+    const url = new URL(String(input), 'https://example.test')
     expect(init?.method ?? 'GET').toBe('GET')
+    if (url.pathname === '/tianshu/api/v1/tianshu/i18n/runtime/pages') return json({success: true, data: {pages: {}}})
     if (!url.pathname.endsWith('/events')) return json(run())
     const cursor = url.searchParams.get('afterSequence')
     observed.push({cursor, lastEventId: new Headers(init?.headers).get('Last-Event-ID')})
